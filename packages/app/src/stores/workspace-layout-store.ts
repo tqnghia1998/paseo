@@ -77,6 +77,7 @@ import {
   syncPaneTabFocusHistory,
   type PaneTabFocusHistory,
 } from "@/stores/workspace-tab-focus-policy";
+import { openEmbeddedTarget } from "@/patches/vibing/embedded-targets";
 
 export {
   AMBIENT_PLACEMENT,
@@ -1197,6 +1198,8 @@ export function createWorkspaceLayoutStore(
         sidePaneIdByWorkspace: {},
         pullRequestTabAutoOpenedByWorkspace: {},
         openTab: (input) => {
+          // Vibing: the embedded build has no workspace screen; the Bots chat shows the target.
+          if (input.intent !== "background" && openEmbeddedTarget(input.target)) return null;
           const normalizedWorkspaceKey = trimNonEmpty(input.workspaceKey);
           const normalizedTarget = normalizeWorkspaceTabTarget(input.target);
           if (!normalizedWorkspaceKey || !normalizedTarget) {

@@ -3,7 +3,12 @@
   "options": {
     "typeAware": false
   },
-  "ignorePatterns": [".dev/**", "packages/react-native-enriched-markdown/**"],
+  "ignorePatterns": [
+    ".dev/**",
+    "packages/react-native-enriched-markdown/**",
+    "plugins/genui/gallery/**",
+    "plugins/{annotations,better-paseo,genui,mermaid,paseo-bots,paseo-doc-viewer,paseo-recap,reply-followups,shell-yeah}/**/*.gen.ts"
+  ],
   "plugins": ["react", "react-perf", "unicorn", "typescript", "oxc", "import", "promise"],
   "jsPlugins": ["./scripts/oxlint/paseo-plugin.mjs"],
   "categories": {
@@ -98,6 +103,13 @@
               "executable-resolution/executable-resolution.ts": ["existsSync"],
               // TODO: winget enumeration shares synchronous existence predicates with literal lookup; convert the executable-resolution boundary together.
               "executable-resolution/windows.ts": ["readdirSync"],
+              // Vibing: a finished background shell's output tail is read by the same synchronous event mapper as workflow output.
+              "patches/vibing/claude/background-shells.ts": [
+                "closeSync",
+                "fstatSync",
+                "openSync",
+                "readSync"
+              ],
               // TODO: live file-change classification is a synchronous event mapper; move the probe to async event ingestion.
               "server/agent/providers/claude/agent.ts": ["existsSync"],
               // TODO: new-session construction still resolves its project directory synchronously; move preparation before construction.

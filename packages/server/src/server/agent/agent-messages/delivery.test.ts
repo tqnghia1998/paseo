@@ -702,6 +702,63 @@ test.each([false, true])(
   },
 );
 
+test("an exact message wait ignores a preceding turn's permission checkpoint", async () => {
+  const clock = createClock();
+  let permission = true;
+  let changed: (id: string) => void = () => {};
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isRunning: () => permission,
+    hasPendingPermission: () => permission,
+    subscribe: (listener) => {
+      changed = listener;
+      return () => {};
+    },
+    dispatch: async () => "turn_started",
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const receipt = await delivery.enqueue({ recipientId: "agent", text: "note", messageId: "note" });
+  const signal = new AbortController().signal;
+  let settled = false;
+  const exact = delivery.waitForDispatch("agent", signal, "note").then(() => {
+    settled = true;
+    return undefined;
+  });
+  await delivery.waitForDispatch("agent", signal);
+  expect(settled).toBe(false);
+  permission = false;
+  changed("agent");
+  clock.advance(2000);
+  await expect(receipt.dispatched).resolves.toBe("turn_started");
+  await exact;
+  await delivery.close();
+});
+
+test("an exact wait distinguishes withdrawn and untracked messages from dispatch", async () => {
+  const clock = createClock();
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isRunning: () => true,
+    dispatch: async () => "turn_started",
+    onError: (error) => {
+      throw error;
+    },
+  });
+  await delivery.enqueue({ recipientId: "agent", text: "note", messageId: "note" });
+  const signal = new AbortController().signal;
+  const cancelled = expect(delivery.waitForDispatch("agent", signal, "note")).rejects.toThrow(
+    "Queued message did not reach the agent",
+  );
+  await delivery.withdraw("agent", "note");
+  await cancelled;
+  await expect(delivery.waitForDispatch("agent", signal, "note")).resolves.toBe("untracked");
+  await delivery.close();
+});
+
 test("a busy admission retry stays ready for the next settled-turn event", async () => {
   const clock = createClock();
   let running = false;

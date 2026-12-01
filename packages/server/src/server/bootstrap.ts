@@ -1,8 +1,21 @@
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
-import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
+import { createChiefSession } from "../patches/vibing/chief-session.js";
+import { createChiefTools } from "../patches/vibing/chief-tools.js";
+import { registerChiefRoutes } from "../patches/vibing/chief-http.js";
+import { createChiefChats, isChiefBotChat } from "../patches/vibing/chief-chats.js";
+import { createChiefBotBridge } from "../patches/vibing/chief-bot.js";
+import { verifyChiefReviewWorkspace } from "../patches/vibing/chief-review-workspace.js";
+import { createChiefHandoffs } from "../patches/vibing/chief-handoffs.js";
+import { ensureAgentLoaded } from "./agent/agent-loading.js";
+import {
+  sendPreparedPromptToAgent,
+  sendPromptToAgent,
+  unarchiveAgentState,
+} from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
+import { respondToAgentPermission } from "./agent/permission-response.js";
 import { createIdleRuntimeCleanup } from "./agent/idle-runtime-cleanup/index.js";
 import {
   createFinishSubscriptions,
@@ -30,6 +43,7 @@ import {
   type HostMachineKind,
 } from "./host-machine-kind.js";
 import { getHostName } from "./host-name.js";
+import os from "node:os";
 import path from "node:path";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
@@ -221,6 +235,14 @@ import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
 import { workspaceIdsOnCheckout } from "./workspace-directory.js";
+import {
+  archiveMissingWorkspaces,
+  createWorktreeCleanup,
+  createWorktreeStop,
+  pruneMissingWorktreeAgents,
+  registerWorktreeRoutes,
+} from "../patches/vibing/worktree-runtime.js";
+import { registerUsageSummaryRoute } from "../patches/vibing/usage-summary.js";
 import { configureGitProcessPolicy } from "../utils/run-git-command.js";
 import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
 import { resolveFirstAgentPromptTitle } from "./agent/create-agent-title.js";
@@ -228,7 +250,11 @@ import {
   createAgentCommand,
   type CreateAgentCommandDependencies,
 } from "./agent/create-agent/create.js";
-import { archiveAgentCommand, cancelAgentRunCommand } from "./agent/lifecycle-command.js";
+import {
+  archiveAgentCommand,
+  cancelAgentRunCommand,
+  closeAgentCommand,
+} from "./agent/lifecycle-command.js";
 import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
 import {
   HubRelationshipController,
@@ -397,6 +423,7 @@ export interface PaseoDaemonConfig {
   isDev?: boolean;
   agentClients: Partial<Record<AgentProvider, AgentClient>>;
   agentStoragePath: string;
+  worktreeCleanupToken?: string;
   relayEnabled?: boolean;
   relayEnabledMutable?: boolean;
   relayRequireProtectedSecurity?: boolean;
@@ -454,6 +481,7 @@ export interface PaseoDaemon {
   tunnelManager: TunnelManager;
   scriptRuntimeStore: WorkspaceScriptRuntimeStore;
   browserToolsBroker: BrowserToolsBroker;
+  cleanupWorktrees(paths: string[]): Promise<void>;
   start(): Promise<void>;
   /** Stops the daemon. Terminals keep running for the next daemon only with keepTerminals. */
   stop(options?: { keepTerminals?: boolean }): Promise<void>;
@@ -712,6 +740,7 @@ async function assemblePaseoDaemon({
   const tunnelManager = new TunnelManager({ logger });
   const pluginRuntime: PluginService = new PluginService(logger, daemonConfigStore, daemonVersion, {
     tunnelManager,
+    paseoHome: config.paseoHome,
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
       usageSession: (id) => agentManager.usageSession(id),
@@ -875,6 +904,9 @@ async function assemblePaseoDaemon({
   mountWebUi(app, config, logger);
 
   let localCredential: string | null = null;
+  // These endpoints authenticate their own separate host/agent capabilities.
+  const chiefRouter = express.Router();
+  app.use("/api/chief", express.json({ limit: "2mb" }), chiefRouter);
   const passwordStore =
     config.auth?.passwordStore ??
     new DaemonPasswordStore({
@@ -1077,7 +1109,80 @@ async function assemblePaseoDaemon({
   const hasActiveVoiceTools = (agentId: string): boolean =>
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
-  const agentManager = new AgentManager({
+  let agentManager: AgentManager;
+  const chiefTools = createChiefTools();
+  const chiefBot = createChiefBotBridge((method, input) =>
+    pluginRuntime.invokePluginRpc("paseo-bots", method, input),
+  );
+  // The same steps as the user's own Delete (see Session.handleDeleteAgentRequest).
+  const deleteAgentLikeUser = async (id: string) => {
+    const known = agentManager.getAgent(id) ?? (await agentStorage.get(id));
+    // Failed provider closure retains its runtime and must remain retryable. Do not
+    // tombstone its persistence or discard its history until closure succeeds.
+    await closeAgentCommand({ agentManager }, id);
+    agentStorage.beginDelete(id);
+    await agentManager.flush();
+    await agentStorage.remove(id);
+    await agentManager.deleteAgentState(id);
+    if (known) agentManager.notifyAgentRemoved(known);
+  };
+  const chiefSession = createChiefSession({
+    home: config.paseoHome,
+    // The folder holding every repository and worktree; Vibing sets it for the runtime.
+    workdir:
+      process.env.PASEO_CHIEF_WORKDIR || path.join(os.homedir(), "Documents", "space-app-vibing"),
+    serverId,
+    agentManager: {
+      createAgent: (...args) => agentManager.createAgent(...args),
+      flush: () => agentManager.flush(),
+      getAgent: (id) => agentManager.getAgent(id),
+      getProviderAvailability: (provider) => agentManager.getProviderAvailability(provider),
+      hasInFlightRun: (id) => agentManager.hasInFlightRun(id),
+      reloadAgentSession: (...args) => agentManager.reloadAgentSession(...args),
+      updateAgentMetadata: (...args) => agentManager.updateAgentMetadata(...args),
+    },
+    agentStorage,
+    workspaceRegistry,
+    createWorkspace: (cwd, id) =>
+      workspaceProvisioning.createWorkspaceForDirectory(cwd, "Vibing Chief", undefined, {
+        workspaceId: id,
+        background: true,
+      }),
+    loadAgent: (id) => ensureAgentLoaded(id, { agentManager, agentStorage, logger }),
+    prepareBot: (identity) => chiefBot.prepare(identity),
+    deleteAgent: deleteAgentLikeUser,
+    listModels: (provider, dir) =>
+      providerSnapshotManager.listModels({ provider, cwd: dir, wait: true }),
+  });
+  const chiefHandoffs = createChiefHandoffs({
+    agentStorage,
+    agentManager: {
+      getAgent: (id) => agentManager.getAgent(id),
+      getTimeline: (id) => agentManager.getTimeline(id),
+      hasInFlightRun: (id) => agentManager.hasInFlightRun(id),
+    },
+    tools: chiefTools,
+    handoffKey: () => chiefSession.handoffKey(),
+    chiefId: () => (chiefSession.isConnected() ? chiefSession.agentId() : null),
+    paseoWorkspace: async (cwd) => {
+      const workspace = await workspaceProvisioning.findOrCreateWorkspaceForDirectory(cwd);
+      if (workspace.archivedAt || workspace.background)
+        throw new Error("Feature workspace unavailable");
+      return { workspaceId: workspace.workspaceId };
+    },
+    startChat: (input) => chiefBot.handoff(input),
+    verifyReviewWorkspace: verifyChiefReviewWorkspace,
+  });
+  // Read immutable ownership before either automatic recovery mechanism runs.
+  await chiefSession.initialize();
+  agentManager = new AgentManager({
+    hostManagedSession: {
+      seal: (id, candidate) => chiefSession.seal(id, candidate),
+      workspaceId: (id) => chiefSession.workspaceId(id),
+      labels: (id) => chiefSession.labels(id),
+    },
+    isBotAutoResumeProtected: (id) =>
+      chiefSession.owns(id) || (wsServer?.agentMessages.hasPending(id) ?? false),
     pluginLifecycle: pluginRuntime,
     pluginSessions: pluginRuntime,
     clients: initialAgentManagerState.clients,
@@ -1101,6 +1206,8 @@ async function assemblePaseoDaemon({
         createRealpathAwarePathMatcher(workspace.cwd)(cwd)
       );
     },
+    listProviderModels: (provider, cwd) =>
+      providerSnapshotManager.listModels({ provider, cwd, wait: true }),
     logger,
   });
   const syncPluginProviders = () => {
@@ -1114,12 +1221,18 @@ async function assemblePaseoDaemon({
     pluginRuntime.observeUsage(agentId, observation),
   );
 
+  // Lives as long as the manager; a canceled handoff turn reads as failed, and deferred Chief prompt reloads fire once idle.
+  agentManager.subscribe((event) => {
+    chiefHandoffs.observe(event);
+    chiefSession.observeAgentEvent(event);
+  });
   const detachAgentStoragePersistence = attachAgentStoragePersistence(
     logger,
     agentManager,
     agentStorage,
   );
   await agentStorage.initialize();
+  const removedMissingWorktreeAgents = await pruneMissingWorktreeAgents(agentStorage);
   const restartRecovery = createRestartRecovery({
     storage: agentStorage,
     settings: () => ({
@@ -1127,7 +1240,10 @@ async function assemblePaseoDaemon({
       prompt: daemonConfigStore.get().resumePrompt ?? "Resume working.",
     }),
     eligible: async (record) =>
-      !record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt,
+      !chiefSession.owns(record.id) &&
+      // Retired Chief review workers (the endpoint is gone) never auto-resume.
+      !record.config?.mcpServers?.chief_review &&
+      (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
     dispatch: (agentId, prompt) => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return sendPromptToAgent({
@@ -1144,7 +1260,7 @@ async function assemblePaseoDaemon({
     report: (agentId, err) => logger.error({ agentId, err }, "Agent restart recovery failed"),
   });
   await restartRecovery.prepareStartup();
-  logger.info({ elapsed: elapsed() }, "Agent storage initialized");
+  logger.info({ elapsed: elapsed(), removedMissingWorktreeAgents }, "Agent storage initialized");
   await bootstrapWorkspaceRegistries({
     serverId,
     paseoHome: config.paseoHome,
@@ -1154,6 +1270,7 @@ async function assemblePaseoDaemon({
     workspaceGitService,
     logger,
   });
+  await archiveMissingWorkspaces(workspaceRegistry);
   await workspaceLabelService.initialize();
   logger.info({ elapsed: elapsed() }, "Workspace registries bootstrapped");
   const teardownArchivedWorkspaceRuntime = (workspaceId: string): void => {
@@ -1405,6 +1522,107 @@ async function assemblePaseoDaemon({
       },
       { scope: { kind: "workspace", workspaceId }, requestId },
     );
+  const cleanupWorktrees = createWorktreeCleanup({
+    agentManager,
+    agentStorage,
+    workspaceRegistry,
+    archiveWorkspace: archiveWorkspaceByIdExternal,
+  });
+  registerUsageSummaryRoute({
+    app,
+    token: config.worktreeCleanupToken,
+    logger,
+    isEnabled: () => daemonConfigStore.get().usage?.enabled !== false,
+    listUsageReports: () => pluginRuntime.listUsageReports(),
+  });
+  const notifyChief = async (text: string) => {
+    const id = chiefSession.isConnected() ? chiefSession.agentId() : null;
+    const live = id ? agentManager.getAgent(id) : null;
+    if (
+      !id ||
+      !live ||
+      live.pendingPermissions.size ||
+      live.activeTurnId ||
+      agentManager.hasInFlightRun(id) ||
+      (live.lifecycle !== "idle" && live.lifecycle !== "error")
+    )
+      return false;
+    try {
+      await sendPreparedPromptToAgent({
+        agentId: id,
+        prompt: text,
+        agentManager,
+        agentStorage,
+        logger,
+        unarchive: false,
+        idleOnly: true,
+        clearPendingPermissions: false,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  registerChiefRoutes({
+    router: chiefRouter,
+    hostToken: config.worktreeCleanupToken,
+    session: chiefSession,
+    tools: chiefTools,
+    bot: chiefBot,
+    handoffs: chiefHandoffs,
+    notifyChief,
+    chats: createChiefChats({
+      agentStorage,
+      agentManager,
+      chiefOwns: (id) => chiefSession.owns(id),
+      notifyChief,
+      notificationOwner: () => chiefSession.agentId(),
+      loadAgent: async (id) => {
+        await ensureAgentLoaded(id, { agentManager, agentStorage, logger });
+      },
+      delegatedChatIds: async () =>
+        new Set((await chiefHandoffs.list()).map((handoff) => handoff.chatId)),
+      respondToPermission: (agentId, requestId, response) =>
+        respondToAgentPermission({ agentManager, agentId, requestId, response, logger }),
+      isCanceled: chiefHandoffs.isCanceled,
+      readRows: async (id) => {
+        await ensureAgentLoaded(id, { agentManager, agentStorage, logger });
+        return agentManager.getTimelineRows(id);
+      },
+      deleteAgent: (id) =>
+        agentManager.deleteIdleAgent(id, (record) =>
+          isChiefBotChat(record, (candidate) => chiefSession.owns(candidate)),
+        ),
+      send: async (id, text) => {
+        // A message from Chief never answers a permission the Bot is waiting on.
+        await sendPreparedPromptToAgent({
+          agentId: id,
+          prompt: text,
+          agentManager,
+          agentStorage,
+          logger,
+          unarchive: false,
+          idleOnly: true,
+          clearPendingPermissions: false,
+        });
+      },
+    }),
+    ready: () => pluginRuntime.catalog().some((plugin) => plugin.id === "paseo-bots"),
+  });
+  registerWorktreeRoutes({
+    app,
+    token: config.worktreeCleanupToken,
+    logger,
+    agentManager,
+    workspaceRegistry,
+    cleanupWorktrees,
+    stopWorktrees: createWorktreeStop({
+      agentManager,
+      workspaceRegistry,
+      terminalManager,
+      stopWorkspaceSetup: (id) => workspaceSetupRuntime.stop(id),
+    }),
+  });
   const hubAgentLifecycle = new CreateAgentLifecycleDispatch({
     lifecycle: pluginRuntime,
     paseoHome: config.paseoHome,
@@ -1657,6 +1875,7 @@ async function assemblePaseoDaemon({
   }
 
   const idleRuntimeCleanup = createIdleRuntimeCleanup({
+    idlePeriodMs: Number(resolveReloadEnv(config).PASEO_IDLE_RUNTIME_TIMEOUT_MS),
     enabled: daemonConfigStore.get().idleRuntimeCleanup !== false,
     runtimes: () => agentManager.getRuntimeCleanupCandidates(),
     isProtected: (agentId) =>
@@ -2189,6 +2408,8 @@ async function assemblePaseoDaemon({
   };
 
   const stop = async (options?: { keepTerminals?: boolean }) => {
+    chiefSession.stopAdmission();
+    chiefTools.close();
     try {
       const keepTerminals = options?.keepTerminals === true;
       let terminalShutdownError: unknown = null;
@@ -2256,6 +2477,7 @@ async function assemblePaseoDaemon({
         timeoutMs: AGENT_CLOSE_TIMEOUT_MS,
         label: "close active tunnels",
       }).catch((error) => logger.warn({ err: error }, "Failed to close active tunnels"));
+      await chiefSession.close();
       await pluginRuntime.stopAllPlugins();
       try {
         if (keepTerminals) {
@@ -2312,6 +2534,7 @@ async function assemblePaseoDaemon({
     tunnelManager,
     scriptRuntimeStore,
     browserToolsBroker,
+    cleanupWorktrees,
     start,
     stop,
     getListenTarget: () => boundListenTarget,

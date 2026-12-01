@@ -55,6 +55,7 @@ const rateLimitSchema = z.object({
   secondary_window: windowSchema.nullish(),
 });
 const spendControlSchema = z.object({
+  reached: z.boolean().optional(),
   individual_limit: z
     .object({
       used_percent: optionalNumber,
@@ -329,6 +330,31 @@ function individualLimitBalance(
   };
 }
 
+function spendingAllowance(control: z.infer<typeof spendControlSchema> | null | undefined): UsageWindow[] {
+  const allowance = control?.individual_limit;
+  if (!allowance) return [];
+  const usedPct =
+    allowance.used_percent ??
+    (allowance.remaining_percent == null ? null : 100 - allowance.remaining_percent);
+  const tone = control.reached ? "danger" : toneFromUsedPct(usedPct);
+  const windows: UsageWindow[] =
+    usedPct == null
+      ? []
+      : [
+          {
+            id: "individual_limit",
+            label: "Individual spend limit",
+            summary: true,
+            usedPct,
+            remainingPct: allowance.remaining_percent ?? Math.max(0, 100 - usedPct),
+            resetsAt:
+              allowance.reset_at == null ? null : new Date(allowance.reset_at * 1000).toISOString(),
+            tone,
+          },
+        ];
+  return windows;
+}
+
 export async function fetchUsage(
   input: CodexUsageInput,
   fetchApi: typeof fetch = fetch,
@@ -359,6 +385,7 @@ export async function fetchUsage(
   const text = await response.text();
   if (text.trim().startsWith("<")) throw new Error("Codex usage API returned HTML");
   const usage = responseSchema.parse(JSON.parse(text));
+  const spending = spendingAllowance(usage.spend_control);
   const windows = [
     ...usageWindows({ rateLimit: usage.rate_limit, summary: true }),
     ...(usage.additional_rate_limits ?? []).flatMap((limit) => {
@@ -372,37 +399,17 @@ export async function fetchUsage(
         },
       });
     }),
-    ...(usage.spend_control?.individual_limit
-      ? (() => {
-          const limit = usage.spend_control.individual_limit;
-          const usedPct =
-            limit.used_percent ??
-            (limit.remaining_percent != null ? 100 - limit.remaining_percent : undefined);
-          if (usedPct === undefined) return [];
-          return [
-            {
-              id: "individual_limit",
-              label: "Individual spend limit",
-              summary: true,
-              usedPct,
-              remainingPct: limit.remaining_percent ?? Math.max(0, 100 - usedPct),
-              resetsAt:
-                limit.reset_at != null ? new Date(limit.reset_at * 1000).toISOString() : null,
-              tone: toneFromUsedPct(usedPct),
-            },
-          ];
-        })()
-      : []),
     ...usageWindows({
       rateLimit: usage.code_review_rate_limit,
       scope: { id: "code_review", label: "Code review" },
     }),
+    ...spending,
   ];
   const balance = usage.credits?.balance;
   const spendBalance = individualLimitBalance(usage.spend_control?.individual_limit);
   return {
     status: "available",
-    planLabel: usage.plan_type,
+    planLabel: usage.plan_type === "ent26" ? "Enterprise" : usage.plan_type,
     windows,
     balances: [
       ...(balance == null
@@ -416,9 +423,20 @@ export async function fetchUsage(
               tone: balanceToneFromRemaining(balance),
             },
           ]),
-      ...(spendBalance ? [spendBalance] : []),
+      ...(spendBalance
+        ? [{ ...spendBalance, ...(usage.spend_control?.reached ? { tone: "danger" as const } : {}) }]
+        : []),
     ],
-    details: [],
+    details: usage.spend_control?.reached
+      ? [
+          {
+            id: "spending_limit_reached",
+            label: "Spending allowance",
+            value: "Limit reached",
+            tone: "danger",
+          },
+        ]
+      : [],
   };
 }
 

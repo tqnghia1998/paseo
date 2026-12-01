@@ -13,7 +13,10 @@ export type LifecycleAgentSnapshot = Pick<ManagedAgent, "id" | "cwd" | "lifecycl
 export interface LifecycleAgentManager {
   getAgent(agentId: string): LifecycleAgentSnapshot | null;
   hasInFlightRun(agentId: string): boolean;
-  cancelAgentRun(agentId: string): Promise<AgentRunCancellationResult>;
+  cancelAgentRun(
+    agentId: string,
+    options?: { allowAutoResume?: boolean },
+  ): Promise<AgentRunCancellationResult>;
   archiveAgentForClient(agentId: string): Promise<{ archivedAt: string }>;
   closeAgent(agentId: string): Promise<void>;
   setLabels(agentId: string, labels: Record<string, string>): Promise<void>;
@@ -60,6 +63,7 @@ interface RequestedAgentRunCancellation extends CancelAgentRunResult {
 async function requestAgentRunCancellation(
   dependencies: Pick<AgentLifecycleCommandDependencies, "agentManager" | "logger">,
   agentId: string,
+  options?: { allowAutoResume?: boolean },
 ): Promise<RequestedAgentRunCancellation> {
   const { agentManager, logger } = dependencies;
   const agent = agentManager.getAgent(agentId);
@@ -82,7 +86,10 @@ async function requestAgentRunCancellation(
     "cancelAgentRunCommand: interrupting",
   );
   const startedAt = Date.now();
-  const cancellation = await agentManager.cancelAgentRun(agentId);
+  // Vibing: Stop intent is optional, so plain cancellations keep upstream's call shape.
+  const cancellation = await (options
+    ? agentManager.cancelAgentRun(agentId, options)
+    : agentManager.cancelAgentRun(agentId));
   logger.debug(
     { agentId, cancellation: cancellation.status, durationMs: Date.now() - startedAt },
     "cancelAgentRunCommand: cancelAgentRun completed",
@@ -98,8 +105,9 @@ async function requestAgentRunCancellation(
 export async function cancelAgentRunCommand(
   dependencies: Pick<AgentLifecycleCommandDependencies, "agentManager" | "logger">,
   agentId: string,
+  options?: { allowAutoResume?: boolean },
 ): Promise<CancelAgentRunResult> {
-  const result = await requestAgentRunCancellation(dependencies, agentId);
+  const result = await requestAgentRunCancellation(dependencies, agentId, options);
   if (result.cancellation.status === "refused") {
     dependencies.logger.warn(
       { agentId },

@@ -144,9 +144,11 @@ import {
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
+import { registerComposerTextInsertion, registerComposerDraft } from "@/composer/text-insertion";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { useIsInputLive } from "./input/use-input-live";
 import { resolveActiveSendBehavior } from "./input/state";
+
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
@@ -161,6 +163,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { RenderProfile } from "@/utils/render-profiler";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { isWeb, isNative } from "@/constants/platform";
+import { useEmbeddedComposerBridge } from "@/patches/vibing/composer-bridge";
 import type { ForgeSearchItem } from "@getpaseo/protocol/messages";
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import type {
@@ -465,10 +468,10 @@ function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): R
       />
     );
   }
-  if (attachment.kind === "file") {
+  if (attachment.kind === "file" || attachment.kind === "text") {
     return (
       <FileAttachmentPill
-        key={attachment.attachment.id}
+        key={attachment.kind === "file" ? attachment.attachment.id : `text:${index}`}
         attachment={attachment}
         index={index}
         disabled={disabled}
@@ -809,7 +812,7 @@ function GithubAttachmentPill({
 }
 
 interface FileAttachmentPillProps {
-  attachment: Extract<ComposerAttachment, { kind: "file" }>;
+  attachment: Extract<ComposerAttachment, { kind: "file" | "text" }>;
   index: number;
   disabled: boolean;
   onRemove: (index: number) => void;
@@ -827,7 +830,10 @@ function FileAttachmentPill({
   const handleRemove = useCallback(() => {
     onRemove(index);
   }, [onRemove, index]);
-  const fileName = attachment.attachment.fileName;
+  const fileName =
+    attachment.kind === "file"
+      ? attachment.attachment.fileName
+      : (attachment.attachment.title ?? t("message.attachments.textAttachment"));
   return (
     <AttachmentPill
       testID="composer-file-attachment-pill"
@@ -840,7 +846,11 @@ function FileAttachmentPill({
       <AttachmentLabel
         icon={filePillIcon}
         title={fileName}
-        subtitle={getFileTypeLabel(fileName) ?? t("message.attachments.file")}
+        subtitle={
+          attachment.kind === "text"
+            ? t("message.attachments.text")
+            : (getFileTypeLabel(fileName) ?? t("message.attachments.file"))
+        }
       />
     </AttachmentPill>
   );
@@ -930,6 +940,7 @@ interface ComposerProps {
   workspaceId?: string | null;
   isPaneFocused: boolean;
   onSubmitMessage?: (payload: MessagePayload) => Promise<void>;
+  resolveLiveDesignAgentId?: () => string | undefined;
   onClientSlashCommand?: (command: ClientSlashCommand) => Promise<void>;
   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
   hasExternalContent?: boolean;
@@ -1266,6 +1277,7 @@ function ComposerContentImpl({
   serverId,
   workspaceId,
   onSubmitMessage,
+  resolveLiveDesignAgentId,
   onClientSlashCommand,
   hasExternalContent = false,
   allowEmptySubmit = false,
@@ -1324,6 +1336,7 @@ function ComposerContentImpl({
   });
 
   const { settings: appSettings } = useAppSettings();
+  const { isActiveComposer } = useComposerKeyboardScope();
 
   const agentState = useSessionStore(useShallow(buildAgentStateSelector(serverId, agentId)));
   const supportsProviderSwitching = useSessionStore(
@@ -1504,7 +1517,6 @@ function ComposerContentImpl({
   );
   const isInputLive = useIsInputLive(messageInputRef);
   const isPanelActive = useRetainedPanelActive();
-  const { isActiveComposer } = useComposerKeyboardScope();
   const inputRevealed = isPanelActive && isActiveComposer;
   const isActiveComposerRef = useRef(isActiveComposer);
   isActiveComposerRef.current = isActiveComposer;
@@ -1732,6 +1744,32 @@ function ComposerContentImpl({
     onFocusInput?.(focusInput);
   }, [focusInput, onFocusInput]);
 
+  const hasActiveTurn = useSessionStore(
+    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isActive,
+  );
+  const isCancellingAgent = useSessionStore(
+    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isCancelling,
+  );
+  const isAgentRunning = hasActiveTurn;
+  // Queueing behind a permission prompt would strand the message: the turn is
+  // parked until the request is answered.
+  const hasPendingPermission = useSessionStore((state) => {
+    const pendingPermissions = state.sessions[serverId]?.pendingPermissions;
+    if (!pendingPermissions) return false;
+    for (const permission of pendingPermissions.values()) {
+      if (permission.agentId === agentId) return true;
+    }
+    return false;
+  });
+  // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+  const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
+  const activeSendBehavior = resolveActiveSendBehavior(
+    appSettings.sendBehavior,
+    hasPendingPermission,
+    supportsQueue,
+  );
+  const hasAgent = agentState.status !== null;
+
   const submitMessage = useCallback(
     async (text: string, submitAttachments: ComposerAttachment[]) => {
       onMessageSent?.();
@@ -1746,10 +1784,10 @@ function ComposerContentImpl({
         agentIdRef.current,
         text,
         submitAttachments,
-        appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
+        activeSendBehavior === "steer" ? "steer" : "interrupt",
       );
     },
-    [appSettings.sendBehavior, cwd, onMessageSent, t],
+    [activeSendBehavior, cwd, onMessageSent, t],
   );
 
   useEffect(() => {
@@ -1829,37 +1867,11 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [appSettings.sendBehavior, client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
+  }, [client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
 
   useEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
   }, [onSubmitMessage]);
-
-  const hasActiveTurn = useSessionStore(
-    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isActive,
-  );
-  const isCancellingAgent = useSessionStore(
-    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isCancelling,
-  );
-  const isAgentRunning = hasActiveTurn;
-  // Queueing behind a permission prompt would strand the message: the turn is
-  // parked until the request is answered.
-  const hasPendingPermission = useSessionStore((state) => {
-    const pendingPermissions = state.sessions[serverId]?.pendingPermissions;
-    if (!pendingPermissions) return false;
-    for (const permission of pendingPermissions.values()) {
-      if (permission.agentId === agentId) return true;
-    }
-    return false;
-  });
-  // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
-  const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
-  const activeSendBehavior = resolveActiveSendBehavior(
-    appSettings.sendBehavior,
-    hasPendingPermission,
-    supportsQueue,
-  );
-  const hasAgent = agentState.status !== null;
 
   const enqueueMessage = useCallback(
     async (text: string, queuedAttachments: ComposerAttachment[]) => {
@@ -1867,7 +1879,7 @@ function ComposerContentImpl({
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const targetAgentId = agentIdRef.current;
-      await enqueueComposerAgentMessage({
+      return await enqueueComposerAgentMessage({
         client,
         agentId: targetAgentId,
         text,
@@ -1890,6 +1902,7 @@ function ComposerContentImpl({
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
+      onMessageQueued?: (messageId: string) => Promise<void>,
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
@@ -1906,7 +1919,8 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(queuedAttachments);
           }
-          await enqueueMessage(queuedText, queuedAttachments);
+          const messageId = await enqueueMessage(queuedText, queuedAttachments);
+          if (messageId) void onMessageQueued?.(messageId).catch(() => undefined);
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
@@ -1931,6 +1945,7 @@ function ComposerContentImpl({
         result,
         outgoingAttachments,
       });
+      return result;
     },
     [
       allowEmptySubmit,
@@ -1950,6 +1965,72 @@ function ComposerContentImpl({
       t,
     ],
   );
+
+  useEffect(() => {
+    if (!isActiveComposer || readOnly || isComposerLocked || inputMode !== "chat") return;
+    return registerComposerTextInsertion({ serverId, agentId }, (text) => {
+      const current = messageInputRef.current?.getText() ?? textSource.getSnapshot();
+      replaceUserInput(current ? `${current}\n\n${text}` : text);
+      focusMessageInputWithPlatformStrategy(messageInputRef);
+    });
+  }, [
+    agentId,
+    serverId,
+    isActiveComposer,
+    readOnly,
+    isComposerLocked,
+    inputMode,
+    replaceUserInput,
+    textSource,
+  ]);
+
+  useEffect(() => {
+    if (
+      !workspaceId ||
+      !agentControls ||
+      !isActiveComposer ||
+      readOnly ||
+      isComposerLocked ||
+      isSubmitLoading ||
+      inputMode !== "chat"
+    )
+      return;
+    return registerComposerDraft(serverId, {
+      agentId,
+      workspaceId,
+      send: async (text) => {
+        await sendMessageWithContent(text, buildOutgoingAttachments(attachments));
+      },
+    });
+  }, [
+    serverId,
+    workspaceId,
+    agentId,
+    agentControls,
+    isActiveComposer,
+    readOnly,
+    isComposerLocked,
+    isSubmitLoading,
+    inputMode,
+    sendMessageWithContent,
+    buildOutgoingAttachments,
+    attachments,
+  ]);
+
+  useEmbeddedComposerBridge({
+    enabled: isWeb && isActiveComposer,
+    agentId,
+    workspaceId,
+    inputMode,
+    readOnly,
+    isComposerLocked,
+    client,
+    resolveLiveDesignAgentId,
+    getText: () => messageInputRef.current?.getText() ?? textSource.getSnapshot(),
+    replaceText: replaceUserInput,
+    focus: () => focusMessageInputWithPlatformStrategy(messageInputRef),
+    sendMessage: sendMessageWithContent,
+  });
 
   const handleSubmit = useCallback(
     (payload: MessagePayload) => {
@@ -2437,29 +2518,31 @@ function ComposerContentImpl({
     [attachments, setSelectedAttachments, setGithubSearchQuery, setIsGithubPickerOpen],
   );
 
-  const leftContent = useMemo(() => {
-    const controls = renderLeftContent({
+  const leftContent = useMemo(
+    () => (
+      <ComposerInputProvider value={composerInput}>
+        {renderLeftContent({
+          agentControls,
+          agentId,
+          serverId,
+          focusInput,
+          isCompactLayout,
+          showAgentControls: mode.showAgentControls,
+          showToolbar: !isFullscreen,
+        })}
+      </ComposerInputProvider>
+    ),
+    [
+      composerInput,
       agentControls,
       agentId,
-      serverId,
       focusInput,
       isCompactLayout,
-      showAgentControls: mode.showAgentControls,
-      showToolbar: !isFullscreen,
-    });
-    return controls ? (
-      <ComposerInputProvider value={composerInput}>{controls}</ComposerInputProvider>
-    ) : null;
-  }, [
-    agentControls,
-    agentId,
-    composerInput,
-    focusInput,
-    isCompactLayout,
-    isFullscreen,
-    mode.showAgentControls,
-    serverId,
-  ]);
+      isFullscreen,
+      mode.showAgentControls,
+      serverId,
+    ],
+  );
 
   const handleAttachButtonRef = useCallback((node: View | null) => {
     attachButtonRef.current = node;

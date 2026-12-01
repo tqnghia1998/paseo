@@ -35,6 +35,19 @@ async function fixture(root: string, id: string, client = false): Promise<string
   return directory;
 }
 
+test("the default built-in allowlist is exactly the Vibing inventory", () => {
+  expect(new BuiltinPluginLoader().ids).toEqual(
+    new Set([
+      "antigravity-provider",
+      "claude-usage-source",
+      "codex-usage-source",
+      "ais-switch-usage-source",
+      "paseo-bots",
+      "space-app-vibing-theme",
+    ]),
+  );
+});
+
 test("listed built-ins resolve to matching manifests and compile", async () => {
   const root = resolveBuiltinPluginsRoot();
   for (const id of builtinPlugins) {
@@ -54,6 +67,99 @@ test("listed built-ins resolve to matching manifests and compile", async () => {
     expect(bundles.serverBundle).toBeTruthy();
   }
 });
+
+test("standalone bundles resolve built-ins beside the server entrypoint", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-builtin-standalone-"));
+  roots.push(root);
+  const plugins = path.join(root, "builtin-plugins");
+  await mkdir(plugins);
+  expect(resolveBuiltinPluginsRoot(pathToFileURL(path.join(root, "server.mjs")))).toBe(plugins);
+});
+
+test("Vibing registers Antigravity as a built-in provider without user plugins", async () => {
+  const daemon = await createTestPaseoDaemon({
+    pluginsEnabled: false,
+    builtinPlugins: new BuiltinPluginLoader(),
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    const snapshot = await client.getProvidersSnapshot();
+    expect(snapshot.entries.map(({ provider }) => provider)).toContain("antigravity");
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+});
+
+test("Bots stays built-in while ordinary community plugins use native lifecycle controls and their daemon home", async () => {
+  const embeddedDefaults = ["space-app-vibing-theme", "paseo-bots"];
+  const daemon = await createTestPaseoDaemon({
+    pluginsEnabled: false,
+    builtinPlugins: new BuiltinPluginLoader(resolveBuiltinPluginsRoot(), embeddedDefaults),
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    const catalog = await client.getPluginCatalog();
+    expect(catalog).toHaveLength(2);
+    expect(
+      await client.invokePluginRpc("paseo-bots", "bots.ensure-home", { botId: "bundle-test" }),
+    ).toMatchObject({
+      root: path.join(daemon.paseoHome, "plugin-data/paseo-bots/shared/Bots"),
+    });
+    expect(await client.listPlugins()).toEqual([]);
+    await client.patchDaemonConfig({ pluginsEnabled: true });
+    const fixtureRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-lifecycle-fixture-"));
+    roots.push(fixtureRoot);
+    const fixtureDirectory = await fixture(fixtureRoot, "lifecycle-fixture");
+    for (const directory of [
+      path.join(resolveBuiltinPluginsRoot(), "better-paseo"),
+      fixtureDirectory,
+    ]) {
+      await client.installDirectoryPlugin(directory);
+    }
+    expect((await client.listPlugins()).map(({ id }) => id).sort()).toEqual([
+      "better-paseo",
+      "lifecycle-fixture",
+    ]);
+    await client.disablePlugin("better-paseo");
+    expect(await client.listPlugins()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "better-paseo", status: "disabled" })]),
+    );
+    await client.enablePlugin("better-paseo");
+    const installedCatalog = await client.getPluginCatalog();
+    expect(installedCatalog.map(({ id }) => id)).toEqual([
+      "paseo-bots",
+      "space-app-vibing-theme",
+      "better-paseo",
+      "lifecycle-fixture",
+    ]);
+    const dataDirectory = path.join(daemon.paseoHome, "plugin-data/lifecycle-fixture");
+    await mkdir(dataDirectory, { recursive: true });
+    const dataFile = path.join(dataDirectory, "preserved.json");
+    await writeFile(dataFile, JSON.stringify({ keep: true }));
+    expect(catalog.find(({ id }) => id === "space-app-vibing-theme")?.clientBundle).toContain(
+      "Space App Vibing",
+    );
+    expect(installedCatalog.find(({ id }) => id === "better-paseo")?.clientBundle).toContain(
+      "SquareKanban",
+    );
+    // Better Paseo tokenises code on the daemon with its inlined Shiki dependency.
+    expect(
+      await client.invokePluginRpc("better-paseo", "highlight.tokens", {
+        code: "const answer = 42;",
+        language: "ts",
+        dark: true,
+      }),
+    ).toMatchObject({ language: "typescript", lines: expect.any(Array) });
+    await client.removePlugin("lifecycle-fixture");
+    expect((await stat(dataFile)).isFile()).toBe(true);
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+}, 60_000);
 
 test("listed client bundle is published while plugins are disabled; unlisted directory is inert", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "paseo-builtin-fixture-"));

@@ -89,6 +89,7 @@ import { composerMinInputHeight } from "@/constants/presentation";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
+import { isEmbeddedLiveDesignMessaging } from "@/patches/vibing/focus-mode";
 import { RenderProfile } from "@/utils/render-profiler";
 import { useComposerHeight } from "./height";
 import { ComposerInputPresentation } from "./presentation";
@@ -1645,7 +1646,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     );
 
     const canConfirmDictation = useCallback(() => client?.isConnected ?? false, [client]);
-    const isConnected = client?.isConnected ?? false;
+    const isConnected = Boolean(client?.isConnected);
     const isDictationStartEnabled = computeIsDictationStartEnabled(
       isReadyForDictation,
       isConnected,
@@ -1912,7 +1913,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     );
 
     const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
-    const shouldSubmitOnEnter = supportsConfigurableComposerSendKeys && !isCompact;
+    const shouldSubmitOnEnter =
+      supportsConfigurableComposerSendKeys && (!isCompact || isEmbeddedLiveDesignMessaging);
 
     const handleDesktopKeyPress = useCallback(
       (event: WebTextInputKeyPressEvent) => {
@@ -2475,6 +2477,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     paddingTop: COMPOSER_PADDING_TOP,
     paddingBottom: COMPOSER_PADDING_BOTTOM,
     paddingHorizontal: COMPOSER_PADDING_HORIZONTAL,
+
     ...(isWeb
       ? {
           transitionProperty: "border-color",

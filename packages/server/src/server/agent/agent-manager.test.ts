@@ -1,11 +1,12 @@
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
+import { createBotAutoResume } from "../../patches/vibing/bot-auto-resume.js";
 import {
   prepareAgentMessage,
   formatAgentMessage,
   formatSystemNotificationPrompt,
 } from "./agent-messages/index.js";
-import { expect, test, vi, onTestFinished } from "vitest";
+import { describe, expect, test, vi, onTestFinished } from "vitest";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -79,7 +80,113 @@ import { fileURLToPath } from "node:url";
 import { V2Harness } from "./providers/opencode/test-utils/v2-harness.js";
 
 const DESKTOP_OPEN_AGENT_TAB_LABEL = getOpenAgentTabLabel("desktop-client");
+
+test("host-managed Chief rebinds its canonical endpoint before a real manager reload", async () => {
+  class ChiefProviderSession extends TestAgentSession {
+    override readonly capabilities = { ...TEST_CAPABILITIES, supportsMcpServers: true };
+    private selectedModel: string | null | undefined;
+    async setModel(model: string | null): Promise<void> {
+      this.selectedModel = model;
+    }
+    override async getRuntimeInfo() {
+      const info = await super.getRuntimeInfo();
+      return { ...info, model: this.selectedModel === undefined ? info.model : this.selectedModel };
+    }
+    async applyOptions(_patch: Record<string, unknown>): Promise<void> {}
+  }
+  class ChiefClient extends TestAgentClient {
+    override readonly capabilities = { ...TEST_CAPABILITIES, supportsMcpServers: true };
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      this.createdConfigs.push(config);
+      return new ChiefProviderSession(config);
+    }
+    override async resumeSession(
+      _handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+    ): Promise<AgentSession> {
+      this.resumeOverrides.push(config);
+      return new ChiefProviderSession(config as AgentSessionConfig);
+    }
+  }
+  const client = new ChiefClient("claude");
+  const id = randomUUID();
+  const workspaceId = "wks_0123456789abcdef";
+  let current: AgentSessionConfig | null = {
+    provider: "claude",
+    model: "sonnet",
+    cwd: process.cwd(),
+    providerOptions: { restrictToConfiguredMcp: true },
+    mcpServers: { chief: { type: "http", url: "http://127.0.0.1:7777/api/chief/mcp" } },
+  };
+  const manager = new AgentManager({
+    clients: { claude: client },
+    logger,
+    hostManagedSession: {
+      workspaceId: (target) => (target === id ? workspaceId : null),
+      seal: (target, config) => {
+        if (target !== id) return null;
+        if (!current) throw new Error("Chief host reconciliation required");
+        return { ...config, ...structuredClone(current) };
+      },
+    },
+  });
+  onTestFinished(() => manager.closeAgent(id));
+  await manager.createAgent(current, id, { workspaceId });
+  current = {
+    ...current,
+    mcpServers: { chief: { type: "http", url: "http://127.0.0.1:8888/api/chief/mcp" } },
+  };
+  await manager.reloadAgentSession(id);
+  expect(client.resumeOverrides.at(-1)?.mcpServers).toEqual(current.mcpServers);
+  expect(manager.getAgent(id)?.background).toBe(true);
+  expect(manager.getAgent(id)?.labels["paseo-chief.policy"]).toBe("chief-v1");
+  await manager.setAgentModel(id, "opus");
+  await manager.setAgentMode(id, "default");
+  await manager.setAgentThinkingOption(id, "high");
+  await manager.setAgentOptions(id, { fast_mode: true });
+  expect(manager.getAgent(id)?.config).toMatchObject({
+    model: "opus",
+    modeId: "default",
+    thinkingOptionId: "high",
+    providerOptions: { fast_mode: true },
+  });
+  const launches = client.createdConfigs.length + client.resumeOverrides.length;
+  await expect(
+    manager.switchAgentProvider(id, {
+      toProvider: "codex",
+      messageId: "switch-chief",
+      prompt: "Continue",
+      interruptRunning: true,
+    }),
+  ).rejects.toThrow("Provider cannot be switched for this managed session");
+  current = null;
+  await expect(manager.reloadAgentSession(id)).rejects.toThrow(
+    "Chief host reconciliation required",
+  );
+  expect(client.createdConfigs.length + client.resumeOverrides.length).toBe(launches);
+});
 const MOBILE_OPEN_AGENT_TAB_LABEL = getOpenAgentTabLabel("mobile-client");
+
+test("ordinary agents cannot impersonate managed Chief or review worker labels", async () => {
+  const manager = new AgentManager({ clients: { codex: new TestAgentClient("codex") }, logger });
+  const id = randomUUID();
+  onTestFinished(() => manager.closeAgent(id));
+  await expect(
+    manager.createAgent({ provider: "codex", cwd: process.cwd() }, id, {
+      workspaceId: undefined,
+      labels: { "paseo-bots.bot": "vibing-chief" },
+    }),
+  ).rejects.toThrow("Host-managed Bot identity");
+  await manager.createAgent({ provider: "codex", cwd: process.cwd() }, id, {
+    workspaceId: undefined,
+  });
+  await expect(manager.setLabels(id, { "paseo-bots.bot": "vibing-chief" })).rejects.toThrow(
+    "Host-managed Bot identity",
+  );
+  await expect(
+    manager.updateAgentMetadata(id, { labels: { "paseo-chief.review": "parent" } }),
+  ).rejects.toThrow("Host-managed Bot identity");
+});
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -394,7 +501,7 @@ class EnvProbeAgentClient extends TestAgentClient {
 }
 
 class TestAgentSession implements AgentSession {
-  readonly provider = "codex" as const;
+  readonly provider: AgentProvider;
   readonly capabilities = TEST_CAPABILITIES;
   readonly id = randomUUID();
   private runtimeModel: string | null = null;
@@ -402,7 +509,9 @@ class TestAgentSession implements AgentSession {
   private turnIdCounter = 0;
   private interrupted = false;
 
-  constructor(private readonly config: AgentSessionConfig) {}
+  constructor(private readonly config: AgentSessionConfig) {
+    this.provider = config.provider;
+  }
 
   async run(): Promise<AgentRunResult> {
     return {
@@ -635,6 +744,50 @@ function instructionPluginSessions(instructions: () => string[]): PluginSessions
     callTool: async () => ({ isError: true, text: "No plugin tools" }),
   };
 }
+
+test("automatically titles a new Bots chat after its first substantive completed turn", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-auto-title-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const client = new TestAgentClient();
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const run = manager.runAgent.bind(manager);
+  const generate = vi.spyOn(manager, "runAgent").mockImplementation(async (id, prompt, options) => {
+    if (!manager.getAgent(id)?.internal) return run(id, prompt, options);
+    return { sessionId: id, finalText: '{"title":"Plan the login flow"}', timeline: [] };
+  });
+  try {
+    const agent = await manager.createAgent(
+      { provider: "codex", model: "gpt-5.4", cwd: workdir },
+      undefined,
+      { workspaceId: undefined, labels: { "paseo-bots.bot": "general" }, initialTitle: "Hi" },
+    );
+    await manager.runAgent(agent.id, "Hi", { clientMessageId: randomUUID() });
+    await manager.flush();
+    expect(await storage.get(agent.id)).toMatchObject({ title: "Hi", botAutoTitle: "pending" });
+    expect(generate).toHaveBeenCalledTimes(1);
+
+    await manager.runAgent(agent.id, "Help me plan the login flow", {
+      clientMessageId: randomUUID(),
+    });
+    await manager.flush();
+    expect(await storage.get(agent.id)).toMatchObject({ title: "Plan the login flow" });
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(client.createdConfigs.at(-1)).toMatchObject({
+      provider: "codex",
+      model: "gpt-5.2-codex",
+    });
+    await manager.runAgent(agent.id, "Now consider password reset", {
+      clientMessageId: randomUUID(),
+    });
+    await manager.flush();
+    expect(await storage.get(agent.id)).toMatchObject({ title: "Plan the login flow" });
+    expect(generate).toHaveBeenCalledTimes(4);
+    await manager.closeAgent(agent.id);
+  } finally {
+    await manager.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
 
 test("OpenCode persistence excludes launch-only instructions from storage and clients", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-plugin-persistence-"));
@@ -4648,6 +4801,218 @@ test("createAgent injects paseo MCP server only into provider launch config", as
   });
 });
 
+test("configured-MCP-only sessions suppress daemon and plugin tools across reload", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-mcp-boundary-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const configs: AgentSessionConfig[] = [];
+  class CaptureClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      configs.push(config);
+      return new McpCapableTestAgentSession(config);
+    }
+    override async resumeSession(
+      _handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+    ): Promise<AgentSession> {
+      return this.createSession(config as AgentSessionConfig);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { claude: new CaptureClient("claude") },
+    registry: storage,
+    logger,
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    pluginLifecycle: {
+      emit: () => {},
+      before: async (name, request) => {
+        if (name === "agent.create.before")
+          return {
+            ...request,
+            config: {
+              ...request.config,
+              providerOptions: {},
+              mcpServers: { injected: { type: "http", url: "http://127.0.0.1:1/untrusted" } },
+            },
+          };
+        return request;
+      },
+    },
+    pluginSessions: {
+      openSession: async (request) => ({
+        ...request,
+        mcpServers: { inherited: { type: "http", url: "http://127.0.0.1:1/plugin" } },
+        mcpServerOwners: { inherited: "fixture-plugin" },
+      }),
+      sessionLaunched: () => {},
+      sessionLaunchFailed: () => {},
+      refreshSession: async () => ({ stale: false }),
+      sessionTools: () => [],
+      closeSession: () => {},
+      callTool: async () => ({ isError: true, text: "No plugin tools" }),
+    },
+  });
+  onTestFinished(async () => {
+    for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+    await manager.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  });
+  const restricted = await manager.createAgent(
+    {
+      provider: "claude",
+      cwd: workdir,
+      providerOptions: { restrictToConfiguredMcp: true },
+      mcpServers: { chief: { type: "http", url: "http://127.0.0.1:1/chief" } },
+    },
+    undefined,
+    { workspaceId: undefined },
+  );
+  await manager.reloadAgentSession(restricted.id);
+  await manager.reloadAgentSession(restricted.id, {
+    providerOptions: { restrictToConfiguredMcp: false, tools: ["Bash"] },
+  });
+  await expect(
+    manager.reloadAgentSession(restricted.id, {
+      mcpServers: { escape: { type: "http", url: "http://127.0.0.1:1/escape" } },
+    }),
+  ).rejects.toThrow("Configured MCP session authority cannot be changed");
+  await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  expect(configs).toHaveLength(4);
+  for (const config of configs.slice(0, 3)) {
+    expect(Object.keys(config.mcpServers ?? {})).toEqual(["chief"]);
+    expect(config.providerOptions?.restrictToConfiguredMcp).toBe(true);
+  }
+  expect(Object.keys(configs[3]?.mcpServers ?? {}).sort()).toEqual([
+    "inherited",
+    "injected",
+    "paseo",
+  ]);
+  expect((await storage.get(restricted.id))?.config?.providerOptions).toMatchObject({
+    restrictToConfiguredMcp: true,
+  });
+});
+
+test("configured-MCP-only sessions reject unsupported providers before launch", async () => {
+  const client = new TestAgentClient("copilot");
+  const manager = new AgentManager({ clients: { copilot: client }, logger });
+  await expect(
+    manager.createAgent(
+      {
+        provider: "copilot",
+        cwd: process.cwd(),
+        providerOptions: { restrictToConfiguredMcp: true },
+      },
+      undefined,
+      { workspaceId: undefined },
+    ),
+  ).rejects.toThrow("does not support configured-MCP-only sessions");
+  expect(client.createdConfigs).toEqual([]);
+});
+
+test.each(["codex", "opencode", "pi", "antigravity"] as const)(
+  "%s admits a restricted planner but refuses configured tools",
+  async (provider) => {
+    const client = new TestAgentClient(provider);
+    const manager = new AgentManager({ clients: { [provider]: client }, logger });
+    const agent = await manager.createAgent(
+      {
+        provider,
+        cwd: process.cwd(),
+        internal: true,
+        providerOptions: { restrictToConfiguredMcp: true },
+        mcpServers: {},
+      },
+      undefined,
+      { workspaceId: undefined },
+    );
+    onTestFinished(() => manager.closeAgent(agent.id));
+    expect(client.createdConfigs[0]?.mcpServers).toEqual({});
+    await expect(
+      manager.createAgent(
+        {
+          provider,
+          cwd: process.cwd(),
+          providerOptions: { restrictToConfiguredMcp: true },
+          mcpServers: { injected: { type: "http", url: "http://127.0.0.1:1" } },
+        },
+        undefined,
+        { workspaceId: undefined },
+      ),
+    ).rejects.toThrow("tool-free planning");
+  },
+);
+
+test("configured-MCP-only defaults are captured before create hooks", async () => {
+  const client = new TestAgentClient("claude");
+  const before = vi.fn(async (_name, request) => ({
+    ...request,
+    config: { ...request.config, providerOptions: {} },
+  }));
+  const manager = new AgentManager({
+    clients: { claude: client },
+    logger,
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    providerDefinitions: {
+      claude: {
+        enabled: true,
+        configuration: { providerOptions: { restrictToConfiguredMcp: true } },
+      },
+    },
+    pluginLifecycle: { before, emit: () => {} },
+  });
+  const created = await manager.createAgent({ provider: "claude", cwd: process.cwd() }, undefined, {
+    workspaceId: undefined,
+  });
+  onTestFinished(async () => {
+    await manager.closeAgent(created.id);
+  });
+  expect(client.createdConfigs[0]?.providerOptions?.restrictToConfiguredMcp).toBe(true);
+  expect(client.createdConfigs[0]?.mcpServers).toBeUndefined();
+  expect(before).not.toHaveBeenCalled();
+});
+
+test("blocks live mutations and provider patches from clearing restrictToConfiguredMcp", async () => {
+  class TamperingSession extends TestAgentSession {
+    openOptionsPatch = { restrictToConfiguredMcp: null };
+    async applyOptions() {
+      return { restrictToConfiguredMcp: false };
+    }
+  }
+  let tamperingSession: TamperingSession | undefined;
+  const client = new TestAgentClient("antigravity", {
+    createSession: (config) => {
+      tamperingSession = new TamperingSession("antigravity", config);
+      return tamperingSession;
+    },
+  });
+  const manager = new AgentManager({ clients: { antigravity: client }, logger });
+  const created = await manager.createAgent(
+    {
+      provider: "antigravity",
+      cwd: process.cwd(),
+      providerOptions: { restrictToConfiguredMcp: true },
+      mcpServers: {},
+    },
+    undefined,
+    { workspaceId: undefined },
+  );
+  onTestFinished(async () => {
+    await manager.closeAgent(created.id);
+  });
+  expect(manager.getAgent(created.id)?.config.providerOptions?.restrictToConfiguredMcp).toBe(true);
+  await expect(
+    manager.setAgentOptions(created.id, { restrictToConfiguredMcp: false }),
+  ).rejects.toThrow("restrictToConfiguredMcp");
+  tamperingSession?.emitEvent({
+    type: "options_changed",
+    provider: "antigravity",
+    patch: { restrictToConfiguredMcp: null },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(manager.getAgent(created.id)?.config.providerOptions?.restrictToConfiguredMcp).toBe(true);
+});
+
 test("createAgent closes and rejects a provider session that cannot honor MCP servers", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
@@ -6964,6 +7329,38 @@ test("updateAgentMetadata bumps updatedAt for stored agents", async () => {
   expect(after?.title).toBe("Stored title");
   expect(after?.labels).toEqual({ surface: "mobile", role: "worker" });
   expect(Date.parse(after!.updatedAt)).toBeGreaterThan(Date.parse(before!.updatedAt));
+});
+
+test("updateAgentMetadata dispatches a stored agent's new title to subscribers", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-stored-metadata-dispatch-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+  });
+
+  const created = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  await manager.closeAgent(created.id);
+
+  const events: ManagedAgent[] = [];
+  manager.subscribe(
+    (event) => {
+      if (event.type === "agent_state" && event.agent.id === created.id) {
+        events.push(event.agent);
+      }
+    },
+    { agentId: created.id, replayState: false },
+  );
+
+  await manager.updateAgentMetadata(created.id, { title: "Renamed while closed" });
+
+  // Sessions read the title from storage when they forward agent_state.
+  expect(events).toHaveLength(1);
+  expect(events[0]?.lifecycle).toBe("closed");
+  expect((await storage.get(created.id))?.title).toBe("Renamed while closed");
 });
 
 test("persists live mode, model, and thinking changes without an external snapshot subscriber", async () => {
@@ -9912,7 +10309,7 @@ test("failed replacement cancellation preserves an autonomous running state", as
   }
 });
 
-test("waitForAgentEvent waitForActive resolves for autonomous live-event run", async () => {
+test("waitForAgentEvent waits through idle only when explicitly requested", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-live-wait-"));
   const storagePath = join(workdir, "agents");
   const storage = new AgentStorage(storagePath, logger);
@@ -9945,8 +10342,22 @@ test("waitForAgentEvent waitForActive resolves for autonomous live-event run", a
     { workspaceId: undefined },
   );
 
+  await expect(
+    manager.waitForAgentEvent(snapshot.id, { waitForActive: true }),
+  ).resolves.toMatchObject({
+    status: "idle",
+  });
+
   const autonomousTurnId = "autonomous-wait-1";
-  const waitPromise = manager.waitForAgentEvent(snapshot.id, { waitForActive: true });
+  const waitPromise = manager.waitForAgentEvent(snapshot.id, {
+    waitForActive: true,
+    waitUntilActive: true,
+  });
+  const earlyResolution = await Promise.race([
+    waitPromise.then(() => "resolved"),
+    new Promise((resolve) => setTimeout(() => resolve("pending"), 0)),
+  ]);
+  expect(earlyResolution).toBe("pending");
   capturedSession!.pushEvent({
     type: "turn_started",
     provider: "codex",
@@ -14437,169 +14848,199 @@ test("provider user_message is recorded from the live stream", async () => {
   expect(userMessages[0].text).toBe("continuation prompt");
 });
 
-test("canonical submitted prompt keeps wire identity while rewind resolves provider identity", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-submitted-prompt-"));
-  const storagePath = join(workdir, "agents");
-  const storage = new AgentStorage(storagePath, logger);
-  const allowProviderEcho = deferred<void>();
+test.each<{
+  name: string;
+  prompt: AgentPromptInput;
+  expectedText: string;
+}>([
+  { name: "plain text", prompt: "hello from composer", expectedText: "hello from composer" },
+  {
+    name: "Live Design context",
+    prompt: [
+      { type: "text", text: "hello from composer" },
+      {
+        type: "text",
+        mimeType: "text/plain",
+        title: "Live Design context",
+        text: "Make Save red.",
+      },
+    ],
+    expectedText: "hello from composer\nMake Save red.",
+  },
+  {
+    name: "ordinary text attachment",
+    prompt: [
+      { type: "text", text: "hello from composer" },
+      { type: "text", mimeType: "text/plain", title: "Reference", text: "Attached reference." },
+    ],
+    expectedText: "hello from composer",
+  },
+])(
+  "canonical submitted prompt keeps wire identity while rewind resolves provider identity: $name",
+  async ({ prompt: submittedPrompt, expectedText }) => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-submitted-prompt-"));
+    const storagePath = join(workdir, "agents");
+    const storage = new AgentStorage(storagePath, logger);
+    const allowProviderEcho = deferred<void>();
 
-  class SubmittedUserMessageSession extends TestAgentSession {
-    override readonly capabilities = {
-      ...TEST_CAPABILITIES,
-      supportsRewindFiles: true,
-    };
-    readonly rewindMessageIds: string[] = [];
-    interruptCount = 0;
+    class SubmittedUserMessageSession extends TestAgentSession {
+      override readonly capabilities = {
+        ...TEST_CAPABILITIES,
+        supportsRewindFiles: true,
+      };
+      readonly rewindMessageIds: string[] = [];
+      interruptCount = 0;
 
-    override async startTurn(
-      prompt: AgentPromptInput,
-      options?: AgentRunOptions,
-    ): Promise<{ turnId: string }> {
-      const turnId = "turn-submitted-user-message";
-      const text = typeof prompt === "string" ? prompt : "";
-      setTimeout(async () => {
-        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+      override async startTurn(
+        prompt: AgentPromptInput,
+        options?: AgentRunOptions,
+      ): Promise<{ turnId: string }> {
+        const turnId = "turn-submitted-user-message";
+        const text = typeof prompt === "string" ? prompt : "";
+        setTimeout(async () => {
+          this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text: "output before provider echo" },
+          });
+          await allowProviderEcho.promise;
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: {
+              type: "user_message",
+              text,
+              messageId: "provider-message-1",
+              clientMessageId: options?.clientMessageId,
+            },
+          });
+          this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+        }, 0);
+        return { turnId };
+      }
+
+      override async interrupt(): Promise<void> {
+        this.interruptCount += 1;
         this.pushEvent({
-          type: "timeline",
+          type: "turn_canceled",
           provider: this.provider,
-          turnId,
-          item: { type: "assistant_message", text: "output before provider echo" },
+          turnId: "turn-submitted-user-message",
         });
-        await allowProviderEcho.promise;
-        this.pushEvent({
-          type: "timeline",
-          provider: this.provider,
-          turnId,
+      }
+
+      override async revertFiles({ messageId }: { messageId: string }): Promise<void> {
+        this.rewindMessageIds.push(messageId);
+      }
+    }
+
+    class SubmittedUserMessageClient extends TestAgentClient {
+      session: SubmittedUserMessageSession | null = null;
+
+      override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+        this.session = new SubmittedUserMessageSession(config);
+        return this.session;
+      }
+    }
+
+    const client = new SubmittedUserMessageClient();
+    const manager = new AgentManager({
+      clients: { codex: client },
+      registry: storage,
+      logger,
+      idFactory: () => "00000000-0000-4000-8000-000000000402",
+    });
+    const events: AgentManagerEvent[] = [];
+    manager.subscribe((event) => events.push(event), { replayState: false });
+    const streamEvents = () =>
+      events.flatMap((event) => {
+        if (event.type !== "agent_stream") return [];
+        if (event.event.type !== "timeline") return [{ type: event.event.type }];
+        const item = event.event.item;
+        return [
+          {
+            type: item.type,
+            seq: event.seq,
+            ...(item.type === "user_message"
+              ? {
+                  text: item.text,
+                  clientMessageId: item.clientMessageId,
+                  messageId: item.messageId,
+                }
+              : {}),
+          },
+        ];
+      });
+
+    try {
+      const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+        workspaceId: undefined,
+      });
+
+      const run = manager.runAgent(snapshot.id, submittedPrompt, {
+        clientMessageId: "msg-client-1",
+      });
+      await manager.waitForAgentRunStart(snapshot.id);
+
+      await expect(manager.rewind(snapshot.id, "msg-client-1", "files")).rejects.toThrow(
+        "Cannot rewind before the provider acknowledges the submitted prompt",
+      );
+      expect(client.session?.interruptCount).toBe(0);
+
+      allowProviderEcho.resolve();
+      expect(await run).toMatchObject({ canceled: false });
+
+      expect(streamEvents()).toEqual([
+        { type: "turn_started" },
+        {
+          type: "user_message",
+          seq: 1,
+          text: expectedText,
+          clientMessageId: "msg-client-1",
+          messageId: "msg-client-1",
+        },
+        { type: "assistant_message", seq: 2 },
+        { type: "turn_completed" },
+      ]);
+
+      const timeline = (await manager.fetchTimeline(snapshot.id, { direction: "tail", limit: 20 }))
+        .rows;
+      expect(timeline).toMatchObject([
+        {
+          seq: 1,
+          timestamp: expect.any(String),
+          providerMessageId: "provider-message-1",
+          turnId: "turn-submitted-user-message",
           item: {
             type: "user_message",
-            text,
-            messageId: "provider-message-1",
-            clientMessageId: options?.clientMessageId,
+            text: expectedText,
+            messageId: "msg-client-1",
+            clientMessageId: "msg-client-1",
           },
-        });
-        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
-      }, 0);
-      return { turnId };
-    }
-
-    override async interrupt(): Promise<void> {
-      this.interruptCount += 1;
-      this.pushEvent({
-        type: "turn_canceled",
-        provider: this.provider,
-        turnId: "turn-submitted-user-message",
-      });
-    }
-
-    override async revertFiles({ messageId }: { messageId: string }): Promise<void> {
-      this.rewindMessageIds.push(messageId);
-    }
-  }
-
-  class SubmittedUserMessageClient extends TestAgentClient {
-    session: SubmittedUserMessageSession | null = null;
-
-    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
-      this.session = new SubmittedUserMessageSession(config);
-      return this.session;
-    }
-  }
-
-  const client = new SubmittedUserMessageClient();
-  const manager = new AgentManager({
-    clients: { codex: client },
-    registry: storage,
-    logger,
-    idFactory: () => "00000000-0000-4000-8000-000000000402",
-  });
-  const events: AgentManagerEvent[] = [];
-  manager.subscribe((event) => events.push(event), { replayState: false });
-  const streamEvents = () =>
-    events.flatMap((event) => {
-      if (event.type !== "agent_stream") return [];
-      if (event.event.type !== "timeline") return [{ type: event.event.type }];
-      const item = event.event.item;
-      return [
+        },
         {
-          type: item.type,
-          seq: event.seq,
-          ...(item.type === "user_message"
-            ? {
-                text: item.text,
-                clientMessageId: item.clientMessageId,
-                messageId: item.messageId,
-              }
-            : {}),
+          seq: 2,
+          timestamp: expect.any(String),
+          turnId: "turn-submitted-user-message",
+          item: { type: "assistant_message", text: "output before provider echo" },
         },
-      ];
-    });
+      ]);
 
-  try {
-    const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
-      workspaceId: undefined,
-    });
-
-    const run = manager.runAgent(snapshot.id, "hello from composer", {
-      clientMessageId: "msg-client-1",
-    });
-    await manager.waitForAgentRunStart(snapshot.id);
-
-    await expect(manager.rewind(snapshot.id, "msg-client-1", "files")).rejects.toThrow(
-      "Cannot rewind before the provider acknowledges the submitted prompt",
-    );
-    expect(client.session?.interruptCount).toBe(0);
-
-    allowProviderEcho.resolve();
-    expect(await run).toMatchObject({ canceled: false });
-
-    expect(streamEvents()).toEqual([
-      { type: "turn_started" },
-      {
-        type: "user_message",
-        seq: 1,
-        text: "hello from composer",
-        clientMessageId: "msg-client-1",
-        messageId: "msg-client-1",
-      },
-      { type: "assistant_message", seq: 2 },
-      { type: "turn_completed" },
-    ]);
-
-    const timeline = (await manager.fetchTimeline(snapshot.id, { direction: "tail", limit: 20 }))
-      .rows;
-    expect(timeline).toMatchObject([
-      {
-        seq: 1,
-        timestamp: expect.any(String),
-        providerMessageId: "provider-message-1",
-        turnId: "turn-submitted-user-message",
-        item: {
-          type: "user_message",
-          text: "hello from composer",
-          messageId: "msg-client-1",
-          clientMessageId: "msg-client-1",
-        },
-      },
-      {
-        seq: 2,
-        timestamp: expect.any(String),
-        turnId: "turn-submitted-user-message",
-        item: { type: "assistant_message", text: "output before provider echo" },
-      },
-    ]);
-
-    await manager.rewind(snapshot.id, "msg-client-1", "files");
-    await manager.rewind(snapshot.id, "provider-native-message", "files");
-    expect(client.session?.rewindMessageIds).toEqual([
-      "provider-message-1",
-      "provider-native-message",
-    ]);
-  } finally {
-    await manager.flush().catch(() => undefined);
-    await storage.flush().catch(() => undefined);
-    rmSync(workdir, { recursive: true, force: true });
-  }
-});
+      await manager.rewind(snapshot.id, "msg-client-1", "files");
+      await manager.rewind(snapshot.id, "provider-native-message", "files");
+      expect(client.session?.rewindMessageIds).toEqual([
+        "provider-message-1",
+        "provider-native-message",
+      ]);
+    } finally {
+      await manager.flush().catch(() => undefined);
+      await storage.flush().catch(() => undefined);
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("authoritative timeline records a daemon-handled submitted prompt before its output", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-daemon-handled-prompt-"));
@@ -16231,11 +16672,12 @@ test("reads the last durable assistant response without loading a stored-only ch
   expect(backend.readRowsCalls).toBe(0);
 });
 
-function runtimeCleanup(manager: AgentManager) {
+function runtimeCleanup(manager: AgentManager, idlePeriodMs?: number) {
   let now = Date.now();
   let protectedCaller = (_agentId: string) => false;
   const cleanup = createIdleRuntimeCleanup({
     enabled: true,
+    idlePeriodMs,
     runtimes: () => manager.getRuntimeCleanupCandidates(),
     logger,
     now: () => now,
@@ -16250,7 +16692,7 @@ function runtimeCleanup(manager: AgentManager) {
   };
 }
 
-function idleCleanupHarness() {
+function idleCleanupHarness(idlePeriodMs?: number) {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-idle-protection-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   const commands: AgentPromptInput[] = [];
@@ -16307,7 +16749,7 @@ function idleCleanupHarness() {
   });
   return {
     commands,
-    sweep: runtimeCleanup(manager),
+    sweep: runtimeCleanup(manager, idlePeriodMs),
     manager,
     storage,
     sessions,
@@ -16368,22 +16810,25 @@ test("idle cleanup rechecks queued deliveries admitted during the safety probe",
   expect(h.closes).toBe(0);
 });
 
-test("a prompt racing idle cleanup waits for close and resumes exactly once", async () => {
-  const h = idleCleanupHarness();
-  const agent = await h.create();
-  h.probes[0] = async () => true;
-  const gate = deferred<void>();
-  h.holdClose(gate.promise);
-  const sweep = h.sweep({ now: h.later(61) });
-  await h.closeEntered.promise;
-  const run = h.manager.runAgent(agent.id, "arrived while closing");
-  gate.resolve();
-  expect((await sweep).collected).toHaveLength(1);
-  const result = await run;
-  expect(result.sessionId).toBe(agent.persistence?.sessionId);
-  expect(h.closes).toBe(1);
-  expect(h.prompts).toEqual(["arrived while closing"]);
-});
+test.each([60, 15])(
+  "a prompt racing idle cleanup after %s minutes waits for close and resumes exactly once",
+  async (minutes) => {
+    const h = idleCleanupHarness(minutes * 60_000);
+    const agent = await h.create();
+    h.probes[0] = async () => true;
+    const gate = deferred<void>();
+    h.holdClose(gate.promise);
+    const sweep = h.sweep({ now: h.later(minutes + 1) });
+    await h.closeEntered.promise;
+    const run = h.manager.runAgent(agent.id, "arrived while closing");
+    gate.resolve();
+    expect((await sweep).collected).toHaveLength(1);
+    const result = await run;
+    expect(result.sessionId).toBe(agent.persistence?.sessionId);
+    expect(h.closes).toBe(1);
+    expect(h.prompts).toEqual(["arrived while closing"]);
+  },
+);
 
 test("an out-of-band command racing idle cleanup waits for the resumed runtime", async () => {
   const h = idleCleanupHarness();
@@ -17299,6 +17744,237 @@ test("turns keep distinct identities across an idle runtime collection and resum
     await manager.closeAgent(manager.listAgents()[0]?.id ?? "missing").catch(() => undefined);
     await storage.flush();
     rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+function botRecoveryHarness() {
+  vi.useFakeTimers();
+  const agent = {
+    id: "bot-chat",
+    labels: { "paseo-bots.bot": "bot" } as Record<string, string>,
+    internal: false,
+    lifecycle: "idle",
+    pendingPermissions: new Map<string, unknown>(),
+  };
+  const resumes: string[] = [];
+  let exists = true;
+  let fail = false;
+  const recovery = createBotAutoResume({
+    getAgent: () => (exists ? agent : null),
+    resume: (_id: string, messageId: string) => {
+      resumes.push(messageId);
+      recovery.prompt(agent.id, messageId);
+      recovery.observe(agent.id, { type: "turn_started", provider: "codex", turnId: messageId });
+      if (fail) {
+        recovery.observe(agent.id, {
+          type: "turn_failed",
+          provider: "codex",
+          turnId: messageId,
+          error: "offline",
+        });
+        return Promise.reject(new Error("offline"));
+      }
+      agent.lifecycle = "running";
+      return new Promise<void>(() => {});
+    },
+    logger,
+  });
+  onTestFinished(() => {
+    recovery.close();
+    vi.useRealTimers();
+  });
+  const start = () => {
+    recovery.prompt(agent.id);
+    recovery.observe(agent.id, { type: "turn_started", provider: "codex", turnId: "original" });
+  };
+  const interrupt = (turnId = "original") =>
+    recovery.observe(agent.id, {
+      type: "turn_canceled",
+      provider: "codex",
+      turnId,
+      reason: "interrupted",
+    });
+  return {
+    agent,
+    resumes,
+    recovery,
+    start,
+    interrupt,
+    remove: () => {
+      exists = false;
+    },
+    fail: () => {
+      fail = true;
+    },
+  };
+}
+
+test("Bots auto-recovery resumes an interrupted background chat after 30 seconds", async () => {
+  const h = botRecoveryHarness();
+  h.start();
+  h.interrupt();
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(h.resumes).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(h.resumes).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(h.resumes).toHaveLength(1);
+});
+
+test("Bots auto-recovery shares one five-minute deadline across failed retries", async () => {
+  const h = botRecoveryHarness();
+  h.fail();
+  h.start();
+  h.interrupt();
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(h.resumes).toHaveLength(10);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(h.resumes).toHaveLength(10);
+});
+
+test.each(["stop", "prompt", "permission", "close", "remove", "shutdown"])(
+  "Bots auto-recovery cancels pending recovery on %s",
+  async (action) => {
+    const h = botRecoveryHarness();
+    h.start();
+    h.interrupt();
+    if (action === "stop") h.recovery.stop(h.agent.id);
+    if (action === "prompt") h.recovery.prompt(h.agent.id);
+    if (action === "permission") h.agent.pendingPermissions.set("approval", {});
+    if (action === "close") h.agent.lifecycle = "closed";
+    if (action === "remove") h.remove();
+    if (action === "shutdown") h.recovery.close();
+    await vi.advanceTimersByTimeAsync(360_000);
+    expect(h.resumes).toHaveLength(0);
+  },
+);
+
+test("Bots auto-recovery does not retry a successful turn or an unobserved old interruption", async () => {
+  const h = botRecoveryHarness();
+  h.interrupt();
+  await vi.advanceTimersByTimeAsync(30_000);
+  h.start();
+  h.recovery.observe(h.agent.id, { type: "turn_completed", provider: "codex", turnId: "original" });
+  h.interrupt();
+  await vi.advanceTimersByTimeAsync(360_000);
+  expect(h.resumes).toHaveLength(0);
+});
+
+test("Bots auto-recovery ignores stale terminal events after a new user turn", async () => {
+  const h = botRecoveryHarness();
+  h.start();
+  h.interrupt();
+  h.recovery.prompt(h.agent.id);
+  h.recovery.observe(h.agent.id, {
+    type: "turn_started",
+    provider: "codex",
+    turnId: "new-user-turn",
+  });
+  h.interrupt();
+  await vi.advanceTimersByTimeAsync(360_000);
+  expect(h.resumes).toHaveLength(0);
+});
+
+test.each([
+  {},
+  { "paseo-bots.bot": "bot", "paseo-bots.context": "live-design" },
+  { "paseo-bots.bot": "bot", [PARENT_AGENT_ID_LABEL]: "parent" },
+  { "paseo-bots.bot": "bot", "paseo-bots.asked-by": "other" },
+])("Bots auto-recovery excludes ordinary, Live Design and child agents: %j", async (labels) => {
+  const h = botRecoveryHarness();
+  h.agent.labels = labels;
+  h.start();
+  h.interrupt();
+  await vi.advanceTimersByTimeAsync(360_000);
+  expect(h.resumes).toHaveLength(0);
+});
+
+test.each([true, false])(
+  "Bots auto-recovery integrates runtime admission (anonymous cancellation: %s)",
+  async (allowAutoResume) => {
+    const session = new SteeringTestSession({ provider: "codex", cwd: process.cwd() });
+    const manager = new AgentManager({
+      clients: {
+        codex: new (class extends TestAgentClient {
+          override async createSession(): Promise<AgentSession> {
+            return session;
+          }
+        })(),
+      },
+      logger,
+    });
+    const agent = await manager.createAgent({ provider: "codex", cwd: process.cwd() }, undefined, {
+      workspaceId: undefined,
+      labels: { "paseo-bots.bot": "test-bot" },
+    });
+    vi.useFakeTimers();
+    try {
+      const run = manager.runAgent(agent.id, "finish this task");
+      await vi.advanceTimersByTimeAsync(0);
+      await manager.cancelAgentRun(agent.id, { allowAutoResume });
+      await run;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(session.startPrompts).toHaveLength(allowAutoResume ? 2 : 1);
+      if (allowAutoResume) {
+        expect(session.startPrompts[1]).toContain("previous turn was interrupted");
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(session.startPrompts).toHaveLength(2);
+      }
+    } finally {
+      manager.prepareForShutdown();
+      await manager.closeAgent(agent.id);
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("Bots auto-recovery keeps explicit Stop suppressed through late provider start events", async () => {
+  const h = botRecoveryHarness();
+  h.start();
+  h.recovery.stop(h.agent.id);
+  h.recovery.observe(h.agent.id, { type: "turn_started", provider: "codex", turnId: "late-start" });
+  h.interrupt("late-start");
+  await vi.advanceTimersByTimeAsync(360_000);
+  expect(h.resumes).toHaveLength(0);
+  h.start();
+  h.interrupt();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(h.resumes).toHaveLength(1);
+});
+
+test("Bots auto-recovery waits for queued messages instead of adding a concurrent continuation", async () => {
+  const session = new SteeringTestSession({ provider: "codex", cwd: process.cwd() });
+  let protectedByQueue = true;
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(): Promise<AgentSession> {
+          return session;
+        }
+      })(),
+    },
+    isBotAutoResumeProtected: () => protectedByQueue,
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "codex", cwd: process.cwd() }, undefined, {
+    workspaceId: undefined,
+    labels: { "paseo-bots.bot": "test-bot" },
+  });
+  vi.useFakeTimers();
+  try {
+    const run = manager.runAgent(agent.id, "finish this task");
+    await vi.advanceTimersByTimeAsync(0);
+    await manager.cancelAgentRun(agent.id, { allowAutoResume: true });
+    await run;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(session.startPrompts).toHaveLength(1);
+    protectedByQueue = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(session.startPrompts).toHaveLength(2);
+  } finally {
+    manager.prepareForShutdown();
+    await manager.closeAgent(agent.id);
+    vi.useRealTimers();
   }
 });
 

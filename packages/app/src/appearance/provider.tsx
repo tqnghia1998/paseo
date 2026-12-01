@@ -1,3 +1,8 @@
+import { usePathname } from "expo-router";
+import { resolveChatContentMaxWidth } from "@/patches/vibing/chat-appearance";
+import { applyChiefTheme } from "@/patches/vibing/chief-theme";
+import { useHostThemeMode } from "@/patches/vibing/host-theme-mode";
+import { resolveEmbeddedThemeInput } from "@/patches/vibing/theme";
 import {
   createContext,
   type ReactNode,
@@ -8,12 +13,7 @@ import {
   useState,
 } from "react";
 import { UnistylesRuntime } from "react-native-unistyles";
-import {
-  DEFAULT_THEME_PREFERENCE,
-  resolveContentMaxWidth,
-  useAppSettings,
-  type AppSettings,
-} from "@/hooks/use-settings";
+import { DEFAULT_THEME_PREFERENCE, useAppSettings, type AppSettings } from "@/hooks/use-settings";
 import {
   rememberPluginThemeHost,
   usePluginThemeCatalog,
@@ -58,17 +58,29 @@ function applyTheme({ preference, contributedTheme }: ApplyThemeInput): void {
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const { settings, updateSettings, isLoading } = useAppSettings();
+  const pathname = usePathname();
+  const contentMaxWidth = resolveChatContentMaxWidth(settings, pathname);
   const [hasAppliedAppearance, setHasAppliedAppearance] = useState(false);
   const options = usePluginThemeCatalog();
   const selected = useMemo(() => {
     if (settings.theme !== PLUGIN_THEME_PREFERENCE) return null;
     return options.find((option) => option.id === settings.pluginThemeId) ?? null;
   }, [options, settings.pluginThemeId, settings.theme]);
+  // Embedded frames follow the host's light/dark mode in memory (never saved).
+  const hostMode = useHostThemeMode();
+  const themeInput = useMemo(
+    () =>
+      resolveEmbeddedThemeInput(
+        { preference: settings.theme, contributedTheme: selected },
+        options,
+        hostMode,
+      ),
+    [settings.theme, selected, options, hostMode],
+  );
 
-  const contentMaxWidth = resolveContentMaxWidth(settings);
   useEffect(() => {
     if (isLoading) return;
-    applyTheme({ preference: settings.theme, contributedTheme: selected });
+    applyTheme(themeInput);
     applyAppearance({
       uiFontFamily: settings.uiFontFamily,
       monoFontFamily: settings.monoFontFamily,
@@ -78,11 +90,13 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       contentMaxWidth,
       syntaxTheme: settings.syntaxTheme,
     });
+    // Chief frame only: re-apply its look after every update, which restores the host colours.
+    applyChiefTheme(hostMode);
     setHasAppliedAppearance(true);
   }, [
     isLoading,
-    selected,
-    settings.theme,
+    themeInput,
+    hostMode,
     settings.uiFontFamily,
     settings.monoFontFamily,
     settings.uiBaseFontSize,

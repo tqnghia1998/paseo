@@ -4074,6 +4074,18 @@ export class DaemonClientCore {
     }
   }
 
+  async suggestAgentTitle(agentId: string): Promise<string> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.suggest_title.response">({
+        message: { type: "agent.suggest_title.request", agentId },
+        timeout: 60_000,
+      });
+    if (!payload.accepted || !payload.title) {
+      throw new Error(payload.error ?? "Could not generate a chat title.");
+    }
+    return payload.title;
+  }
+
   async updateAgent(
     agentId: string,
     updates: { name?: string; labels?: Record<string, string> },
@@ -4963,12 +4975,13 @@ export class DaemonClientCore {
     return payload;
   }
 
-  async cancelAgent(agentId: string): Promise<void> {
+  async cancelAgent(agentId: string, options?: { preventAutoResume?: boolean }): Promise<void> {
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
       type: "cancel_agent_request",
       agentId,
       requestId,
+      preventAutoResume: options?.preventAutoResume,
     });
     const payload = await this.sendRequest({
       requestId,
@@ -7788,7 +7801,15 @@ export class DaemonClientCore {
     });
   }
 
-  async waitForFinish(agentId: string, timeout = 60000): Promise<WaitForFinishResult> {
+  async waitForFinish(
+    agentId: string,
+    timeout = 60000,
+    options?: {
+      waitForActive?: boolean;
+      waitThroughPermission?: boolean;
+      queueMessageId?: string;
+    },
+  ): Promise<WaitForFinishResult> {
     const requestId = this.createRequestId();
     const hasTimeout = Number.isFinite(timeout) && timeout > 0;
     const message = this.codec.parseInbound({
@@ -7796,6 +7817,9 @@ export class DaemonClientCore {
       requestId,
       agentId,
       ...(hasTimeout ? { timeoutMs: timeout } : {}),
+      ...(options?.waitForActive ? { waitForActive: true } : {}),
+      ...(options?.waitThroughPermission ? { waitThroughPermission: true } : {}),
+      ...(options?.queueMessageId ? { queueMessageId: options.queueMessageId } : {}),
     });
     const payload = await this.sendCorrelatedRequest({
       requestId,

@@ -60,6 +60,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   lastActivityAt: z.string().optional(),
   lastUserMessageAt: z.string().nullable().optional(),
   title: z.string().nullable().optional(),
+  botAutoTitle: z.enum(["pending", "claimed"]).optional(),
   labels: z.record(z.string(), z.string()).default({}),
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
   lastStatus: AgentStatusSchema.default("closed"),
@@ -176,10 +177,17 @@ function mergeStoredAgentSnapshot(
       title?: string | null;
       internal?: boolean;
       previousSessions?: StoredPersistenceHandle[];
+      botAutoTitle?: "pending";
+      preserveBotAutoTitle?: boolean;
     };
   },
 ): StoredAgentRecord {
   const record = toStoredAgentRecord(agent, resolveSnapshotFields(agent, existing, overrides));
+  if (!existing) {
+    record.botAutoTitle = overrides.options?.botAutoTitle;
+  } else if (!overrides.hasTitleOverride || overrides.options?.preserveBotAutoTitle) {
+    record.botAutoTitle = existing.botAutoTitle;
+  }
   if (existing && existing.archivedAt !== undefined) {
     record.archivedAt = existing.archivedAt;
   }
@@ -202,6 +210,7 @@ export class AgentStorage {
   private pathById: Map<string, string> = new Map();
   private pathsById: Map<string, Set<string>> = new Map();
   private pendingWrites: Map<string, Promise<void>> = new Map();
+  private pendingRemovals: Map<string, Promise<void>> = new Map();
   private deleting: Set<string> = new Set();
   private daemonAgentIdsByExecution: Map<string, string> = new Map();
   private daemonExecutionKeysByAgentId: Map<string, string> = new Map();
@@ -380,18 +389,20 @@ export class AgentStorage {
 
   private queueRecordMutation(
     agentId: string,
-    mutate: (existing: StoredAgentRecord | null) => StoredAgentRecord,
+    mutate: (existing: StoredAgentRecord | null) => StoredAgentRecord | null,
   ): Promise<void> {
     const prev = this.pendingWrites.get(agentId) ?? Promise.resolve();
-    const next = prev.then(async () => {
-      if (this.deleting.has(agentId)) {
-        return undefined;
-      }
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        if (this.deleting.has(agentId)) {
+          return undefined;
+        }
 
-      const record = mutate(this.cache.get(agentId) ?? null);
-      await this.writeRecord(record);
-      return undefined;
-    });
+        const record = mutate(this.cache.get(agentId) ?? null);
+        if (record) await this.writeRecord(record);
+        return undefined;
+      });
 
     const tracked = next.finally(() => {
       if (this.pendingWrites.get(agentId) === tracked) {
@@ -442,26 +453,41 @@ export class AgentStorage {
     this.deleting.delete(agentId);
   }
 
-  async remove(agentId: string): Promise<void> {
+  remove(agentId: string): Promise<void> {
+    const pending = this.pendingRemovals.get(agentId);
+    if (pending) return pending;
+    // Overlapping callers share the attempt, so failure cannot reopen writes
+    // while another removal is still touching the same files.
+    const removal = this.removeOnce(agentId).then(
+      () => {
+        this.pendingRemovals.delete(agentId);
+        return undefined;
+      },
+      (error) => {
+        this.pendingRemovals.delete(agentId);
+        // A failed delete leaves a usable record. Restore writes before callers
+        // release their admission guards; successful deletion keeps its fence.
+        this.deleting.delete(agentId);
+        throw error;
+      },
+    );
+    this.pendingRemovals.set(agentId, removal);
+    return removal;
+  }
+
+  private async removeOnce(agentId: string): Promise<void> {
     await this.load();
     this.beginDelete(agentId);
     await (this.pendingWrites.get(agentId) ?? Promise.resolve());
-    const paths = Array.from(this.pathsById.get(agentId) ?? []);
-    await Promise.all(
-      paths.map(async (filePath) => {
-        try {
-          await fs.unlink(filePath);
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code && code !== "ENOENT") {
-            this.logger.warn(
-              { err: error, agentId, filePath },
-              "Failed to remove agent record file",
-            );
-          }
-        }
-      }),
-    );
+    // Keep all indexes until deletion succeeds. A partial failure must remain
+    // discoverable and retryable; paths already removed are harmless on retry.
+    for (const filePath of this.pathsById.get(agentId) ?? []) {
+      try {
+        await fs.unlink(filePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
 
     const workspaceId = this.workspaceById.get(agentId);
     this.workspaceById.delete(agentId);
@@ -483,6 +509,8 @@ export class AgentStorage {
       title?: string | null;
       internal?: boolean;
       previousSessions?: StoredPersistenceHandle[];
+      botAutoTitle?: "pending";
+      preserveBotAutoTitle?: boolean;
     },
   ): Promise<void> {
     await this.load();
@@ -504,12 +532,32 @@ export class AgentStorage {
 
   async setTitle(agentId: string, title: string): Promise<void> {
     await this.load();
-    await this.waitForPendingWrite(agentId);
-    const record = await this.get(agentId);
-    if (!record) {
-      throw new Error(`Agent ${agentId} not found`);
-    }
-    await this.upsert({ ...record, title });
+    await this.queueRecordMutation(agentId, (record) => {
+      if (!record) throw new Error(`Agent ${agentId} not found`);
+      return { ...record, title, botAutoTitle: undefined };
+    });
+  }
+
+  async claimBotAutoTitle(agentId: string): Promise<boolean> {
+    await this.load();
+    let claimed = false;
+    await this.queueRecordMutation(agentId, (record) => {
+      if (record?.botAutoTitle !== "pending" || record.archivedAt) return null;
+      claimed = true;
+      return { ...record, botAutoTitle: "claimed" };
+    });
+    return claimed;
+  }
+
+  async finishBotAutoTitle(agentId: string, title: string): Promise<StoredAgentRecord | null> {
+    await this.load();
+    let updated: StoredAgentRecord | null = null;
+    await this.queueRecordMutation(agentId, (record) => {
+      if (record?.botAutoTitle !== "claimed" || record.archivedAt) return null;
+      updated = { ...record, title, botAutoTitle: undefined };
+      return updated;
+    });
+    return updated;
   }
 
   async flush(): Promise<void> {
@@ -654,10 +702,6 @@ export class AgentStorage {
       this.daemonAgentIdsByExecution.delete(key);
     }
     this.daemonExecutionKeysByAgentId.delete(agentId);
-  }
-
-  private async waitForPendingWrite(agentId: string): Promise<void> {
-    await (this.pendingWrites.get(agentId) ?? Promise.resolve()).catch(() => undefined);
   }
 }
 

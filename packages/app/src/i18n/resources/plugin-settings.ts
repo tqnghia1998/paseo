@@ -16,6 +16,7 @@ export const pluginSettings = {
   ar: {
     ...shared,
     gallery: pluginGallery.ar,
+
     screens: {
       open: "فتح",
       offline: "اتصل بهذا المضيف لفتح إعدادات الإضافة.",
@@ -92,6 +93,7 @@ export const pluginSettings = {
   es: {
     ...shared,
     gallery: pluginGallery.es,
+
     screens: {
       open: "Abrir",
       offline: "Conéctate a este host para abrir los ajustes del plugin.",
@@ -169,6 +171,7 @@ export const pluginSettings = {
   fr: {
     ...shared,
     gallery: pluginGallery.fr,
+
     screens: {
       open: "Ouvrir",
       offline: "Connectez-vous à cet hôte pour ouvrir les paramètres du plugin.",
@@ -246,6 +249,7 @@ export const pluginSettings = {
   ja: {
     ...shared,
     gallery: pluginGallery.ja,
+
     screens: {
       open: "開く",
       offline: "このホストに接続してプラグイン設定を開いてください。",
@@ -323,6 +327,7 @@ export const pluginSettings = {
   ko: {
     ...shared,
     gallery: pluginGallery.ko,
+
     screens: {
       open: "열기",
       offline: "플러그인 설정을 열려면 이 호스트에 연결하세요.",
@@ -399,6 +404,7 @@ export const pluginSettings = {
   "pt-BR": {
     ...shared,
     gallery: pluginGallery["pt-BR"],
+
     screens: {
       open: "Abrir",
       offline: "Conecte-se a este host para abrir as configurações do plugin.",
@@ -475,6 +481,7 @@ export const pluginSettings = {
   ru: {
     ...shared,
     gallery: pluginGallery.ru,
+
     screens: {
       open: "Открыть",
       offline: "Подключитесь к этому хосту, чтобы открыть настройки плагина.",
@@ -552,6 +559,7 @@ export const pluginSettings = {
   "zh-CN": {
     ...shared,
     gallery: pluginGallery["zh-CN"],
+
     screens: {
       open: "打开",
       offline: "连接到此主机以打开插件设置。",

@@ -1,19 +1,33 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 // eslint-disable-next-line no-restricted-imports -- verify plugin runtime does not leak raw ReactNative.
 import * as ReactNative from "react-native";
 import { describe, expect, it } from "vitest";
 import { useRevealedText } from "@/hooks/use-revealed-text";
+import { lightTheme } from "@/styles/theme";
+import { compilePlugin } from "../../../server/src/server/plugins/compiler";
 import {
   OMITTED_REACT_NATIVE_EXPORTS,
   createPluginReactNativeRuntime,
   runPluginClientBundle,
   type PluginClientRuntime,
 } from "./evaluate";
+import { toPluginTheme } from "./theme";
 
 const runtime = {
-  paseo: {},
-  async rpc() {},
+  paseo: {
+    agents: {
+      async list() {
+        return { subscription: { subscribe() {}, async release() {} } };
+      },
+    },
+  },
+  async rpc() {
+    return { annotations: [] };
+  },
   openSettings() {},
   openScreen() {},
   openSurface() {},
@@ -39,6 +53,63 @@ function bundle(body: string): string {
 }
 
 describe("evaluatePluginClientBundle", () => {
+  it.each(["paseo-bots", "shell-yeah"])(
+    "loads the bundled %s client and releases its contributions",
+    async (id) => {
+      const root = new URL(`../../../../plugins/${id}/`, import.meta.url);
+      const { clientBundle } = await compilePlugin({
+        client: fileURLToPath(new URL("index.client.ts", root)),
+        server: null,
+      });
+      const plugin = evaluatePluginClientBundle(id, clientBundle!);
+      try {
+        if (id === "paseo-bots") {
+          expect(plugin.settingsScreens.map(({ title }) => title)).toEqual(["Bots"]);
+          expect(plugin.surfaces.map(({ id: surfaceId }) => surfaceId)).toEqual(["bots"]);
+        } else {
+          expect(plugin.timelineRenderers).not.toHaveLength(0);
+        }
+      } finally {
+        await plugin.cleanup();
+      }
+      expect(plugin.timelineTransformers).toEqual([]);
+      expect(plugin.timelineRenderers).toEqual([]);
+      expect(plugin.settingsScreens).toEqual([]);
+    },
+  );
+
+  it("registers only the Vibing dark and light palettes and releases them on cleanup", async () => {
+    const root = new URL("../../../../plugins/space-app-vibing-theme/", import.meta.url);
+    const { clientBundle } = await compilePlugin({
+      client: fileURLToPath(new URL("index.client.ts", root)),
+      server: fileURLToPath(new URL("index.server.ts", root)),
+    });
+    const plugin = evaluatePluginClientBundle("space-app-vibing-theme", clientBundle!);
+    expect(plugin.settingsScreens).toEqual([]);
+    expect(plugin.themes.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: "dark", name: "Space App Vibing" },
+      { id: "light", name: "Space App Vibing Light" },
+    ]);
+    expect(plugin.themes.map(({ appearance }) => appearance)).toEqual(["dark", "light"]);
+    // Borders have their own value; raisedStrong (surface3) is the hover primitive of each mode.
+    expect(plugin.themes.map(({ colors }) => [colors.border, colors.raisedStrong])).toEqual([
+      ["#2b3137", "#2f363d"],
+      ["#dddde2", "#f4f4f7"],
+    ]);
+    // The sidebar is the canvas and the popover the raised card in both modes.
+    expect(plugin.themes.map(({ colors }) => [colors.background, colors.sidebar])).toEqual([
+      ["#1d2125", "#1d2125"],
+      ["#ffffff", "#ffffff"],
+    ]);
+    expect(plugin.themes.map(({ colors }) => [colors.control, colors.popover])).toEqual([
+      ["#24292e", "#24292e"],
+      ["#f8f8fa", "#f8f8fa"],
+    ]);
+    await plugin.cleanup();
+    expect(plugin.settingsScreens).toEqual([]);
+    expect(plugin.themes).toEqual([]);
+  });
+
   it("releases button registrations when client setup throws", () => {
     let active = 0;
     function addButton() {
@@ -934,12 +1005,46 @@ describe("evaluatePluginClientBundle", () => {
         const ui = require("@getpaseo/plugin/client/ui");
         if (typeof legacy.useRevealedText !== "function") throw new Error("Missing legacy reveal hook");
         if (legacy.StreamedText !== ui.StreamedText) throw new Error("Missing current UI exports");
-        if ("useRevealedText" in ui) throw new Error("Legacy hook leaked into current UI");
+        if (legacy.useRevealedText !== ui.useRevealedText) throw new Error("Reveal hooks differ");
         plugin.addScreen({ id: "reveal", title: "Reveal", Component: legacy.useRevealedText });
       `),
     );
     expect(plugin.surfaces[0]?.Component).toBe(useRevealedText);
   });
+
+  it.each(["@getpaseo/plugin/client/react-native", "@getpaseo/plugin/client/ui"])(
+    "renders custom plugin text with the host reveal hook from %s",
+    async (specifier) => {
+      const plugin = evaluatePluginClientBundle(
+        "text-preview",
+        `(function(require) {
+          const { createElement } = require("react");
+          const { useRevealedText } = require("${specifier}");
+          return { default(plugin) {
+            plugin.addSurface("text", function TextPreview() {
+              return createElement("span", null, useRevealedText("Plugin reply", "complete"));
+            });
+            return function() {};
+          } };
+        })`,
+      );
+      try {
+        const surface = plugin.surfaces[0];
+        expect(surface).toBeDefined();
+        const markup = renderToStaticMarkup(
+          createElement(surface.Component, {
+            theme: toPluginTheme(lightTheme),
+            host: { id: "test-host", label: "Test host" },
+            layout: { compact: false, platform: "web" },
+            params: {},
+          }),
+        );
+        expect(markup).toBe("<span>Plugin reply</span>");
+      } finally {
+        await plugin.cleanup();
+      }
+    },
+  );
 
   it("keeps shared and client runtime exports separate", () => {
     expect(() =>

@@ -1308,18 +1308,16 @@ export async function createTerminal(
     ptyProcess.kill();
   }
 
-  // On Windows, node-pty's kill closes the pseudoconsole at once and kills the console's
-  // processes only after a helper process it forks reports them. Closing the pseudoconsole
-  // closes the output pipe, and node-pty reports that as the program's exit. A worker that
-  // exits right after killAndWait drops the helper's kill, and the program keeps running.
-  // Kill the tree ourselves.
+  // Windows node-pty reports pseudoconsole closure as process exit. Kill the tree ourselves
+  // before closing the console, so the worker cannot leave the terminal program running.
   async function forceKillPtyProcess(): Promise<void> {
-    if (process.platform !== "win32") {
-      ptyProcess.kill("SIGKILL");
-      return;
-    }
     const pid = ptyProcess.pid;
-    await signalProcessTree({ pid, kill: (signal) => process.kill(pid, signal) }, "SIGKILL");
+    const killRoot = (signal?: NodeJS.Signals | number): boolean => {
+      if (process.platform === "win32") return process.kill(pid, signal);
+      ptyProcess.kill(typeof signal === "string" ? signal : undefined);
+      return true;
+    };
+    await signalProcessTree({ pid, kill: killRoot }, "SIGKILL");
   }
 
   function waitForProcessExit(timeoutMs: number): Promise<boolean> {
@@ -1359,24 +1357,26 @@ export async function createTerminal(
     }
 
     try {
-      // Windows has no graceful signal, and node-pty's exit event there does not prove the
-      // program ended (see forceKillPtyProcess). End the tree before closing the console.
+      // Discover descendants before the shell exits so reparenting cannot hide its jobs.
+      await forceKillPtyProcess();
       if (process.platform === "win32") {
-        await forceKillPtyProcess();
+        // Close the pseudoconsole only after the tree is stopped.
+        killPtyProcess();
       }
-      killPtyProcess();
     } catch {
       // process may already be gone
     }
 
-    const exitedGracefully = await waitForProcessExit(gracefulTimeoutMs);
-    if (!exitedGracefully) {
+    const exited = await waitForProcessExit(gracefulTimeoutMs);
+    if (!exited) {
       try {
         await forceKillPtyProcess();
       } catch {
         // process may already be gone
       }
-      await waitForProcessExit(forceTimeoutMs);
+      if (!(await waitForProcessExit(forceTimeoutMs))) {
+        throw new Error("Terminal process did not exit after forced stop");
+      }
     }
 
     // Finalize bookkeeping (idempotent if ptyProcess.onExit already fired).

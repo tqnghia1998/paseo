@@ -1,4 +1,4 @@
-import React, {
+import {
   createContext,
   useCallback,
   useContext,
@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
+
 
 /**
  * Ref for a drag gesture inside the sheet's content, set through the gesture's `withRef`. Keep it

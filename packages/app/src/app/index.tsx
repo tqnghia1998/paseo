@@ -1,5 +1,4 @@
-import React from "react";
-import { Redirect, usePathname } from "expo-router";
+import { Redirect, useLocalSearchParams, usePathname, type Href } from "expo-router";
 import { StartupSplashScreen } from "@/screens/startup-splash-screen";
 import { useEarliestOnlineHostServerId, useHostRuntimeBootstrapState } from "@/app/_layout";
 import {
@@ -13,11 +12,41 @@ import {
   useLastWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
+import { resolveEmbeddedTasksEntryRoute } from "@/patches/vibing/embedded-tools";
+import { useEmbeddedFolderWorkspace } from "@/patches/vibing/folder-workspace";
+import {
+  isEmbeddedChiefView,
+  isEmbeddedMockPickerView,
+  isEmbeddedTasksView,
+} from "@/patches/vibing/focus-mode";
+import { ChiefEmbeddedChat } from "@/patches/vibing/chief-chat";
+import { MockPicker } from "@/patches/vibing/mock-picker";
 
 const isDesktop = shouldUseDesktopDaemon();
+const isSpecialEmbeddedView =
+  isEmbeddedChiefView || isEmbeddedMockPickerView || isEmbeddedTasksView;
+
+function EmbeddedTasksEntry({
+  serverId,
+  bootstrapState,
+}: {
+  serverId: string | null;
+  bootstrapState: ReturnType<typeof useHostRuntimeBootstrapState>;
+}) {
+  const splash = <StartupSplashScreen bootstrapState={isDesktop ? bootstrapState : undefined} />;
+  if (!serverId) return splash;
+  return (
+    <>
+      {splash}
+      <Redirect href={resolveEmbeddedTasksEntryRoute(serverId) as Href} />
+    </>
+  );
+}
 
 export default function Index() {
   const pathname = usePathname();
+  const params = useLocalSearchParams<{ folder?: string; "embedded-live-design"?: string }>();
+
   const bootstrapState = useHostRuntimeBootstrapState();
   const anyOnlineHostServerId = useEarliestOnlineHostServerId();
   const hosts = useHosts();
@@ -31,6 +60,19 @@ export default function Index() {
     workspaceSelectionServerId,
     workspaceSelectionWorkspaceId,
   );
+  const targetServerId = anyOnlineHostServerId || hosts[0]?.serverId || null;
+
+  const folderParam = useEmbeddedFolderWorkspace({
+    folder: isSpecialEmbeddedView ? undefined : params.folder,
+    embeddedLiveDesignMessaging: params["embedded-live-design"] === "1",
+    targetServerId,
+  });
+
+  if (isEmbeddedChiefView) return <ChiefEmbeddedChat />;
+  if (isEmbeddedMockPickerView) return <MockPicker />;
+  if (isEmbeddedTasksView) {
+    return <EmbeddedTasksEntry serverId={targetServerId} bootstrapState={bootstrapState} />;
+  }
 
   const startupRoute = resolveStartupRoute({
     route: { kind: "index", pathname },
@@ -49,6 +91,10 @@ export default function Index() {
   });
 
   const splash = <StartupSplashScreen bootstrapState={isDesktop ? bootstrapState : undefined} />;
+  if (folderParam) {
+    return splash;
+  }
+
   if (startupRoute.kind === "redirect") {
     // The loading screen stays up until the target route paints; a redirect alone renders nothing.
     return (

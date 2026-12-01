@@ -1,6 +1,7 @@
 import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { MessagePreview, MessageSender } from "@/components/user-message";
+import { normalizeAssistantCitations } from "@/utils/assistant-markdown-parser";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import type { AttachmentMetadata } from "@/attachments/types";
@@ -95,6 +96,8 @@ import {
   type TextStyle,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { getLiveDesignRewindText } from "@/patches/vibing/live-design";
 import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { getCompactionMarkerLabel } from "./message-compaction-label";
@@ -114,6 +117,7 @@ interface UserMessageProps {
   message: string;
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
+  renderFullContent?: boolean;
   timestamp: number;
   capabilities?: AgentCapabilityFlags;
   client?: DaemonClient | null;
@@ -446,6 +450,73 @@ function UserMessageImagePill({
 
 const MESSAGE_TEXT_DATASET = { messageText: "true" };
 
+// Vibing: sent Live Design context opens read-only and expands inline for chat find.
+function useLiveDesignContextAttachments(
+  attachments: AgentAttachment[],
+  renderFullContent: boolean,
+) {
+  const { t } = useTranslation();
+  const [liveDesignContext, setLiveDesignContext] = useState<string | null>(null);
+  const closeLiveDesignContext = useCallback(() => setLiveDesignContext(null), []);
+  const getLiveDesignContext = useCallback(() => liveDesignContext ?? "", [liveDesignContext]);
+  const liveDesignHeader = useMemo(
+    () => ({
+      title: "Live Design context",
+      actions: (
+        <TurnCopyButton
+          getContent={getLiveDesignContext}
+          accessibilityLabel={t("common.actions.copy")}
+        />
+      ),
+    }),
+    [getLiveDesignContext, t],
+  );
+  const attachmentOpenHandlers = useMemo(
+    () =>
+      attachments.map((attachment) =>
+        attachment.type === "text" && attachment.title === "Live Design context"
+          ? () => setLiveDesignContext(attachment.text)
+          : undefined,
+      ),
+    [attachments],
+  );
+  const expandedContext = useMemo(
+    () =>
+      renderFullContent
+        ? attachments
+            .flatMap((attachment) =>
+              attachment.type === "text" && attachment.title === "Live Design context"
+                ? [attachment.text]
+                : [],
+            )
+            .join("\n\n")
+        : "",
+    [attachments, renderFullContent],
+  );
+  return {
+    attachmentOpenHandlers,
+    expandedLiveDesignContext: expandedContext ? (
+      <Text selectable style={liveDesignContextStyles.text} dataSet={MESSAGE_TEXT_DATASET}>
+        {expandedContext}
+      </Text>
+    ) : null,
+    liveDesignContextViewer:
+      liveDesignContext !== null ? (
+        <AdaptiveModalSheet
+          visible
+          onClose={closeLiveDesignContext}
+          desktopMaxWidth={800}
+          testID="live-design-context-viewer"
+          header={liveDesignHeader}
+        >
+          <Text selectable style={liveDesignContextStyles.text}>
+            {liveDesignContext}
+          </Text>
+        </AdaptiveModalSheet>
+      ) : null,
+  };
+}
+
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
@@ -455,6 +526,7 @@ export const UserMessage = memo(function UserMessage({
   message,
   images = [],
   attachments = [],
+  renderFullContent = false,
   timestamp,
   capabilities,
   client,
@@ -467,6 +539,8 @@ export const UserMessage = memo(function UserMessage({
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
+  const { attachmentOpenHandlers, expandedLiveDesignContext, liveDesignContextViewer } =
+    useLiveDesignContextAttachments(attachments, renderFullContent);
   const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
     () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
@@ -559,6 +633,8 @@ export const UserMessage = memo(function UserMessage({
                   return (
                     <AttachmentFrame
                       key={`${attachment.type}:${"number" in attachment ? attachment.number : index}`}
+                      onPress={attachmentOpenHandlers[index]}
+                      accessibilityLabel={content.title}
                     >
                       <AttachmentLabel
                         icon={content.icon}
@@ -580,6 +656,7 @@ export const UserMessage = memo(function UserMessage({
               </AppearanceText>
             ) : null}
           </MessagePreview>
+          {expandedLiveDesignContext}
         </View>
         {hasText ? (
           <View
@@ -594,7 +671,7 @@ export const UserMessage = memo(function UserMessage({
               <RewindMenu
                 capabilities={capabilities}
                 isPending={rewindMutation.isPending}
-                rewoundText={message}
+                rewoundText={getLiveDesignRewindText(message, attachments)}
                 onRewind={handleRewind}
               />
             ) : null}
@@ -607,9 +684,19 @@ export const UserMessage = memo(function UserMessage({
         ) : null}
       </View>
       <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
+      {liveDesignContextViewer}
     </View>
   );
 });
+
+const liveDesignContextStyles = StyleSheet.create((theme) => ({
+  text: {
+    color: theme.colors.foreground,
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.sm,
+    flexShrink: 1,
+  },
+}));
 
 interface AssistantTurnFooterProps {
   getContent?: () => string;
@@ -743,6 +830,7 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
           {hasMetrics ? <TurnMetricsButton metrics={metrics} /> : null}
         </View>
       ) : null}
+
       {primaryLabel ? (
         <Pressable
           style={assistantTurnFooterStylesheet.labelButton}
@@ -1145,7 +1233,10 @@ export const AssistantMessage = memo(function AssistantMessage({
       onLayout={measureMessage}
     >
       <MarkdownRenderer
-        text={revealedMessage}
+        text={normalizeAssistantCitations(
+          revealedMessage,
+          phase !== "complete" || revealedMessage.length < renderedMessage.text.length,
+        )}
         agentCommands
         streaming={phase !== "complete" || revealedMessage.length < renderedMessage.text.length}
         client={client}

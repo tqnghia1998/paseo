@@ -1,4 +1,5 @@
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
+import { scrimColor } from "@/styles/scrim";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -37,6 +38,7 @@ import {
 } from "@/components/ui/icon-button-chrome";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 
 // Horizontal indent token shared by the sheet header (title, back arrow,
 // leading icon, search input icon) and any row primitive rendered inside the
@@ -93,7 +95,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   desktopOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: scrimColor(theme.scrimStrength, 0.55),
     justifyContent: "center",
     alignItems: "center",
     padding: theme.spacing[6],
@@ -693,6 +695,20 @@ function CompactSheetBody({
   );
 }
 
+function resolveRetainedOverlayState(
+  visible: boolean,
+  shouldRenderWeb: boolean,
+  isSheet: boolean,
+  isPanelActive: boolean,
+) {
+  const overlayPanelActive = isSheet || isPanelActive;
+  return {
+    rendersWebPortal: shouldRenderWeb && isPanelActive,
+    modalLayerActive: (visible || shouldRenderWeb) && overlayPanelActive,
+    overlayActive: visible && overlayPanelActive,
+  };
+}
+
 export function AdaptiveModalSheet({
   header,
   showCloseButton = true,
@@ -718,7 +734,8 @@ export function AdaptiveModalSheet({
   const resolvedSnapPoints = useMemo(() => snapPoints ?? ["65%", "90%"], [snapPoints]);
   const isSheet = isMobile || !isWeb;
   // The sheet registers itself; the desktop dialog does not use it.
-  useDismissibleOverlay(visible && !isSheet, onClose);
+  const isPanelActive = useRetainedPanelActive();
+  useDismissibleOverlay(visible && !isSheet && isPanelActive, onClose);
   const footerView = useMemo(
     () => (footer ? <SheetFooter style={footerContainerStyle}>{footer}</SheetFooter> : null),
     [footer, footerContainerStyle],
@@ -745,7 +762,15 @@ export function AdaptiveModalSheet({
   });
   const [shouldRenderWeb, setShouldRenderWeb] = useState(visible);
   const [isWebClosing, setIsWebClosing] = useState(false);
-  const modalLayer = useGlobalOverlayLayer("modal", visible || shouldRenderWeb);
+  // The desktop portal escapes a hidden retained chat, whose frozen subtree can no
+  // longer commit the exit unmount, so drop it with the chat (as tooltips do).
+  const { rendersWebPortal, modalLayerActive, overlayActive } = resolveRetainedOverlayState(
+    visible,
+    shouldRenderWeb,
+    isSheet,
+    isPanelActive,
+  );
+  const modalLayer = useGlobalOverlayLayer("modal", modalLayerActive);
   const handleDismiss = useCallback(() => {
     handleSheetDismiss();
     onDismiss?.();
@@ -797,7 +822,7 @@ export function AdaptiveModalSheet({
   );
   const setOverlayScope = useOverlayRegistration({
     keys: overlayKeys,
-    active: visible,
+    active: overlayActive,
     layer: modalLayer,
     onKeyDown: handleOverlayKeyDown,
   });
@@ -899,7 +924,7 @@ export function AdaptiveModalSheet({
 
   // On web, use portal to overlay root for consistent stacking with toasts
   if (isWeb && typeof document !== "undefined") {
-    if (!shouldRenderWeb) return null;
+    if (!rendersWebPortal) return null;
     return createPortal(desktopContent, getOverlayRoot());
   }
 

@@ -85,6 +85,7 @@ interface PluginRuntimePort {
 }
 
 interface PluginServiceDependencies {
+  paseoHome?: string;
   usageAgents?: AgentUsageLookup;
   tunnelManager?: TunnelManager;
   settingsDirectory?: string;
@@ -140,7 +141,7 @@ export class PluginService {
     this.logger = logger.child({ module: "plugin-service" });
     this.usageSources = new UsageSourceRegistry(
       Date.now,
-      300_000,
+      undefined,
       this.logger,
       dependencies.usageAgents,
     );
@@ -148,6 +149,7 @@ export class PluginService {
     this.runtime =
       dependencies.runtime ??
       new PluginRuntime(logger, daemonVersion, {
+        paseoHome: dependencies.paseoHome,
         settingsDirectory: dependencies.settingsDirectory,
         onSettingsChanged: (pluginId, settingsId) => {
           for (const listener of this.settingsListeners) listener(pluginId, settingsId);
@@ -307,30 +309,41 @@ export class PluginService {
     this.started = true;
     const config = this.configStore.get();
     this.globalStartsBlocked = config.pluginsEnabled !== true;
-    await this.builtinPlugins.load(async (plugin) => {
+    let earlierPublished: Promise<unknown> = Promise.resolve();
+    const builtinStartup = this.builtinPlugins.load(async (plugin) => {
+      const publishTurn = earlierPublished;
+      let releasePublish!: () => void;
+      earlierPublished = new Promise<void>((resolve) => {
+        releasePublish = resolve;
+      });
       try {
         await this.runtime.startBuiltinPlugin?.(plugin);
+        await publishTurn;
         await this.publishProviderRegistrations(plugin.id, plugin.directory);
         this.publishUsageSources(plugin.id);
         this.publishTunnelProviders(plugin.id);
       } catch (error) {
+        await publishTurn;
         this.logger.error({ err: error, pluginId: plugin.id }, "Failed to start built-in plugin");
+      } finally {
+        releasePublish();
       }
     });
-    if (config.pluginsEnabled === true) {
-      let earlierPublished: Promise<unknown> = Promise.resolve();
-      await Promise.all(
-        Object.entries(config.plugins ?? {})
-          .filter(([, source]) => source.enabled !== false)
-          .map(async ([pluginId]) => {
-            const publishTurn = earlierPublished;
-            const starting = this.startConfigured(pluginId, publishTurn);
-            earlierPublished = Promise.all([publishTurn, starting]);
-            await starting;
-            this.notify(pluginId);
-          }),
-      );
-    }
+    const configuredStartup =
+      config.pluginsEnabled === true
+        ? Promise.all(
+            Object.entries(config.plugins ?? {})
+              .filter(([, source]) => source.enabled !== false)
+              .map(async ([pluginId]) => {
+                const publishTurn = earlierPublished;
+                const starting = this.startConfigured(pluginId, publishTurn);
+                earlierPublished = Promise.all([publishTurn, starting]);
+                await starting;
+                this.notify(pluginId);
+              }),
+          )
+        : Promise.resolve();
+    await Promise.all([builtinStartup, configuredStartup]);
     this.configStore.onFieldChange("pluginsEnabled", (value) => {
       this.handleGlobalSwitch(value === true);
     });

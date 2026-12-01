@@ -101,8 +101,35 @@ describe("toPluginTheme", () => {
         statusSuccess: lightTheme.colors.statusSuccess,
         statusWarning: lightTheme.colors.statusWarning,
         statusDanger: lightTheme.colors.statusDanger,
+        selected: lightTheme.colors.selected,
+        foregroundExtraMuted: lightTheme.colors.foregroundExtraMuted,
+        statusDotRunning: lightTheme.colors.statusDotRunning,
+        statusDotSuccess: lightTheme.colors.statusDotSuccess,
+        statusDotWarning: lightTheme.colors.statusDotWarning,
+        statusDotDanger: lightTheme.colors.statusDotDanger,
       },
     });
+  });
+});
+
+describe("toPluginTheme optional colours", () => {
+  it("omits the optional keys a theme does not have instead of setting them to undefined", () => {
+    const theme = {
+      ...lightTheme,
+      colors: { ...lightTheme.colors, selected: undefined, foregroundExtraMuted: undefined },
+    } as unknown as typeof lightTheme;
+    const colors = toPluginTheme(theme).colors;
+    expect("selected" in colors).toBe(false);
+    expect("foregroundExtraMuted" in colors).toBe(false);
+    expect(colors.statusDotRunning).toBe(lightTheme.colors.statusDotRunning);
+  });
+
+  it("carries the selected tone when the theme has one", () => {
+    const theme = {
+      ...lightTheme,
+      colors: { ...lightTheme.colors, selected: "#c6c9cf" },
+    } as unknown as typeof lightTheme;
+    expect(toPluginTheme(theme).colors.selected).toBe("#c6c9cf");
   });
 });
 
@@ -133,6 +160,55 @@ describe("plugin theme palettes", () => {
         brightBlack: "#6c7086",
       },
     });
+  });
+
+  it("preserves derived surface3 unless raisedStrong is given", () => {
+    for (const contribution of [MOCHA, LATTE]) {
+      const theme = collectPluginThemes(
+        [installed("host-a", [contribution])],
+        new Set(["host-a"]),
+      )[0].theme;
+      expect(theme.colors.border).toBe(contribution.colors.border);
+      expect(theme.colors.borderAccent).toBe(contribution.colors.border);
+    }
+    for (const contribution of [MOCHA, LATTE]) {
+      const withStrong = {
+        ...contribution,
+        colors: { ...contribution.colors, raisedStrong: "#abcdef" },
+      };
+      const theme = collectPluginThemes([installed("host-a", [withStrong])], new Set(["host-a"]))[0]
+        .theme;
+      expect(theme.colors.surface3).toBe("#abcdef");
+      expect(theme.colors.border).toBe(contribution.colors.border);
+      expect(theme.colors.borderAccent).toBe(contribution.colors.border);
+    }
+    const light = collectPluginThemes(
+      [installed("host-a", [{ ...LATTE, colors: { ...LATTE.colors, raisedStrong: "#abcdef" } }])],
+      new Set(["host-a"]),
+    )[0].theme;
+    const plainLight = collectPluginThemes([installed("host-a", [LATTE])], new Set(["host-a"]))[0]
+      .theme;
+    expect(light.colors.surfaceSidebarHover).toBe(plainLight.colors.surfaceSidebarHover);
+  });
+
+  it("paints the sidebar and popover from optional colors and keeps the old defaults", () => {
+    const build = (contribution: PluginThemeContribution) =>
+      collectPluginThemes([installed("host-a", [contribution])], new Set(["host-a"]))[0].theme
+        .colors;
+    // Omitted: dark sidebar = background, light sidebar = control; dark popover = control, light = background.
+    expect(build(MOCHA).surfaceSidebar).toBe(MOCHA.colors.background);
+    expect(build(MOCHA).popover).toBe(MOCHA.colors.control);
+    expect(build(LATTE).surfaceSidebar).toBe(LATTE.colors.control);
+    expect(build(LATTE).popover).toBe(LATTE.colors.background);
+    // Given: both modes take them (a palette whose light control is lighter than the canvas).
+    for (const contribution of [MOCHA, LATTE]) {
+      const colors = build({
+        ...contribution,
+        colors: { ...contribution.colors, sidebar: "#123456", popover: "#654321" },
+      });
+      expect(colors.surfaceSidebar).toBe("#123456");
+      expect(colors.popover).toBe("#654321");
+    }
   });
 
   it("carries the accent on the foreground when no accent is given", () => {

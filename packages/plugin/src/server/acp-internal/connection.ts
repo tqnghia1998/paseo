@@ -110,6 +110,93 @@ interface AcpBoundarySession {
   mutationLane: Promise<void>;
 }
 
+const DEFAULT_SHARED_ACP_IDLE_TIMEOUT_MS = 3 * 60_000;
+
+interface NormalizedShareProcess {
+  enabled: boolean;
+  ignoredEnvKeys: ReadonlySet<string>;
+  sharedEnv: Readonly<Record<string, string>>;
+  idleTimeoutMs: number;
+}
+
+function resolveSharedAcpIdleTimeoutMs(
+  configured: number | undefined,
+  launchEnv: Readonly<Record<string, string | undefined>> | undefined,
+): number {
+  if (Number.isSafeInteger(configured) && configured! > 0) return configured!;
+  const fromEnv = Number(
+    (
+      launchEnv?.PASEO_IDLE_RUNTIME_TIMEOUT_MS ??
+      process.env.PASEO_IDLE_RUNTIME_TIMEOUT_MS ??
+      ""
+    ).trim(),
+  );
+  return Number.isSafeInteger(fromEnv) && fromEnv > 0
+    ? fromEnv
+    : DEFAULT_SHARED_ACP_IDLE_TIMEOUT_MS;
+}
+
+function normalizeShareProcess(
+  option: NonNullable<RunAcpProviderOptions["acpOptions"]>["shareProcess"],
+  launchEnv: Readonly<Record<string, string | undefined>> | undefined,
+): NormalizedShareProcess {
+  if (!option) {
+    return { enabled: false, ignoredEnvKeys: new Set(), sharedEnv: {}, idleTimeoutMs: 0 };
+  }
+  if (option === true) {
+    return {
+      enabled: true,
+      ignoredEnvKeys: new Set(),
+      sharedEnv: {},
+      idleTimeoutMs: resolveSharedAcpIdleTimeoutMs(undefined, launchEnv),
+    };
+  }
+  return {
+    enabled: true,
+    ignoredEnvKeys: new Set(option.ignoredEnvKeys ?? []),
+    sharedEnv: option.sharedEnv ?? {},
+    idleTimeoutMs: resolveSharedAcpIdleTimeoutMs(option.idleTimeoutMs, launchEnv),
+  };
+}
+
+function buildSharedProcessEnv(
+  launch: ProviderLaunch | undefined,
+  sharedEnv: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(sharedEnv)) {
+    if (launch?.env[key] === undefined) result[key] = value;
+  }
+  return result;
+}
+
+function canUseSharedProcess(
+  env: Readonly<Record<string, string>>,
+  launch: ProviderLaunch | undefined,
+  share: NormalizedShareProcess,
+): boolean {
+  if (!share.enabled) return false;
+  for (const [key, value] of Object.entries(env)) {
+    if (share.ignoredEnvKeys.has(key)) continue;
+    if (launch?.env[key] === value) continue;
+    return false;
+  }
+  return true;
+}
+
+function supportedAcpCapabilities(
+  options: RunAcpProviderOptions,
+  agent: AgentCapabilities,
+): ProviderCapability[] {
+  const supported: ProviderCapability[] = [...ADAPTER_CAPABILITIES];
+  if (options.command) supported.push("session.launch_wrap");
+  if (agent.promptCapabilities?.image) supported.push("prompt.image");
+  if (agent.sessionCapabilities?.list) supported.push("session.list");
+  if (agent.loadSession) supported.push("session.persistence");
+  if (options.acpOptions?.deferTurnOnRunningTools) supported.push("prompt.steer");
+  return supported;
+}
+
 export async function createAcpProviderConnection(
   options: RunAcpProviderOptions,
   request: ProviderConnectRequest,
@@ -118,34 +205,33 @@ export async function createAcpProviderConnection(
     throw new Error(`ACP adapter requires provider protocol ${PROVIDER_PROTOCOL_VERSION}`);
   }
   const clientInfo = request.clientInfo ?? DEFAULT_CLIENT_INFO;
-  const probe = await AcpRuntime.start({
+  const shareConfig = normalizeShareProcess(options.acpOptions?.shareProcess, request.launch?.env);
+  const probe = await AcpTransport.start({
     options,
     launch: request.launch,
     clientInfo,
-    boundarySessionId: "capability-probe",
-    env: {},
-    emit: () => undefined,
+    env: shareConfig.enabled ? buildSharedProcessEnv(request.launch, shareConfig.sharedEnv) : {},
+    shared: shareConfig.enabled,
+    idleTimeoutMs: shareConfig.idleTimeoutMs,
   });
-  const supportedCapabilities: ProviderCapability[] = [...ADAPTER_CAPABILITIES];
-  // A connector stream has no process of its own to wrap.
-  if (options.command) supportedCapabilities.push("session.launch_wrap");
-  if (probe.agentCapabilities.promptCapabilities?.image) {
-    supportedCapabilities.push("prompt.image");
+  const shareEnabled =
+    shareConfig.enabled && probe.agentCapabilities.sessionCapabilities?.close !== undefined;
+  if (shareConfig.enabled && !shareEnabled) {
+    await probe.close();
   }
-  if (probe.agentCapabilities.sessionCapabilities?.list) {
-    supportedCapabilities.push("session.list");
-  }
-  if (probe.agentCapabilities.loadSession) {
-    supportedCapabilities.push("session.persistence");
-  }
-  if (options.acpOptions?.deferTurnOnRunningTools) {
-    supportedCapabilities.push("prompt.steer");
-  }
-  const capabilities = negotiateProviderCapabilities(request.capabilities, supportedCapabilities);
+  const capabilities = negotiateProviderCapabilities(
+    request.capabilities,
+    supportedAcpCapabilities(options, probe.agentCapabilities),
+  );
   const listeners = new Set<(event: ProviderEvent) => void>();
   const sessions = new Map<string, AcpBoundarySession>();
   const inFlight = new Set<Promise<void>>();
   const retiring = new Set<Promise<void>>();
+  const trackRetirement = (cleanup: Promise<void>): void => {
+    const settled = cleanup.catch(() => undefined);
+    retiring.add(settled);
+    void settled.then(() => retiring.delete(settled));
+  };
   // Catalogue and listing requests each run a probe runtime that cancellation stops.
   const cancellable = new Map<string, AbortController>();
   let closed = false;
@@ -182,9 +268,18 @@ export async function createAcpProviderConnection(
     runtime.rebindRequest(binding);
     return runtime;
   };
-  const warmProbeTimer = setTimeout(discardWarmProbe, WARM_PROBE_IDLE_MS);
-  warmProbeTimer.unref?.();
-  warmProbe = { runtime: probe, timer: warmProbeTimer };
+  if (!shareConfig.enabled) {
+    const timer = setTimeout(discardWarmProbe, WARM_PROBE_IDLE_MS);
+    timer.unref?.();
+    warmProbe = {
+      runtime: new AcpRuntime(probe, {
+        options,
+        boundarySessionId: "capability-probe",
+        emit: () => undefined,
+      }),
+      timer,
+    };
+  }
 
   const emit = (event: ProviderEvent) => {
     if (closed) return;
@@ -203,15 +298,28 @@ export async function createAcpProviderConnection(
       const session = sessions.get(sessionId);
       if (!session) return false;
       sessions.delete(sessionId);
-      const cleanup = session.runtime.close().catch(() => undefined);
-      retiring.add(cleanup);
-      void cleanup.then(() => retiring.delete(cleanup));
+      trackRetirement(session.runtime.close());
       emit({ type: "session.closed", sessionId, ...(error ? { error } : {}) });
       return true;
     },
+    trackRetirement,
     claimWarmProbe,
     discardWarmProbe,
+    shareConfig: shareEnabled ? shareConfig : { ...shareConfig, enabled: false },
+    sharedTransport: shareEnabled ? probe : null,
+    sharedTransportPromise: null,
   };
+  if (shareEnabled) {
+    const clearSharedIfCurrent = () => {
+      if (state.sharedTransport === probe) state.sharedTransport = null;
+    };
+    probe.setOnUnexpectedExit(() => {
+      clearSharedIfCurrent();
+      trackRetirement(probe.close());
+    });
+    probe.setOnIdleReap(clearSharedIfCurrent);
+    probe.scheduleIdleReap();
+  }
 
   return {
     version: PROVIDER_PROTOCOL_VERSION,
@@ -266,6 +374,17 @@ export async function createAcpProviderConnection(
           ...retiring,
           ...active.map(({ runtime }) => runtime.closeSession()),
         ]);
+        const pendingShared = state.sharedTransportPromise;
+        const currentShared = state.sharedTransport;
+        state.sharedTransport = null;
+        state.sharedTransportPromise = null;
+        const transportsToClose = new Set<AcpTransport>();
+        if (currentShared) transportsToClose.add(currentShared);
+        if (pendingShared) {
+          const started = await pendingShared.catch(() => null);
+          if (started) transportsToClose.add(started);
+        }
+        await Promise.all([...transportsToClose].map((transport) => transport.close()));
         listeners.clear();
       })();
       return closePromise;
@@ -282,11 +401,54 @@ interface AcpConnectionState {
   emit(event: ProviderEvent): void;
   isClosed(): boolean;
   retireSession(sessionId: string, error?: ProviderError): boolean;
+  trackRetirement(cleanup: Promise<void>): void;
   claimWarmProbe(binding: {
     boundarySessionId: string;
     emit: (event: ProviderEvent) => void;
   }): AcpRuntime | null;
   discardWarmProbe(): void;
+  shareConfig: NormalizedShareProcess;
+  sharedTransport: AcpTransport | null;
+  sharedTransportPromise: Promise<AcpTransport> | null;
+}
+
+async function acquireSharedTransport(state: AcpConnectionState): Promise<AcpTransport> {
+  if (state.isClosed()) throw new Error("ACP provider connection is closed");
+  if (state.sharedTransport && !state.sharedTransport.isClosedOrFailed()) {
+    state.sharedTransport.clearIdleTimer();
+    return state.sharedTransport;
+  }
+  if (state.sharedTransportPromise) return state.sharedTransportPromise;
+  const starting = AcpTransport.start({
+    options: state.options,
+    launch: state.launch,
+    clientInfo: state.clientInfo,
+    env: buildSharedProcessEnv(state.launch, state.shareConfig.sharedEnv),
+    shared: true,
+    idleTimeoutMs: state.shareConfig.idleTimeoutMs,
+  })
+    .then(async (transport) => {
+      if (state.isClosed()) {
+        await transport.close();
+        throw new Error("ACP provider connection is closed");
+      }
+      state.sharedTransport = transport;
+      const clearSharedIfCurrent = () => {
+        if (state.sharedTransport === transport) state.sharedTransport = null;
+      };
+      transport.setOnUnexpectedExit(() => {
+        clearSharedIfCurrent();
+        state.trackRetirement(transport.close());
+      });
+      transport.setOnIdleReap(clearSharedIfCurrent);
+      transport.scheduleIdleReap();
+      return transport;
+    })
+    .finally(() => {
+      if (state.sharedTransportPromise === starting) state.sharedTransportPromise = null;
+    });
+  state.sharedTransportPromise = starting;
+  return starting;
 }
 
 function validateAdmission(
@@ -406,25 +568,35 @@ async function withRequestRuntime<Result>(
 ): Promise<void> {
   const { signal } = request;
   signal.throwIfAborted();
-  let runtime: AcpRuntime | null = null;
-  if (request.cwd === undefined) {
-    runtime = state.claimWarmProbe({
-      boundarySessionId: request.boundarySessionId,
-      emit: state.emit,
-    });
-  } else {
-    state.discardWarmProbe();
-  }
-  runtime ??= await AcpRuntime.start({
-    options: state.options,
-    launch: state.launch,
-    clientInfo: state.clientInfo,
-    boundarySessionId: request.boundarySessionId,
-    cwd: request.cwd,
-    env: {},
-    emit: state.emit,
-    signal,
-  });
+  if (request.cwd !== undefined) state.discardWarmProbe();
+  const warm =
+    request.cwd === undefined
+      ? state.claimWarmProbe({
+          boundarySessionId: request.boundarySessionId,
+          emit: state.emit,
+        })
+      : null;
+  const runtime =
+    warm ??
+    new AcpRuntime(
+      state.shareConfig.enabled
+        ? await acquireSharedTransport(state)
+        : await AcpTransport.start({
+            options: state.options,
+            launch: state.launch,
+            clientInfo: state.clientInfo,
+            cwd: request.cwd,
+            env: {},
+            shared: false,
+            signal,
+          }),
+      {
+        options: state.options,
+        launch: state.launch,
+        boundarySessionId: request.boundarySessionId,
+        emit: state.emit,
+      },
+    );
   const closeOnAbort = () => void runtime.close().catch(() => undefined);
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
@@ -505,14 +677,24 @@ async function openSession(
   if (state.sessions.has(input.sessionId))
     throw new Error(`Session already exists: ${input.sessionId}`);
   state.discardWarmProbe();
-  const runtime = await AcpRuntime.start({
+  const useShared =
+    !input.config.wrap && canUseSharedProcess(input.config.env, state.launch, state.shareConfig);
+  const transport = useShared
+    ? await acquireSharedTransport(state)
+    : await AcpTransport.start({
+        options: state.options,
+        launch: state.launch,
+        clientInfo: state.clientInfo,
+        cwd: input.config.cwd,
+        env: input.config.env,
+        wrap: input.config.wrap,
+        shared: false,
+      });
+  const runtime = new AcpRuntime(transport, {
     options: state.options,
     launch: state.launch,
-    clientInfo: state.clientInfo,
     boundarySessionId: input.sessionId,
     cwd: input.config.cwd,
-    env: input.config.env,
-    wrap: input.config.wrap,
     emit: state.emit,
     onRetired: (error) => state.retireSession(input.sessionId, error),
   });
@@ -529,7 +711,7 @@ async function openSession(
     });
     state.emit({ type: "session.ready", requestId: input.requestId, sessionId: input.sessionId });
   } catch (error) {
-    await runtime.close();
+    await runtime.closeSession();
     throw error;
   }
 }
@@ -551,14 +733,9 @@ function requireSession(state: AcpConnectionState, sessionId: string): AcpBounda
 
 interface StartRuntimeOptions {
   launch?: ProviderLaunch;
-  clientInfo?: ProviderClientInfo;
   options: RunAcpProviderOptions;
   boundarySessionId: string;
   cwd?: string;
-  env: Readonly<Record<string, string>>;
-  wrap?: readonly [string, ...string[]];
-  /** Aborting it during startup closes the runtime and rejects with the abort reason. */
-  signal?: AbortSignal;
   emit(event: ProviderEvent): void;
   onRetired?: (error?: ProviderError) => boolean;
 }
@@ -627,11 +804,447 @@ interface AcpToolCallState extends AcpToolCallPresentation {
   included: boolean;
 }
 
-class AcpRuntime {
+interface StartTransportOptions {
+  launch?: ProviderLaunch;
+  clientInfo?: ProviderClientInfo;
+  options: RunAcpProviderOptions;
+  cwd?: string;
+  env: Readonly<Record<string, string>>;
+  wrap?: readonly [string, ...string[]];
+  signal?: AbortSignal;
+  shared: boolean;
+  idleTimeoutMs?: number;
+}
+
+class AcpTransport {
   readonly connection: ClientSideConnection;
   agentCapabilities: AgentCapabilities = {};
-  nativeSessionId = "";
+  readonly shared: boolean;
   private readonly child: ChildProcessWithoutNullStreams | null;
+  private readonly closeConnector: (options?: {
+    force?: boolean;
+    timeoutMs?: number;
+  }) => Promise<void>;
+  private readonly whenConnectorClosedFn: () => Promise<void> | null;
+  private readonly runtimes = new Set<AcpRuntime>();
+  private readonly sessionsByNativeId = new Map<string, AcpRuntime>();
+  private readonly sessionUpdateWireSeqs = new Map<string, number[]>();
+  private readonly fallbackUpdateWireSeqs: number[] = [];
+  private readonly pendingSessionUpdates = new Map<
+    string,
+    Array<{ notification: SessionNotification; wireSeq: number }>
+  >();
+  private readonly promptRequests = new Map<string | number, string>();
+  private openingSessions = 0;
+  private incomingWireSeq = 0;
+  private closing = false;
+  private closePromise: Promise<void> | null = null;
+  private failed = false;
+  private streamFailure: ProviderStreamLimitError | null = null;
+  private onUnexpectedExit: (() => void) | null = null;
+  private onIdleReap: (() => void) | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly idleTimeoutMs: number;
+
+  static async start(options: StartTransportOptions): Promise<AcpTransport> {
+    options.signal?.throwIfAborted();
+    let child: ChildProcessWithoutNullStreams | null = null;
+    let spawnFailure: Promise<never> | null = null;
+    let stream: Stream;
+    let closeConnector: (options?: {
+      force?: boolean;
+      timeoutMs?: number;
+    }) => Promise<void> = async () => {};
+    let whenConnectorClosed: () => Promise<void> | null = () => null;
+    let onPartialWireRead: (() => void) | null = null;
+    let onStreamLimit: ((error: ProviderStreamLimitError) => void) | null = null;
+    if (options.options.command) {
+      // COMPAT(pluginProviderLaunch): added in v0.10.0, remove after 2027-03-29 once plugin host floor >= v0.10.0.
+      // Standalone callers and older hosts do not send a daemon-resolved launch.
+      const launch = options.launch ?? {
+        command: options.options.command[0],
+        args: options.options.command.slice(1),
+        env: process.env,
+      };
+      child = spawnProcess(launch.command, launch.args, {
+        wrap: options.wrap,
+        cwd: options.cwd,
+        env: { ...launch.env, ...options.env },
+        stdio: "pipe",
+      });
+      spawnFailure = new Promise<never>((_resolve, reject) => child!.once("error", reject));
+      child.stderr.on("data", () => undefined);
+      const output = Writable.toWeb(child.stdin) as unknown as NodeWritableStream;
+      const rawInput = Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>;
+      const input = observePartialWireReads(rawInput, () => onPartialWireRead?.());
+      stream = createBoundedAcpNdJsonStream(output, input, (error) => onStreamLimit?.(error));
+    } else {
+      if (options.wrap) throw new Error("An ACP connector cannot run behind a launch wrap");
+      const owned = ownConnectorStream(await options.options.connector());
+      stream = owned.stream;
+      closeConnector = owned.close;
+      whenConnectorClosed = owned.whenClosed;
+    }
+    const transport = new AcpTransport(stream, child, closeConnector, whenConnectorClosed, options);
+    onPartialWireRead = () => transport.notePartialWireRead();
+    onStreamLimit = (error) => transport.handleStreamLimit(error);
+    const closeOnAbort = () => void transport.close().catch(() => undefined);
+    options.signal?.addEventListener("abort", closeOnAbort, { once: true });
+    try {
+      const initialize = withTimeout(
+        transport.call(
+          transport.connection.initialize({
+            protocolVersion: PROTOCOL_VERSION,
+            clientCapabilities: { elicitation: { form: {} } },
+            clientInfo: options.clientInfo ?? DEFAULT_CLIENT_INFO,
+          }),
+        ),
+        options.options.acpOptions?.startupTimeoutMs ?? 10_000,
+        `ACP provider ${options.options.id} did not initialize`,
+      );
+      const initialized = spawnFailure
+        ? await Promise.race([initialize, spawnFailure])
+        : await initialize;
+      options.signal?.throwIfAborted();
+      if (transport.streamFailure) throw transport.streamFailure;
+      transport.agentCapabilities = initialized.agentCapabilities ?? {};
+      return transport;
+    } catch (error) {
+      await transport.close();
+      options.signal?.throwIfAborted();
+      throw error;
+    } finally {
+      options.signal?.removeEventListener("abort", closeOnAbort);
+    }
+  }
+
+  private constructor(
+    stream: Stream,
+    child: ChildProcessWithoutNullStreams | null,
+    closeConnector: (options?: { force?: boolean; timeoutMs?: number }) => Promise<void>,
+    whenConnectorClosed: () => Promise<void> | null,
+    private readonly options: StartTransportOptions,
+  ) {
+    this.idleTimeoutMs = options.idleTimeoutMs ?? 0;
+    this.shared = options.shared;
+    this.child = child;
+    this.closeConnector = closeConnector;
+    this.whenConnectorClosedFn = whenConnectorClosed;
+    const client: Client = {
+      requestPermission: (request) => this.handlePermissionRequest(request),
+      createElicitation: (request) => {
+        const sessionId = "sessionId" in request ? request.sessionId : undefined;
+        const runtime =
+          typeof sessionId === "string" ? this.sessionsByNativeId.get(sessionId) : undefined;
+        return runtime?.createElicitation(request) ?? Promise.resolve({ action: "decline" });
+      },
+      sessionUpdate: (notification) => this.handleSessionUpdate(notification),
+    };
+    this.connection = new ClientSideConnection(
+      () => client,
+      routeMessages(
+        stream,
+        (method, params) => this.handleVendorNotification(method, params),
+        (message) => this.observeIncomingMessage(message),
+        (message) => this.observeOutgoingMessage(message),
+      ),
+    );
+    void this.connection.closed.then(() => {
+      if (child) {
+        // Pending RPCs may reject before the child emits "close".
+        for (const runtime of this.runtimes) runtime.noteTransportClosed();
+      } else {
+        this.handleProcessFailure("ACP transport closed unexpectedly", true);
+      }
+    });
+    child?.on("error", (error) => {
+      this.handleProcessFailure(describeError(error), false);
+    });
+    child?.once("close", (code, signal) => {
+      this.handleProcessFailure(`ACP process exited (${signal ?? code ?? "unknown"})`, true);
+    });
+  }
+
+  setOnUnexpectedExit(callback: () => void): void {
+    this.onUnexpectedExit = callback;
+  }
+
+  setOnIdleReap(callback: () => void): void {
+    this.onIdleReap = callback;
+  }
+
+  clearIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private isIdle(): boolean {
+    return (
+      this.shared &&
+      !this.closing &&
+      !this.failed &&
+      this.runtimes.size === 0 &&
+      this.openingSessions === 0
+    );
+  }
+
+  scheduleIdleReap(): void {
+    this.clearIdleTimer();
+    if (!this.isIdle() || !(this.idleTimeoutMs > 0)) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (!this.isIdle()) return;
+      this.onIdleReap?.();
+      void this.close().catch(() => undefined);
+    }, this.idleTimeoutMs);
+    this.idleTimer.unref?.();
+  }
+
+  isClosedOrFailed(): boolean {
+    return this.closing || this.failed;
+  }
+
+  currentWireSeq(): number {
+    return this.incomingWireSeq;
+  }
+
+  whenConnectorClosed(): Promise<void> | null {
+    return this.whenConnectorClosedFn();
+  }
+
+  activeRuntimeCount(): number {
+    return this.runtimes.size;
+  }
+
+  registerRuntime(runtime: AcpRuntime): void {
+    this.clearIdleTimer();
+    this.runtimes.add(runtime);
+  }
+
+  beginSessionOpen(): void {
+    this.clearIdleTimer();
+    this.openingSessions += 1;
+  }
+
+  endSessionOpen(): void {
+    this.openingSessions = Math.max(0, this.openingSessions - 1);
+    if (this.openingSessions === 0) {
+      this.pendingSessionUpdates.clear();
+      this.scheduleIdleReap();
+    }
+  }
+
+  bindNativeSession(nativeSessionId: string, runtime: AcpRuntime): void {
+    this.sessionsByNativeId.set(nativeSessionId, runtime);
+    const buffered = this.pendingSessionUpdates.get(nativeSessionId);
+    if (buffered) {
+      this.pendingSessionUpdates.delete(nativeSessionId);
+      for (const { notification, wireSeq } of buffered) {
+        void runtime.enqueueSessionUpdate(notification, wireSeq);
+      }
+    }
+  }
+
+  unbindRuntime(runtime: AcpRuntime, nativeSessionId: string): void {
+    this.runtimes.delete(runtime);
+    if (nativeSessionId) {
+      if (this.sessionsByNativeId.get(nativeSessionId) === runtime) {
+        this.sessionsByNativeId.delete(nativeSessionId);
+      }
+      this.sessionUpdateWireSeqs.delete(nativeSessionId);
+      this.pendingSessionUpdates.delete(nativeSessionId);
+    }
+    this.scheduleIdleReap();
+  }
+
+  call<Value>(operation: Promise<Value>): Promise<Value> {
+    if (this.connection.signal.aborted) {
+      return Promise.reject(this.transportClosedError("ACP transport is closed"));
+    }
+    return Promise.race([
+      operation,
+      this.connection.closed.then(() => {
+        throw this.transportClosedError("ACP transport closed unexpectedly");
+      }),
+    ]);
+  }
+
+  private transportClosedError(fallback: string): Error {
+    if (this.streamFailure) return this.streamFailure;
+    const reason = this.connection.signal.reason;
+    return reason instanceof ProviderStreamLimitError ? reason : new Error(fallback);
+  }
+
+  close(options?: { force?: boolean; timeoutMs?: number; killGraceMs?: number }): Promise<void> {
+    if (this.closePromise) return this.closePromise;
+    this.clearIdleTimer();
+    this.closing = true;
+    const promise = this.closeInternal(options).catch((error) => {
+      if (this.closePromise === promise) this.closePromise = null;
+      throw error;
+    });
+    this.closePromise = promise;
+    return promise;
+  }
+
+  private async closeInternal(options?: {
+    force?: boolean;
+    timeoutMs?: number;
+    killGraceMs?: number;
+  }): Promise<void> {
+    this.promptRequests.clear();
+    this.pendingSessionUpdates.clear();
+    await this.closeConnector(options);
+    const child = this.child;
+    // A stream failure can leave the provider alive even though the transport is failed.
+    if (!child || child.pid === undefined) return;
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+    await terminateProcess(child, "SIGTERM");
+    if (await settlesWithin(closed, options?.killGraceMs ?? 1_000)) return;
+    await terminateProcess(child);
+    if (!(await settlesWithin(closed, 1_000))) {
+      throw new Error(`ACP provider ${this.options.options.id} did not terminate after SIGKILL`);
+    }
+  }
+
+  private singleRuntime(): AcpRuntime | undefined {
+    if (this.shared || this.runtimes.size !== 1) return undefined;
+    return this.runtimes.values().next().value;
+  }
+
+  private observeOutgoingMessage(message: unknown): void {
+    if (typeof message !== "object" || message === null) return;
+    const record = message as Record<string, unknown>;
+    if (
+      record.method === "session/prompt" &&
+      (typeof record.id === "string" || typeof record.id === "number") &&
+      typeof record.params === "object" &&
+      record.params !== null &&
+      typeof (record.params as Record<string, unknown>).sessionId === "string"
+    ) {
+      this.promptRequests.set(
+        record.id,
+        (record.params as Record<string, unknown>).sessionId as string,
+      );
+    }
+  }
+
+  private observeIncomingMessage(message: unknown): void {
+    if (typeof message !== "object" || message === null) return;
+    const record = message as Record<string, unknown>;
+    if (record.method === "session/update") {
+      this.recordIncomingSessionUpdate(record.params);
+      return;
+    }
+    if (!("method" in record) && "id" in record) {
+      this.recordIncomingResponse(record.id, record.result);
+    }
+  }
+
+  private recordIncomingSessionUpdate(params: unknown): void {
+    const wireSeq = ++this.incomingWireSeq;
+    const sessionId = readSessionIdField(params);
+    if (!sessionId) {
+      this.fallbackUpdateWireSeqs.push(wireSeq);
+      return;
+    }
+    let queue = this.sessionUpdateWireSeqs.get(sessionId);
+    if (!queue) {
+      queue = [];
+      this.sessionUpdateWireSeqs.set(sessionId, queue);
+    }
+    queue.push(wireSeq);
+  }
+
+  private recordIncomingResponse(reqId: unknown, result: unknown): void {
+    let promptSessionId: string | undefined;
+    if (typeof reqId === "string" || typeof reqId === "number") {
+      promptSessionId = this.promptRequests.get(reqId);
+      if (promptSessionId !== undefined) this.promptRequests.delete(reqId);
+    }
+    if (
+      typeof result !== "object" ||
+      result === null ||
+      typeof (result as Record<string, unknown>).stopReason !== "string"
+    ) {
+      return;
+    }
+    const wireSeq = ++this.incomingWireSeq;
+    const target =
+      (promptSessionId ? this.sessionsByNativeId.get(promptSessionId) : undefined) ??
+      this.singleRuntime();
+    target?.notePromptResponseWireSeq(wireSeq);
+  }
+
+  private handlePermissionRequest(
+    request: RequestPermissionRequest,
+  ): Promise<RequestPermissionResponse> {
+    const runtime = this.sessionsByNativeId.get(request.sessionId) ?? this.singleRuntime();
+    if (!runtime) return Promise.resolve({ outcome: { outcome: "cancelled" } });
+    return runtime.requestPermission(request);
+  }
+
+  private handleSessionUpdate(notification: SessionNotification): Promise<void> {
+    const queue = this.sessionUpdateWireSeqs.get(notification.sessionId);
+    const wireSeq = queue?.shift() ?? this.fallbackUpdateWireSeqs.shift() ?? ++this.incomingWireSeq;
+    if (queue && queue.length === 0) this.sessionUpdateWireSeqs.delete(notification.sessionId);
+    const runtime = this.sessionsByNativeId.get(notification.sessionId) ?? this.singleRuntime();
+    if (runtime) return runtime.enqueueSessionUpdate(notification, wireSeq);
+    if (this.openingSessions > 0) {
+      let buffered = this.pendingSessionUpdates.get(notification.sessionId);
+      if (!buffered) {
+        buffered = [];
+        this.pendingSessionUpdates.set(notification.sessionId, buffered);
+      }
+      buffered.push({ notification, wireSeq });
+    }
+    return Promise.resolve();
+  }
+
+  private handleVendorNotification(method: string, params: unknown): void {
+    const sessionId =
+      typeof params === "object" &&
+      params !== null &&
+      typeof (params as Record<string, unknown>).sessionId === "string"
+        ? ((params as Record<string, unknown>).sessionId as string)
+        : null;
+    if (sessionId) {
+      this.sessionsByNativeId.get(sessionId)?.vendorNotification(method, params);
+      return;
+    }
+    for (const runtime of this.runtimes) {
+      runtime.vendorNotification(method, params);
+    }
+  }
+
+  private notePartialWireRead(): void {
+    for (const runtime of this.runtimes) runtime.notePartialWireRead();
+  }
+
+  private handleProcessFailure(message: string, allowIdleReopen: boolean): void {
+    if (this.closing || this.failed) return;
+    this.failed = true;
+    this.onUnexpectedExit?.();
+    for (const runtime of this.runtimes) {
+      runtime.handleTransportFailure(message, allowIdleReopen);
+    }
+  }
+
+  private handleStreamLimit(error: ProviderStreamLimitError): void {
+    this.streamFailure ??= error;
+    this.handleProcessFailure(error.message, false);
+    void this.close({ force: true }).catch(() => undefined);
+  }
+}
+
+class AcpRuntime {
+  readonly connection: ClientSideConnection;
+  readonly agentCapabilities: AgentCapabilities;
+  nativeSessionId = "";
+  private readonly transport: AcpTransport;
   private emit: (event: ProviderEvent) => void;
   private readonly messages = new Map<string, string>();
   private readonly toolCalls = new Map<string, AcpToolCallState>();
@@ -673,154 +1286,69 @@ class AcpRuntime {
   private retirementFinalized = false;
   private processFailed = false;
   private processFailureMessage: string | null = null;
-  private streamFailure: ProviderStreamLimitError | null = null;
   private canReopen = false;
   private hadWorkAtTransportClose = false;
   private configTransaction = false;
   private stagedTransformerConfig: ProviderConfigState | null = null;
-  private readonly closeConnector: (options?: {
-    force?: boolean;
-    timeoutMs?: number;
-  }) => Promise<void>;
-  private readonly whenConnectorClosed: () => Promise<void> | null;
   private notificationLane: Promise<void> = Promise.resolve();
-  private incomingWireSeq = 0;
-  private readonly sessionUpdateWireSeqs: number[] = [];
   private autoAccept = false;
   private activePrompt: ActivePrompt | null = null;
   private lastUsage: ProviderUsage = {};
 
-  static async start(options: StartRuntimeOptions): Promise<AcpRuntime> {
-    options.signal?.throwIfAborted();
-    let child: ChildProcessWithoutNullStreams | null = null;
-    let spawnFailure: Promise<never> | null = null;
-    let stream: Stream;
-    let closeConnector: (options?: {
-      force?: boolean;
-      timeoutMs?: number;
-    }) => Promise<void> = async () => {};
-    let whenConnectorClosed: () => Promise<void> | null = () => null;
-    let onPartialWireRead: (() => void) | null = null;
-    let onStreamLimit: ((error: ProviderStreamLimitError) => void) | null = null;
-    if (options.options.command) {
-      // COMPAT(pluginProviderLaunch): added in v0.10.0, remove after 2027-03-29 once plugin host floor >= v0.10.0.
-      // Standalone callers and older hosts do not send a daemon-resolved launch.
-      const launch = options.launch ?? {
-        command: options.options.command[0],
-        args: options.options.command.slice(1),
-        env: process.env,
-      };
-      child = spawnProcess(launch.command, launch.args, {
-        wrap: options.wrap,
-        cwd: options.cwd,
-        env: { ...launch.env, ...options.env },
-        stdio: "pipe",
-      });
-      spawnFailure = new Promise<never>((_resolve, reject) => child!.once("error", reject));
-      child.stderr.on("data", () => undefined);
-      const output = Writable.toWeb(child.stdin) as unknown as NodeWritableStream;
-      const rawInput = Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>;
-      const input = observePartialWireReads(rawInput, () => onPartialWireRead?.());
-      stream = createBoundedAcpNdJsonStream(output, input, (error) => onStreamLimit?.(error));
-    } else {
-      if (options.wrap) throw new Error("An ACP connector cannot run behind a launch wrap");
-      const owned = ownConnectorStream(await options.options.connector());
-      stream = owned.stream;
-      closeConnector = owned.close;
-      whenConnectorClosed = owned.whenClosed;
-    }
-    const runtime = new AcpRuntime(stream, child, closeConnector, whenConnectorClosed, options);
-    onPartialWireRead = () => runtime.notePartialWireRead();
-    onStreamLimit = (error) => runtime.handleStreamLimit(error);
-    // Closing ends the transport, which fails the pending initialize below.
-    const closeOnAbort = () => void runtime.close().catch(() => undefined);
-    options.signal?.addEventListener("abort", closeOnAbort, { once: true });
-    try {
-      const initialize = withTimeout(
-        runtime.call(
-          runtime.connection.initialize({
-            protocolVersion: PROTOCOL_VERSION,
-            clientCapabilities: { elicitation: { form: {} } },
-            clientInfo: options.clientInfo ?? DEFAULT_CLIENT_INFO,
-          }),
-        ),
-        options.options.acpOptions?.startupTimeoutMs ?? 10_000,
-        `ACP provider ${options.options.id} did not initialize`,
-      );
-      const initialized = spawnFailure
-        ? await Promise.race([initialize, spawnFailure])
-        : await initialize;
-      options.signal?.throwIfAborted();
-      runtime.agentCapabilities = initialized.agentCapabilities ?? {};
-      return runtime;
-    } catch (error) {
-      await runtime.close();
-      options.signal?.throwIfAborted();
-      throw error;
-    } finally {
-      options.signal?.removeEventListener("abort", closeOnAbort);
+  constructor(
+    transport: AcpTransport,
+    private readonly options: StartRuntimeOptions,
+  ) {
+    this.transport = transport;
+    this.connection = transport.connection;
+    this.agentCapabilities = transport.agentCapabilities;
+    this.emit = options.emit;
+    this.transformers = options.options.transformers ?? [];
+    this.transport.registerRuntime(this);
+  }
+
+  enqueueSessionUpdate(notification: SessionNotification, wireSeq: number): Promise<void> {
+    return this.enqueueNotification(() => this.sessionUpdate(notification, wireSeq));
+  }
+
+  notePromptResponseWireSeq(wireSeq: number): void {
+    if (this.activePrompt && this.activePrompt.lastPromptResponseWireSeq === null) {
+      this.activePrompt.lastPromptResponseWireSeq = wireSeq;
     }
   }
 
-  private constructor(
-    stream: Stream,
-    child: ChildProcessWithoutNullStreams | null,
-    closeConnector: (options?: { force?: boolean; timeoutMs?: number }) => Promise<void>,
-    whenConnectorClosed: () => Promise<void> | null,
-    private readonly options: StartRuntimeOptions,
-  ) {
-    this.child = child;
-    this.closeConnector = closeConnector;
-    this.whenConnectorClosed = whenConnectorClosed;
-    this.emit = options.emit;
-    this.transformers = options.options.transformers ?? [];
-    const client: Client = {
-      requestPermission: (request) => this.requestPermission(request),
-      createElicitation: (request) => this.createElicitation(request),
-      sessionUpdate: (notification) => {
-        const wireSeq = this.sessionUpdateWireSeqs.shift() ?? ++this.incomingWireSeq;
-        return this.enqueueNotification(() => this.sessionUpdate(notification, wireSeq));
-      },
-    };
-    this.connection = new ClientSideConnection(
-      () => client,
-      routeIncomingMessages(
-        stream,
-        (method, params) => this.vendorNotification(method, params),
-        (message) => this.observeWireMessage(message),
-      ),
-    );
-    void this.connection.closed.then(() => {
-      if (child) {
-        // The pipe can close and reject pending RPCs before the child emits "close".
-        this.hadWorkAtTransportClose = this.hasPendingWork();
-      } else {
-        this.handleUnexpectedExit("ACP transport closed unexpectedly");
-      }
-      return undefined;
+  noteTransportClosed(): void {
+    this.hadWorkAtTransportClose = this.hasPendingWork();
+  }
+
+  handleTransportFailure(message: string, allowIdleReopen: boolean): void {
+    if (this.closing || this.processFailed) return;
+    this.processFailed = true;
+    this.processFailureMessage = message;
+    if (
+      allowIdleReopen &&
+      this.canReopen &&
+      !this.hadWorkAtTransportClose &&
+      !this.hasPendingWork() &&
+      this.options.onRetired?.()
+    ) {
+      return;
+    }
+    this.settlePendingWork(message);
+    if (!this.nativeSessionId) return;
+    this.emit({
+      type: "session.runtime_failed",
+      sessionId: this.options.boundarySessionId,
+      error: { message },
     });
-    child?.on("error", (error) => {
-      const message = describeError(error);
-      this.processFailed = true;
-      this.processFailureMessage = message;
-      this.settlePendingWork(message);
-      if (this.closing || !this.nativeSessionId) return;
-      this.emit({
-        type: "session.runtime_failed",
-        sessionId: this.options.boundarySessionId,
-        error: { message },
-      });
-    });
-    child?.once("close", (code, signal) => {
-      this.handleUnexpectedExit(`ACP process exited (${signal ?? code ?? "unknown"})`);
-    });
+  }
+
+  private hasPendingWork(): boolean {
+    return this.activePrompt !== null || this.configTransaction || this.permissions.size > 0;
   }
 
   isUsable(): boolean {
-    if (this.closing || this.processFailed) return false;
-    if (this.child && (this.child.exitCode !== null || this.child.signalCode !== null))
-      return false;
-    return true;
+    return !this.closing && !this.processFailed && !this.transport.isClosedOrFailed();
   }
 
   rebindRequest(binding: {
@@ -845,6 +1373,8 @@ class AcpRuntime {
         persistence: input.persistence,
         systemPrompt: input.config.systemPrompt,
         agentMetadata: jsonValue(this.agentCapabilities._meta ?? null),
+        env: input.config.env,
+        sharedProcess: this.transport.shared,
       });
       nativeSessionId ??= prepared?.sessionId ?? null;
       Object.assign(metadata, prepared?.metadata);
@@ -855,6 +1385,7 @@ class AcpRuntime {
       // ACP agents replay the loaded session's updates before session/load resolves,
       // so the native id must be registered first for them to pass the session filter.
       this.nativeSessionId = nativeSessionId;
+      this.transport.bindNativeSession(nativeSessionId, this);
       this.replayWindow = input.history === "replay" ? "replay" : "skip";
       response = await this.call(
         this.connection.loadSession({
@@ -867,15 +1398,21 @@ class AcpRuntime {
       await this.drainNotifications();
       if (!this.options.options.acpOptions?.loadReplayQuietPeriodMs) this.replayWindow = null;
     } else {
-      const newSession = await this.call(
-        this.connection.newSession({
-          cwd: input.config.cwd,
-          mcpServers,
-          ...(meta ? { _meta: meta } : {}),
-        }),
-      );
-      response = newSession;
-      this.nativeSessionId = newSession.sessionId;
+      this.transport.beginSessionOpen();
+      try {
+        const newSession = await this.call(
+          this.connection.newSession({
+            cwd: input.config.cwd,
+            mcpServers,
+            ...(meta ? { _meta: meta } : {}),
+          }),
+        );
+        response = newSession;
+        this.nativeSessionId = newSession.sessionId;
+        this.transport.bindNativeSession(newSession.sessionId, this);
+      } finally {
+        this.transport.endSessionOpen();
+      }
     }
     this.modes = response.modes ?? null;
     this.configOptions = response.configOptions ?? [];
@@ -925,10 +1462,17 @@ class AcpRuntime {
     if (cwd === undefined && this.options.options.acpOptions?.workspaceOnlyCatalog) {
       return { models: [], modes: [] };
     }
-    const response = await this.call(
-      this.connection.newSession({ cwd: cwd ?? process.cwd(), mcpServers: [] }),
-    );
-    this.nativeSessionId = response.sessionId;
+    this.transport.beginSessionOpen();
+    let response: NewSessionResponse;
+    try {
+      response = await this.call(
+        this.connection.newSession({ cwd: cwd ?? process.cwd(), mcpServers: [] }),
+      );
+      this.nativeSessionId = response.sessionId;
+      this.transport.bindNativeSession(response.sessionId, this);
+    } finally {
+      this.transport.endSessionOpen();
+    }
     this.modes = response.modes ?? null;
     this.configOptions = response.configOptions ?? [];
     let catalog = toProviderCatalog(this.modes, this.configOptions);
@@ -1155,9 +1699,10 @@ class AcpRuntime {
           message: `Stopped unresponsive ${this.options.options.id} process after cancel timed out. This provider does not support session resume; start a new agent or reload to continue.`,
         };
     try {
-      await this.close({ force: forceClose, timeoutMs: killGraceMs, killGraceMs });
+      if (this.transport.shared) await this.closeSession();
+      else await this.close({ force: forceClose, timeoutMs: killGraceMs, killGraceMs });
     } catch (closeError) {
-      void this.whenConnectorClosed()?.then(
+      void this.transport.whenConnectorClosed()?.then(
         () => this.finalizeRetiredTurn(active.turnId, true, error),
         () => undefined,
       );
@@ -1192,13 +1737,33 @@ class AcpRuntime {
       }
     }
     // ACP v1 has no response or end boundary for session/cancel once session/prompt
-    // already returned. Close the process first while the turn still appears running,
-    // then emit the canceled turn synchronously before request.completed and session.closed
-    // so queued work and config changes immediately observe the retired session.
+    // already returned. Close the session (or the dedicated process) first while the turn
+    // still appears running, then emit the canceled turn synchronously before
+    // request.completed and session.closed so queued work immediately observes retirement.
+    if (this.transport.shared) {
+      let closeSessionFailed = false;
+      if (this.nativeSessionId && !this.closing && !this.transport.isClosedOrFailed()) {
+        try {
+          await withTimeout(
+            this.call(this.connection.closeSession({ sessionId: this.nativeSessionId })),
+            1_000,
+            `ACP session ${this.nativeSessionId} did not close`,
+          );
+        } catch {
+          closeSessionFailed = true;
+        }
+      }
+      await this.close({ force: cancelTimedOut, timeoutMs: 1_000 });
+      if (closeSessionFailed && this.transport.activeRuntimeCount() === 0) {
+        await this.transport.close({ force: true, timeoutMs: 1_000 }).catch(() => undefined);
+      }
+      this.finalizeRetiredTurn(deferredTurnId, false);
+      return { retired: true };
+    }
     try {
       await this.close({ force: cancelTimedOut, timeoutMs: 1_000 });
     } catch (error) {
-      void this.whenConnectorClosed()?.then(
+      void this.transport.whenConnectorClosed()?.then(
         () => this.finalizeRetiredTurn(deferredTurnId, true),
         () => undefined,
       );
@@ -1380,7 +1945,7 @@ class AcpRuntime {
       // Let the ACP SDK flush the cancel response on the wire before closing the session/stream.
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    if (this.nativeSessionId) {
+    if (this.nativeSessionId && !this.transport.isClosedOrFailed()) {
       await withTimeout(
         this.call(this.connection.closeSession({ sessionId: this.nativeSessionId })),
         1_000,
@@ -1407,18 +1972,9 @@ class AcpRuntime {
     killGraceMs?: number;
   }): Promise<void> {
     this.settlePendingWork();
-    await this.closeConnector(options);
-    const child = this.child;
-    if (!child || this.processFailed) return;
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-    const killGraceMs = options?.killGraceMs ?? 1_000;
-    await terminateProcess(child, "SIGTERM");
-    if (await settlesWithin(closed, killGraceMs)) return;
-    await terminateProcess(child);
-    if (!(await settlesWithin(closed, 1_000))) {
-      throw new Error(`ACP provider ${this.options.options.id} did not terminate after SIGKILL`);
-    }
+    this.transport.unbindRuntime(this, this.nativeSessionId);
+    if (this.transport.shared) return;
+    await this.transport.close(options);
   }
 
   private async applyInitialConfig(config: ProviderSessionConfig): Promise<void> {
@@ -1637,9 +2193,7 @@ class AcpRuntime {
     }
   }
 
-  private async requestPermission(
-    request: RequestPermissionRequest,
-  ): Promise<RequestPermissionResponse> {
+  async requestPermission(request: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     await this.notificationLane;
     if (this.closing || this.processFailed || this.activePrompt?.cancelling) {
       return { outcome: { outcome: "cancelled" } };
@@ -1688,9 +2242,7 @@ class AcpRuntime {
     });
   }
 
-  private async createElicitation(
-    request: CreateElicitationRequest,
-  ): Promise<CreateElicitationResponse> {
+  async createElicitation(request: CreateElicitationRequest): Promise<CreateElicitationResponse> {
     await this.notificationLane;
     if (this.closing || this.processFailed || this.activePrompt?.cancelling) {
       return { action: "cancel" };
@@ -1734,26 +2286,6 @@ class AcpRuntime {
         request: { id: permissionId, ...form.request },
       });
     });
-  }
-
-  private observeWireMessage(message: unknown): void {
-    if (typeof message !== "object" || message === null) return;
-    const record = message as Record<string, unknown>;
-    if (record.method === "session/update") {
-      this.sessionUpdateWireSeqs.push(++this.incomingWireSeq);
-      return;
-    }
-    if (
-      !("method" in record) &&
-      "id" in record &&
-      typeof record.result === "object" &&
-      record.result !== null &&
-      typeof (record.result as Record<string, unknown>).stopReason === "string" &&
-      this.activePrompt &&
-      this.activePrompt.lastPromptResponseWireSeq === null
-    ) {
-      this.activePrompt.lastPromptResponseWireSeq = ++this.incomingWireSeq;
-    }
   }
 
   private isPostWirePrompt(active: ActivePrompt, wireSeq: number): boolean {
@@ -2060,7 +2592,7 @@ class AcpRuntime {
     return this.options.options.acpOptions?.includeToolCall?.(snapshot) ?? true;
   }
 
-  private vendorNotification(method: string, params: unknown): void {
+  vendorNotification(method: string, params: unknown): void {
     const notification = { method, params: jsonValue(params) };
     const context = { sessionId: this.options.boundarySessionId };
     for (const transformer of this.transformers) {
@@ -2101,68 +2633,13 @@ class AcpRuntime {
   }
 
   private call<Value>(operation: Promise<Value>): Promise<Value> {
-    if (this.connection.signal.aborted) {
-      return Promise.reject(this.transportClosedError("ACP transport is closed"));
-    }
-    return Promise.race([
-      operation,
-      this.connection.closed.then(() => {
-        throw this.transportClosedError("ACP transport closed unexpectedly");
-      }),
-    ]);
-  }
-
-  private transportClosedError(fallback: string): Error {
-    if (this.streamFailure) return this.streamFailure;
-    const reason = this.connection.signal.reason;
-    return reason instanceof ProviderStreamLimitError ? reason : new Error(fallback);
-  }
-
-  private handleStreamLimit(error: ProviderStreamLimitError): void {
-    this.streamFailure ??= error;
-    this.handleUnexpectedExit(error.message, { allowIdleReopen: false });
-    void this.closeQuietly();
-  }
-
-  private async closeQuietly(): Promise<void> {
-    try {
-      await this.close();
-    } catch {
-      // Best-effort cleanup after stream limit rejection.
-    }
+    return this.transport.call(operation);
   }
 
   private enqueueNotification(operation: () => void): Promise<void> {
     const result = this.notificationLane.then(operation);
     this.notificationLane = result.catch(() => undefined);
     return result;
-  }
-
-  private handleUnexpectedExit(message: string, options?: { allowIdleReopen?: boolean }): void {
-    if (this.closing || this.processFailed) return;
-    this.processFailed = true;
-    this.processFailureMessage = message;
-    const wasIdle = !this.hadWorkAtTransportClose && !this.hasPendingWork();
-    // A clean close lets the host reopen the session on the next prompt.
-    if (
-      options?.allowIdleReopen !== false &&
-      this.canReopen &&
-      wasIdle &&
-      this.options.onRetired?.()
-    ) {
-      return;
-    }
-    this.settlePendingWork(message);
-    if (!this.nativeSessionId) return;
-    this.emit({
-      type: "session.runtime_failed",
-      sessionId: this.options.boundarySessionId,
-      error: { message },
-    });
-  }
-
-  private hasPendingWork(): boolean {
-    return this.activePrompt !== null || this.configTransaction || this.permissions.size > 0;
   }
 
   private cancelPendingPermissions(): boolean {
@@ -2295,7 +2772,7 @@ class AcpRuntime {
         }
       } finally {
         if (active.lastPromptResponseWireSeq === null) {
-          active.lastPromptResponseWireSeq = this.incomingWireSeq;
+          active.lastPromptResponseWireSeq = this.transport.currentWireSeq();
         }
         active.wirePromptsInFlight -= 1;
         this.scheduleDeferredSettle();
@@ -2539,7 +3016,7 @@ class AcpRuntime {
       });
   }
 
-  private notePartialWireRead(): void {
+  notePartialWireRead(): void {
     if (this.replayWindow) this.lastPartialWireAt = performance.now();
   }
 
@@ -2647,14 +3124,27 @@ function isSessionStateUpdate(update: SessionUpdate): boolean {
   );
 }
 
-function routeIncomingMessages(
+function routeMessages(
   stream: Stream,
   receiveVendor: (method: string, params: unknown) => void,
-  observeWire: (message: unknown) => void,
+  observeIncoming: (message: unknown) => void,
+  observeOutgoing: (message: unknown) => void,
 ): Stream {
   const clientMethods = new Set<string>(Object.values(CLIENT_METHODS));
+  const writer = stream.writable.getWriter();
   return {
-    writable: stream.writable,
+    writable: new WritableStream({
+      write(message) {
+        observeOutgoing(message);
+        return writer.write(message);
+      },
+      close() {
+        return writer.close();
+      },
+      abort(reason) {
+        return writer.abort(reason);
+      },
+    }),
     readable: stream.readable.pipeThrough(
       new TransformStream({
         transform(message, controller) {
@@ -2667,7 +3157,7 @@ function routeIncomingMessages(
               console.error("Error handling ACP vendor notification", error);
             }
           } else {
-            observeWire(message);
+            observeIncoming(message);
             controller.enqueue(message);
           }
         },
@@ -2813,6 +3303,12 @@ function toAcpPrompt(
 
 function nativePersistence(sessionId: string): ProviderPersistence {
   return { version: 1, data: { sessionId } };
+}
+
+function readSessionIdField(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const sessionId = (value as Record<string, unknown>).sessionId;
+  return typeof sessionId === "string" ? sessionId : null;
 }
 
 function readNativeSessionId(persistence: ProviderPersistence | undefined): string | null {

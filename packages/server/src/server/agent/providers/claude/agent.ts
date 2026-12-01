@@ -4,6 +4,12 @@ import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../../provider-options.js";
+import { loadClaudeConnectionEnv } from "./connection-env.js";
+import {
+  assertConfiguredMcpInventory,
+  isConfiguredMcpToolAllowed,
+} from "./configured-mcp-policy.js";
+
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -4256,6 +4262,21 @@ class ClaudeAgentSession implements AgentSession {
     });
   }
 
+  private async prepareRestrictedMcpOptions(
+    sdkEnv: Record<string, string>,
+    restrictToConfiguredMcp: boolean | undefined,
+  ): Promise<Pick<ClaudeOptions, "allowDangerouslySkipPermissions" | "agents" | "hooks">> {
+    if (!restrictToConfiguredMcp) return {};
+    Object.assign(sdkEnv, await loadClaudeConnectionEnv(claudeConfigDir(sdkEnv), sdkEnv));
+    // Keep resumed fixed-tool sessions on the classic wire format. Some Claude
+    // gateways reject mid-conversation system/tool-addition blocks when the
+    // host upgrades its sealed tool inventory. This changes formatting only.
+    sdkEnv.CLAUDE_CODE_MODEL_CAPABILITIES = "-mid_conv_system,-mid_conv_tool_change,-inline_tools";
+    sdkEnv.CLAUDE_CODE_INLINE_TOOLS = "0";
+    sdkEnv.CLAUDE_CODE_HOST_PROMPT_SUPERSEDES_RECORD = "1";
+    return { allowDangerouslySkipPermissions: false, agents: {}, hooks: {} };
+  }
+
   private async buildOptions(permissionMode: PermissionMode): Promise<ClaudeOptions> {
     const { thinking, effort } = this.resolveThinkingConfig();
     const appendedSystemPrompt = this.buildAppendedSystemPrompt();
@@ -4264,9 +4285,16 @@ class ClaudeAgentSession implements AgentSession {
       ultracode: _ultracode,
       ...sdkProviderOptions
     } = this.config.providerOptions;
-    const providerOptions = applyClaudeToolPolicy(sdkProviderOptions, this.config.toolPolicy);
+    const { restrictToConfiguredMcp, ...providerOptions } = applyClaudeToolPolicy(
+      sdkProviderOptions,
+      this.config.toolPolicy,
+    );
     const settingsOptions = await this.buildSettingsOptions(providerOptions);
     const sdkEnv = this.harnessEnvironment;
+    const restrictedMcpOptions = await this.prepareRestrictedMcpOptions(
+      sdkEnv,
+      restrictToConfiguredMcp,
+    );
 
     const claudeBinary = await this.resolveBinary();
     this.logger.debug(
@@ -4329,6 +4357,7 @@ class ClaudeAgentSession implements AgentSession {
       hooks: { ...this.buildSubagentEffortHooks(), Stop: [{ hooks: [this.observeStopHook] }] },
       ...(this.persistSession === undefined ? {} : { persistSession: this.persistSession }),
       env: sdkEnv,
+      ...restrictedMcpOptions,
     };
 
     if (this.config.mcpServers) {
@@ -5824,6 +5853,12 @@ class ClaudeAgentSession implements AgentSession {
     }
 
     const msgRecord = toObjectRecord(message) ?? {};
+    try {
+      assertConfiguredMcpInventory(this.config, msgRecord.tools);
+    } catch (error) {
+      this.query?.close();
+      throw error;
+    }
     const newSessionId = extractSessionIdRaw({
       session_id: msgRecord.session_id,
       sessionId: msgRecord.sessionId,
@@ -5924,6 +5959,9 @@ class ClaudeAgentSession implements AgentSession {
     input,
     options,
   ): Promise<PermissionResult> => {
+    if (!isConfiguredMcpToolAllowed(this.config, toolName)) {
+      return { behavior: "deny", message: "Tool unavailable under configured MCP policy" };
+    }
     // Decide before publishing anything: bypassed asks never enter the permission UI.
     if (this.currentMode === "bypassPermissions" && bypassApprovesAsk(toolName, options)) {
       return { behavior: "allow", updatedInput: input, toolUseID: options.toolUseID };

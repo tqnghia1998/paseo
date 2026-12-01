@@ -719,6 +719,28 @@ test("losing daemon.manage during a plugin RPC withholds its JSON and binary res
   expect(binaryMessages).toEqual([]);
 });
 
+test("client RPCs cannot bootstrap or call the private Chief Bot broker", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const invokePluginRpc = vi.fn(async () => ({}));
+  const pluginRuntime = { subscribe: () => () => {}, invokePluginRpc } as unknown as NonNullable<
+    SessionOptions["pluginRuntime"]
+  >;
+  const session = createSessionForTest({ messages, pluginRuntime });
+  for (const method of ["bots.chief.prepare", "bots.chief.call", "bots.chief.handoff"]) {
+    await session.handleMessage({
+      type: "plugin.rpc.invoke.request",
+      requestId: method,
+      pluginId: "paseo-bots",
+      method,
+      input: { bridgeToken: "forged" },
+    });
+  }
+  expect(invokePluginRpc).not.toHaveBeenCalled();
+  expect(messages.filter((message) => message.type === "plugin.rpc.invoke.response")).toHaveLength(
+    0,
+  );
+});
+
 test("leaves out the client bundles a catalog request already holds", async () => {
   const messages: SessionOutboundMessage[] = [];
   const pluginRuntime: NonNullable<SessionOptions["pluginRuntime"]> = {
@@ -7831,3 +7853,100 @@ describe("session agent_update and agent_stream ordering", () => {
     }
   });
 });
+test.each([true, false])(
+  "Bots recovery preserves explicit Stop intent (preventAutoResume: %s)",
+  async (preventAutoResume) => {
+    const agentId = "11111111-1111-4111-8111-111111111111";
+    const preventBotAutoResume = vi.fn();
+    const cancelAgentRun = vi.fn(async () => ({ status: "settled" as const }));
+    const session = createSessionForTest({
+      agentManager: {
+        getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+        hasInFlightRun: vi.fn(() => true),
+        cancelAgentRun,
+        preventBotAutoResume,
+      },
+    });
+    await session.handleMessage({ type: "cancel_agent_request", agentId, preventAutoResume });
+    expect(preventBotAutoResume).toHaveBeenCalledTimes(preventAutoResume ? 1 : 0);
+    expect(cancelAgentRun).toHaveBeenCalledWith(agentId, { allowAutoResume: !preventAutoResume });
+  },
+);
+
+test.each([
+  { dispatchState: "dispatched", deliveredReceipt: false, status: "idle" },
+  { dispatchState: "untracked", deliveredReceipt: true, status: "idle" },
+  { dispatchState: "untracked", deliveredReceipt: false, status: "error" },
+] as const)(
+  "Live Design waits for its queued note (dispatch=$dispatchState, receipt=$deliveredReceipt)",
+  async ({ dispatchState, deliveredReceipt, status }) => {
+    const agentId = "11111111-1111-4111-8111-111111111111";
+    const dispatch = deferred<typeof dispatchState>();
+    const waitForDispatch = vi.fn(() => dispatch.promise);
+    const waitForAgentEvent = vi.fn(async () => ({ status: "idle", lastMessage: "Note reviewed" }));
+    const hasCompleted = vi.fn(async () => deliveredReceipt);
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({
+      messages,
+      agentMessages: { ...createAgentMessageDeliveryStub(), waitForDispatch },
+      messageReceipts: Object.assign(createMessageReceiptsStub(), { hasCompleted }),
+      agentManager: {
+        waitForProviderSwitchUnlessAborted: vi.fn(async () => undefined),
+        waitForAgentEvent,
+        getAgent: () => ({
+          id: agentId,
+          provider: "codex",
+          cwd: tmpdir(),
+          config: { provider: "codex", cwd: tmpdir() },
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          lifecycle: "idle",
+          capabilities: {},
+          availableModes: [],
+          pendingPermissions: new Map(),
+          attention: { requiresAttention: false },
+        }),
+      },
+    });
+
+    const wait = session.handleMessage({
+      type: "wait_for_finish_request",
+      agentId,
+      requestId: "note-finish",
+      waitForActive: true,
+      queueMessageId: "note-queued",
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(waitForDispatch).toHaveBeenCalledWith(
+          agentId,
+          expect.any(AbortSignal),
+          "note-queued",
+        ),
+      );
+      expect(waitForAgentEvent).not.toHaveBeenCalled();
+      dispatch.resolve(dispatchState);
+      await wait;
+      if (dispatchState === "untracked") {
+        expect(hasCompleted).toHaveBeenCalledWith({ agentId, messageId: "note-queued" });
+      }
+      if (status === "idle") {
+        expect(waitForAgentEvent).toHaveBeenCalledWith(
+          agentId,
+          expect.objectContaining({ waitUntilActive: false }),
+        );
+      } else {
+        expect(waitForAgentEvent).not.toHaveBeenCalled();
+      }
+      expect(findByType(messages, "wait_for_finish_response")?.payload).toMatchObject({
+        requestId: "note-finish",
+        status,
+        lastMessage: status === "idle" ? "Note reviewed" : null,
+      });
+    } finally {
+      dispatch.resolve(dispatchState);
+      await wait;
+      await session.cleanup();
+    }
+  },
+);
