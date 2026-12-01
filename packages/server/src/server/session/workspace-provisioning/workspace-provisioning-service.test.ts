@@ -370,6 +370,27 @@ test("re-opening an active workspace by exact path returns the same record witho
   expect(await workspaceRegistry.listAll()).toHaveLength(1);
 });
 
+test("coalesces concurrent opens from separate sessions for the same directory", async () => {
+  const repo = path.join(tmpDir, "repo");
+  gitRoots.add(repo);
+  const createSessionProvisioning = () =>
+    createWorkspaceProvisioningService({
+      serverId: "server-1",
+      workspaceRegistry,
+      projectRegistry,
+      workspaceGitService: gitService(),
+      logger,
+    });
+
+  const [first, second] = await Promise.all([
+    createSessionProvisioning().findOrCreateWorkspaceForDirectory(repo),
+    createSessionProvisioning().findOrCreateWorkspaceForDirectory(repo),
+  ]);
+
+  expect(second.workspaceId).toBe(first.workspaceId);
+  expect(await workspaceRegistry.listAll()).toHaveLength(1);
+});
+
 test("re-opening Windows-equivalent workspace cwd spellings reuses the active and archived record", async () => {
   const cwd = path.join(tmpDir, "workspace");
   const created = await provisioning.findOrCreateWorkspaceForDirectory(cwd);
@@ -1587,4 +1608,54 @@ describe("checkout approval state on open and unarchive", () => {
     expect(workspaceRegistry.isPublicationDeferred(record.workspaceId)).toBe(false);
     expect(publishedIds).toEqual([record.workspaceId]);
   });
+});
+
+test("re-opening a directory with duplicate active records prefers recent agent activity", async () => {
+  const repo = path.join(tmpDir, "repo");
+  gitRoots.add(repo);
+
+  const stale = await provisioning.findOrCreateWorkspaceForDirectory(repo);
+  const twinCreatedAt = new Date(Date.parse(stale.createdAt) + 1000).toISOString();
+  const twin = createPersistedWorkspaceRecord({
+    workspaceId: "wks_test_twin_record",
+    projectId: stale.projectId,
+    cwd: repo,
+    kind: stale.kind,
+    displayName: stale.displayName,
+    createdAt: twinCreatedAt,
+    updatedAt: twinCreatedAt,
+  });
+  await workspaceRegistry.upsert(twin);
+
+  let activity = new Map<string, Date>();
+  const activityProvisioning = createWorkspaceProvisioningService({
+    workspaceRegistry,
+    projectRegistry,
+    workspaceGitService: gitService(),
+    isDirectory,
+    getRecentAgentActivityByWorkspace: () => Promise.resolve(activity),
+    logger,
+  });
+
+  // No agent activity anywhere: deterministic oldest-first fallback keeps the original record.
+  expect((await activityProvisioning.findOrCreateWorkspaceForDirectory(repo)).workspaceId).toBe(
+    stale.workspaceId,
+  );
+
+  // Activity in the newer duplicate record wins over the oldest record.
+  activity = new Map([[twin.workspaceId, new Date()]]);
+  expect((await activityProvisioning.findOrCreateWorkspaceForDirectory(repo)).workspaceId).toBe(
+    twin.workspaceId,
+  );
+
+  const background = createPersistedWorkspaceRecord({
+    ...twin,
+    workspaceId: "wks_test_background_twin",
+    background: true,
+  });
+  await workspaceRegistry.upsert(background);
+  activity.set(background.workspaceId, new Date(Date.parse(twinCreatedAt) + 60_000));
+  expect((await activityProvisioning.findOrCreateWorkspaceForDirectory(repo)).workspaceId).toBe(
+    twin.workspaceId,
+  );
 });

@@ -3,9 +3,12 @@ import {
   useOverlayRegistration,
   type KeyboardInputEvent,
 } from "@/keyboard";
+import { scrimColor } from "@/styles/scrim";
 import { Modal } from "@/components/ui/modal";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 import equal from "fast-deep-equal";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
+
 import {
   FlatList,
   Pressable,
@@ -85,6 +88,11 @@ import {
 } from "@/utils/command-center-focus-restore";
 import { focusWithRetries } from "@/utils/web-focus";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import {
+  scopeEmbeddedCommandCenterRows,
+  useEmbeddedWorkspaceSelection,
+} from "@/patches/vibing/embedded-command-center";
+
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import { getProjectSummaryForHostProject } from "@/utils/projects";
 import {
@@ -273,6 +281,7 @@ function useWorkspaceRows(
         }
       }
     }
+
     previousRows.current = nextRows;
     return rows;
   }, [agents, iconDataByProjectViewKey, open, projects, showHost]);
@@ -320,13 +329,16 @@ function useWorkspaceRows(
     });
   }, [active, archivedWorkspaces, hosts, iconDataByProjectViewKey, projects, showHost]);
 
-  return {
-    active,
-    archived,
-    // Opening a workspace route loads that workspace before the rest of the directory, so rows
-    // are no sign that the list is complete.
-    loading: agentsLoading || projectsLoading || workspacesArriving,
-  };
+  return scopeEmbeddedCommandCenterRows(
+    {
+      active,
+      archived,
+      // Opening a workspace route loads that workspace before the rest of the directory, so rows
+      // are no sign that the list is complete.
+      loading: agentsLoading || projectsLoading || workspacesArriving,
+    },
+    agents,
+  );
 }
 
 /**
@@ -385,7 +397,7 @@ function useCommandCenterState(
     interaction.subscribe,
     interaction.getSnapshot,
   );
-  const activeWorkspace = useActiveWorkspaceSelection();
+  const activeWorkspace = useEmbeddedWorkspaceSelection(useActiveWorkspaceSelection());
   const hasWorkspace = activeWorkspace !== null;
   const tabs = availableCommandCenterTabs();
   const tab = resolveCommandCenterTab(requestedTab, tabs);
@@ -401,7 +413,7 @@ function useCommandCenterState(
   const listsWorkspaces = !activeSublist && (tab === "all" || tab === "workspaces");
   const isFileSublist = activeSublist?.kind === "workspace-files";
   const archivedSearch = useArchivedWorkspaceSearch(query, {
-    enabled: open && listsWorkspaces,
+    enabled: open && listsWorkspaces && !isEmbeddedFocusMode,
   });
   const workspaceRows = useWorkspaceRows(open, archivedSearch.workspaces);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
@@ -1460,7 +1472,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     paddingTop: theme.spacing[12],
   },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0, 0, 0, 0.5)" },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: scrimColor(theme.scrimStrength, 0.5) },
   panel: {
     width: 640,
     height: 560,

@@ -1401,6 +1401,11 @@ See the [workspace row badges example](https://github.com/getpaseo/paseo/tree/ma
 
 ## Host UI
 
+For custom Markdown or reasoning renderers, `useRevealedText(text, phase)` from
+`@getpaseo/plugin/client/ui` returns text with the host's streaming pacing. Pass
+`"streaming"` while receiving text and `"complete"` when the turn settles. `StreamedText`
+provides the same pacing when a plain text component is sufficient.
+
 Import Paseo-owned UI from `@getpaseo/plugin/client/ui` in client code. This example
 opens a controlled modal, renders a host icon, and confirms the action with a toast:
 
@@ -1970,6 +1975,9 @@ colors, and the terminal without listing them.
 | `sidebar`              | Sidebar background. Optional; `background` in dark themes, `control` in light. |
 | `sidebarHover`         | Optional hovered sidebar row background.                                       |
 | `sidebarSelected`      | Optional selected sidebar row background.                                      |
+| `selected`             | Optional selected-row tone for status-dot contrast.                            |
+| `popover`              | Tooltips and hover cards; defaults to the native theme role.                   |
+| `raisedStrong`         | Vibing fallback for `surface3` when omitted.                                   |
 | `surface3`             | Optional neutral fill for message bubbles, secondary buttons, and chips.       |
 | `surface4`             | Optional stronger neutral fill for tracks and other states.                    |
 | `foregroundExtraMuted` | Optional tertiary text, including sidebar timestamps.                          |
@@ -3298,6 +3306,10 @@ The [New workspace issues example](https://github.com/getpaseo/paseo/tree/main/p
 searches a fixed issue list from a daemon handler and sets the branch and metadata from the choice.
 
 ## Composer pills
+
+`client.insertComposerText({ agentId, text })` appends text to that agent's open, editable
+composer on the plugin's host and focuses the input without sending. Existing draft text and
+attachments are preserved. It throws when no editable composer is active for that agent.
 
 The track above the composer shows pills alongside Tasks and Subagents and keeps its space whether or not it has pills, so adding and removing pills does not move the transcript.
 

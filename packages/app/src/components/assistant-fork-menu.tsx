@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { useBotChatFork } from "@/patches/vibing/bot-chat-fork";
+import { isEmbeddedChiefView } from "@/patches/vibing/focus-mode";
 
 export type AssistantForkTarget = "tab" | "workspace";
 
@@ -29,6 +31,8 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
   testID = "assistant-fork-menu",
 }: AssistantForkMenuProps) {
   const { t } = useTranslation();
+  // Bots chats fork only into the same bot; they have no workspace to fork into.
+  const allowWorkspaceFork = useBotChatFork() === null;
   const [isOpen, setIsOpen] = useState(false);
   const [pendingTarget, setPendingTarget] = useState<AssistantForkTarget | null>(null);
   const isLocked = pendingTarget !== null;
@@ -43,7 +47,7 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
 
   const handleSelect = useCallback(
     (target: AssistantForkTarget) => async () => {
-      if (isLocked) return;
+      if (isLocked || (target === "workspace" && !allowWorkspaceFork)) return;
       setPendingTarget(target);
       try {
         await onFork(target);
@@ -52,7 +56,7 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
         setIsOpen(false);
       }
     },
-    [isLocked, onFork],
+    [allowWorkspaceFork, isLocked, onFork],
   );
 
   const triggerStyle = useCallback(
@@ -73,6 +77,9 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
     () => <ThemedSplit size={ICON_SIZE.sm} uniProps={foregroundColorMapping} />,
     [],
   );
+
+  // Chief owns one fixed conversation and has no fork destination.
+  if (isEmbeddedChiefView) return null;
 
   return (
     <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
@@ -108,16 +115,18 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
         >
           {t("message.actions.forkInNewTab")}
         </DropdownMenuItem>
-        <DropdownMenuItem
-          closeOnSelect={false}
-          disabled={isLocked && pendingTarget !== "workspace"}
-          leading={forkIcon}
-          onSelect={handleSelect("workspace")}
-          status={pendingTarget === "workspace" ? "pending" : undefined}
-          testID={`${testID}-new-workspace`}
-        >
-          {t("message.actions.forkInNewWorkspace")}
-        </DropdownMenuItem>
+        {allowWorkspaceFork ? (
+          <DropdownMenuItem
+            closeOnSelect={false}
+            disabled={isLocked && pendingTarget !== "workspace"}
+            leading={forkIcon}
+            onSelect={handleSelect("workspace")}
+            status={pendingTarget === "workspace" ? "pending" : undefined}
+            testID={`${testID}-new-workspace`}
+          >
+            {t("message.actions.forkInNewWorkspace")}
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

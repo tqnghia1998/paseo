@@ -6,10 +6,11 @@ import {
 } from "../agent-prompt.js";
 import { randomUUID } from "node:crypto";
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
-import type {
-  AgentAttachment,
-  QueuedProviderSwitch,
-  UploadedFileAttachment,
+import {
+  QUEUED_MESSAGE_NOT_DELIVERED,
+  type AgentAttachment,
+  type QueuedProviderSwitch,
+  type UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
 import type {
   AgentPromptContentBlock,
@@ -261,7 +262,11 @@ export interface AgentMessageDelivery {
   /** Stop admission and wait for the dispatches in flight. The rest of the queue stays saved. */
   close(): Promise<void>;
   /** Completion waits include admitted messages, but return at permission checkpoints and holds. */
-  waitForDispatch(recipientId: string, signal: AbortSignal): Promise<void>;
+  waitForDispatch(
+    recipientId: string,
+    signal: AbortSignal,
+    queueMessageId?: string,
+  ): Promise<"dispatched" | "untracked" | undefined>;
 }
 
 const isQueued = (message: Admitted): boolean => message.state === "queued";
@@ -1509,17 +1514,24 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       }
       return true;
     },
-    async waitForDispatch(recipientId, signal) {
+    async waitForDispatch(recipientId, signal, queueMessageId) {
       signal.throwIfAborted();
-      const waiting = Array.from(inboxes.get(recipientId)?.messages ?? [], (message) =>
-        message.receipt.dispatched.catch((error) => {
-          if (message.state !== "withdrawn") throw error;
-          return undefined;
-        }),
-      );
+      const messages = inboxes.get(recipientId)?.messages ?? [];
+      const waiting = messages
+        .filter((message) => queueMessageId === undefined || message.id === queueMessageId)
+        .map((message) =>
+          message.receipt.dispatched.catch((error) => {
+            if (message.state !== "withdrawn") throw error;
+            if (queueMessageId !== undefined) throw new Error(QUEUED_MESSAGE_NOT_DELIVERED);
+            return undefined;
+          }),
+        );
       let unsubscribeCheckpoint: (() => void) | undefined;
       let onChange: ((agentId: string) => void) | undefined;
       const checkpoint = new Promise<void>((resolve) => {
+        // An exact message wait is tied to its dispatch. Earlier turns can pause for
+        // permission or Stop while this note still owns its place in the queue.
+        if (queueMessageId !== undefined) return;
         const check = (agentId: string) => {
           if (agentId !== recipientId) return;
           if (dependencies.hasPendingPermission?.(recipientId) || isHeld(recipientId)) resolve();
@@ -1537,10 +1549,16 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       });
       try {
         await Promise.race([
-          Promise.all([releasing.get(recipientId), ...waiting]),
+          Promise.all(
+            queueMessageId !== undefined && waiting.length > 0
+              ? waiting
+              : [releasing.get(recipientId), ...waiting],
+          ),
           cancellation,
           checkpoint,
         ]);
+        if (queueMessageId !== undefined) return waiting.length ? "dispatched" : "untracked";
+        return undefined;
       } finally {
         signal.removeEventListener("abort", aborted);
         unsubscribeCheckpoint?.();

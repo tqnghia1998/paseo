@@ -2,27 +2,14 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Vibing ships only these built-ins; the standalone bundler uses the same list.
 export const builtinPlugins = [
   "antigravity-provider",
   "claude-usage-source",
-  "cloudflared-tunnel",
   "codex-usage-source",
-  "copilot-usage-source",
-  "cursor-usage-source",
-  "fx-provider",
-  "goose-provider",
-  "grok-usage-source",
-  "hermes-provider",
-  "hoplite-provider",
-  "kimi-usage-source",
-  "minimax-usage-source",
-  "muse-provider",
-  "omp-usage-source",
-  "opencode-go-usage-source",
-  "openrouter-host-usage-source",
-  "tailscale-funnel",
-  "worktree-include",
-  "zai-usage-source",
+  "ais-switch-usage-source",
+  "paseo-bots",
+  "space-app-vibing-theme",
 ] as const;
 
 export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.url): string {
@@ -34,6 +21,7 @@ export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.
     return path.join(moduleDir.slice(0, archiveIndex), "builtin-plugins");
   }
   const candidates = [
+    path.join(moduleDir, "builtin-plugins"),
     path.resolve(moduleDir, "..", "..", "..", "builtin-plugins"),
     path.resolve(moduleDir, "..", "..", "..", "..", "..", "..", "plugins"),
   ];
@@ -43,7 +31,11 @@ export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.
 export interface BuiltinPlugin {
   id: string;
   directory: string;
+  isolated?: boolean;
 }
+
+// Stateful community plugins read PASEO_HOME and own timers or local servers.
+const isolatedBuiltins = new Set(["paseo-bots"]);
 
 export class BuiltinPluginLoader {
   readonly ids: ReadonlySet<string>;
@@ -56,8 +48,14 @@ export class BuiltinPluginLoader {
   }
 
   async load(start: (plugin: BuiltinPlugin) => Promise<void>): Promise<void> {
-    for (const id of this.list) {
-      await start({ id, directory: path.join(this.root, id) });
-    }
+    await Promise.all(
+      this.list.map((id) =>
+        start({
+          id,
+          directory: path.join(this.root, id),
+          ...(isolatedBuiltins.has(id) ? { isolated: true } : {}),
+        }),
+      ),
+    );
   }
 }

@@ -23,7 +23,7 @@ import {
   type ProviderSelectionState,
 } from "@/provider-selection/provider-selection";
 import { findThinkingOptionReplacement } from "@/provider-selection/resolve-agent-form";
-import { useDraftStore, type DraftInput } from "@/stores/draft-store";
+import { flushDraftPersistStorage, useDraftStore, type DraftInput } from "@/stores/draft-store";
 import { useShallow } from "zustand/shallow";
 import type { ComposerTextSource } from "@/composer/text-source";
 import { isWeb } from "@/constants/platform";
@@ -41,6 +41,7 @@ interface AgentInputDraftComposerOptions {
   /** Which composer a plugin's `useComposer()` reports. */
   context?: "draft" | "new-workspace";
   isVisible?: boolean;
+  retainSelectionWhenHidden?: boolean;
   lockedWorkingDir?: string;
 }
 
@@ -84,6 +85,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     initialValues: composerOptions?.initialValues,
     isVisible: composerOptions?.isVisible ?? false,
     isCreateFlow: true,
+    retainSelectionWhenHidden: composerOptions?.retainSelectionWhenHidden,
   });
   const draftKey = useMemo(
     () =>
@@ -210,7 +212,10 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
   );
 
   useEffect(() => {
-    const flush = () => useDraftStore.getState().flushDraftText(draftKey);
+    const flush = () => {
+      useDraftStore.getState().flushDraftText(draftKey);
+      void flushDraftPersistStorage();
+    };
     const flushWhenHidden = () => {
       if (document.visibilityState === "hidden") flush();
     };

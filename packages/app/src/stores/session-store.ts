@@ -82,6 +82,7 @@ export interface Agent {
   provider: AgentProvider;
   status: AgentLifecycleStatus;
   backgroundWork?: AgentBackgroundWorkSummary;
+  runningSubagentCount?: number;
   turn: TurnLiveness;
   createdAt: Date;
   updatedAt: Date;
@@ -1042,6 +1043,7 @@ export const useSessionStore = create<SessionStore>()(
 
       // Session management
       initializeSession: (serverId, client, clientGeneration) => {
+        if (get().sessions[serverId]) return;
         set((prev) => {
           if (prev.sessions[serverId]) {
             return prev;

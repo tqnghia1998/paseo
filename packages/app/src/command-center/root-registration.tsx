@@ -42,6 +42,7 @@ import { getCommandCenterIcon } from "./icon";
 import { useCommandCenterActionRunner, useCommandCenterActions } from "./provider";
 import { buildGroupingContribution, buildThemeSublistContribution } from "./root-contributions";
 import { getThemeCommandCenterIcon } from "./theme-icon";
+import { keepEmbeddedRootActions } from "@/patches/vibing/embedded-command-center";
 
 const ThemedPlus = withUnistyles(Plus, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
@@ -408,7 +409,7 @@ export function CommandCenterRootActions() {
       }),
     );
 
-    return availableActions;
+    return keepEmbeddedRootActions(availableActions);
   }, [
     activeWorkspaceSelection,
     browserHostLabel,

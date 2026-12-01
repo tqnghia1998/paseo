@@ -1,3 +1,5 @@
+import { usePathname } from "expo-router";
+import { resolveChatContentMaxWidth } from "@/patches/vibing/chat-appearance";
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
@@ -58,7 +60,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useRevealedText } from "@/hooks/use-revealed-text";
 import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
 import { useLoadOlderAgentHistory } from "@/hooks/use-load-older-agent-history";
-import { resolveContentMaxWidth, useSettings } from "@/hooks/use-settings";
+import { useSettings } from "@/hooks/use-settings";
 import type { ToastApi } from "@/components/toast-host";
 import { isPromptInActiveSegment } from "@/components/rewind/use-rewind-capabilities";
 import { returnToTimelineTail } from "./timeline-tail-navigation";
@@ -122,6 +124,9 @@ import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
+import { ChiefQuickActions } from "@/patches/vibing/chief-quick-actions-view";
+import { isEmbeddedChiefView } from "@/patches/vibing/focus-mode";
+import { useHasReplyFollowups } from "@/patches/vibing/reply-followups";
 
 function renderLiveAuxiliaryNode(input: {
   pendingPermissions: ReactNode;
@@ -177,6 +182,7 @@ function renderStreamItemWithTurnFooter(input: {
   content: ReactNode;
   layoutItem: StreamLayoutItem;
   turnIndent: TurnIndent;
+  contentMaxWidth: number | undefined;
   strategy: TurnContentStrategy;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
@@ -188,6 +194,7 @@ function renderStreamItemWithTurnFooter(input: {
   const footerHost = input.layoutItem.completedFooter;
   const footer = footerHost ? (
     <CompletedTurnFooterRow
+      contentMaxWidth={input.contentMaxWidth}
       strategy={input.strategy}
       items={footerHost.items}
       timing={footerHost.timing}
@@ -233,6 +240,14 @@ function renderListEmptyComponent(input: {
     input.renderModel.auxiliary.turnFooter
   ) {
     return null;
+  }
+
+  if (isEmbeddedChiefView) {
+    return (
+      <View style={input.emptyStateStyle}>
+        <ChiefQuickActions />
+      </View>
+    );
   }
 
   return (
@@ -374,7 +389,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const { t } = useTranslation();
     const autoExpandReasoning = useSettings((settings) => settings.autoExpandReasoning);
     const chatDisplay = useSettings((settings) => settings.chatDisplay);
-    const contentMaxWidth = useSettings(resolveContentMaxWidth);
+    const pathname = usePathname();
+    const contentMaxWidth = useSettings((settings) =>
+      resolveChatContentMaxWidth(settings, pathname),
+    );
     const viewportRef = useRef<StreamViewportHandle | null>(null);
     const pendingClientMessageIds = useMemo(
       () => new Set(pendingMessageSubmissions.map((submission) => submission.clientMessageId)),
@@ -401,6 +419,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     // Get serverId (fallback to agent's serverId if not provided)
     const resolvedServerId = serverId ?? context.serverId ?? "";
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
+    const hasReplyFollowups = useHasReplyFollowups(resolvedServerId);
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
     const sessionStreamHead = useSessionStore((state) =>
@@ -540,6 +559,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           tail: effectiveStreamItems,
           head: effectiveStreamHead ?? EMPTY_STREAM_HEAD,
           transform: transformTimelineItem,
+          stripReplyFollowups: hasReplyFollowups && !readOnly,
           display: chatDisplay,
           autoExpandReasoning,
           expandedTurnHostIds,
@@ -551,6 +571,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         effectiveStreamItems,
         effectiveStreamHead,
         transformTimelineItem,
+        hasReplyFollowups,
+        readOnly,
         chatDisplay,
         autoExpandReasoning,
         expandedTurnHostIds,
@@ -732,25 +754,30 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
         const canRewindPrompt = isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq);
         return (
-          <UserMessage
-            itemId={item.id}
-            serverId={resolvedServerId}
-            agentId={agentId}
-            messageId={item.messageId}
-            message={item.text}
-            sender={item.sender}
-            images={item.images}
-            attachments={item.attachments}
-            timestamp={item.timestamp.getTime()}
-            capabilities={canRewindPrompt ? context.capabilities : undefined}
-            client={client}
-            isFirstInGroup={layoutItem.isFirstInUserGroup}
-            isLastInGroup={layoutItem.isLastInUserGroup}
-            isPending={
-              item.clientMessageId !== undefined &&
-              pendingClientMessageIds.has(item.clientMessageId)
-            }
-          />
+          <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
+            {(renderFullContent) => (
+              <UserMessage
+                renderFullContent={renderFullContent}
+                itemId={item.id}
+                serverId={resolvedServerId}
+                agentId={agentId}
+                messageId={item.messageId}
+                message={item.text}
+                sender={item.sender}
+                images={item.images}
+                attachments={item.attachments}
+                timestamp={item.timestamp.getTime()}
+                capabilities={canRewindPrompt ? context.capabilities : undefined}
+                client={client}
+                isFirstInGroup={layoutItem.isFirstInUserGroup}
+                isLastInGroup={layoutItem.isLastInUserGroup}
+                isPending={
+                  item.clientMessageId !== undefined &&
+                  pendingClientMessageIds.has(item.clientMessageId)
+                }
+              />
+            )}
+          </ChatFindExpansion>
         );
       },
       [
@@ -1014,6 +1041,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           content,
           layoutItem,
           turnIndent: getTurnIndent(layoutItem),
+          contentMaxWidth,
           strategy: streamRenderStrategy,
           supportsTimelineCursor: supportsAgentForkContextCursor,
           onForkAssistantTurn: readOnly ? undefined : handleForkAssistantTurn,
@@ -1021,6 +1049,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
       [
         getTurnIndent,
+        contentMaxWidth,
         handleForkAssistantTurn,
         readOnly,
         renderStreamItemContent,
@@ -1046,6 +1075,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () =>
         isTurnActive || bottomTurnFooterHost ? (
           <TurnFooter
+            contentMaxWidth={contentMaxWidth}
             isRunning={isTurnActive}
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
             host={bottomTurnFooterHost}
@@ -1056,6 +1086,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           />
         ) : null,
       [
+        contentMaxWidth,
         handleForkAssistantTurn,
         handleForkInFlightTurn,
         readOnly,
@@ -1253,6 +1284,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                 </UserMessageExpansionContext.Provider>
               </ToolCallExpansionContext.Provider>
             </MessageOuterSpacingProvider>
+            {/* The web list never renders an empty component, so Chief's chips sit over it. */}
+            {isEmbeddedChiefView && listEmptyComponent ? (
+              <View pointerEvents="box-none" style={stylesheet.chiefEmptyOverlay}>
+                {listEmptyComponent}
+              </View>
+            ) : null}
             {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (
               <ChatOutlineRail
                 prompts={chatOutline.prompts}
@@ -1814,6 +1851,15 @@ const stylesheet = StyleSheet.create((theme) => ({
   syncingIndicatorText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
+  },
+  chiefEmptyOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+    justifyContent: "center",
   },
   emptyStateText: {
     color: theme.colors.foregroundMuted,

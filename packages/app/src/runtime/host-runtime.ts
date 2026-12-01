@@ -87,6 +87,9 @@ import {
   mountBrowserAutomationDaemonClientHandler,
 } from "@/desktop/browser/automation/handler";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
+import { enqueueComposerAgentMessage } from "@/composer/actions";
+import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
+import { migrateLegacyQueuedMessages } from "@/patches/vibing/queued-messages";
 import {
   applyFailedStartupSettings,
   discardFailedStartupSettings,
@@ -199,14 +202,6 @@ export function isHostRuntimeDirectoryLoading(snapshot: HostRuntimeSnapshot | nu
 
 function toErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function hashForLog(value: string): string {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0;
-  }
-  return `h_${Math.abs(hash).toString(16)}`;
 }
 
 /** A daemon identity that negotiated protected relay security. */
@@ -785,7 +780,6 @@ export class HostRuntimeController {
   private inactiveOnlineProbeBackoffStep = 0;
   private activeRttSamples: Array<{ at: number; rttMs: number }> = [];
   private clientIdPromise: Promise<string> | null = null;
-  private clientIdHash: string | null = null;
   private hostUpdateVersion = 0;
   private switchRequestVersion = 0;
   private probeRequestVersion = 0;
@@ -1913,10 +1907,7 @@ export class HostRuntimeController {
 
   private resolveClientId(): Promise<string> {
     if (!this.clientIdPromise) {
-      this.clientIdPromise = this.deps.getClientId().then((value) => {
-        this.clientIdHash = hashForLog(value);
-        return value;
-      });
+      this.clientIdPromise = this.deps.getClientId();
     }
     return this.clientIdPromise;
   }
@@ -3028,6 +3019,26 @@ export class HostRuntimeStore {
       void invalidateCheckoutGitQueriesForServer(queryClient, serverId);
       invalidateServerDataQueriesAfterReconnect({ queryClient, serverId });
       void queryClient.invalidateQueries({ queryKey: schedulesQueryBaseKey });
+      const client = snapshot.client;
+      const features = client?.getLastServerInfoMessage()?.features;
+      if (client && features?.agentMessageQueue) {
+        void migrateLegacyQueuedMessages(
+          serverId,
+          (agentId, message) =>
+            enqueueComposerAgentMessage({
+              client,
+              agentId,
+              messageId: message.id,
+              text: message.text,
+              attachments: message.attachments,
+              attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+                supportsForgeAttachments: features.forgeSearch === true,
+              }),
+            }),
+          (error) =>
+            console.warn("[HostRuntime] Could not migrate a queued message", { serverId, error }),
+        );
+      }
     }
   }
 

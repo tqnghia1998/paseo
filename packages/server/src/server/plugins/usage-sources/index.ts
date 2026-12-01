@@ -154,7 +154,7 @@ export class UsageSourceRegistry {
 
   constructor(
     private readonly now: () => number = Date.now,
-    private readonly ttlMs = 300_000,
+    private readonly ttlMs = 60_000,
     private readonly logger: Pick<Logger, "warn"> = { warn: console.warn },
     private readonly agents: AgentUsageLookup = { hasAgent: () => false, usageSession: () => null },
     private readonly deadlineMs = 20_000,

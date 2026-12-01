@@ -1,0 +1,178 @@
+#!/usr/bin/env node
+import path from "node:path";
+import module from "node:module";
+import { prepareCommunityPlugins } from "./paseo-web-plugins.mjs";
+import { fileURLToPath } from "node:url";
+import fs from "node:fs";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
+
+// Keep the host-only capability out of extraction tools, providers and PTYs.
+// Capture before importing the daemon: imports can snapshot process.env.
+const worktreeCleanupToken = process.env.PASEO_WORKTREE_CLEANUP_TOKEN;
+delete process.env.PASEO_WORKTREE_CLEANUP_TOKEN;
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function parseArgs(args) {
+  let port = 6768;
+  let host = "127.0.0.1";
+  let home = null;
+  let cleanupWorktrees = null;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--port" || arg === "-p") {
+      port = parseInt(args[++i], 10);
+    } else if (arg.startsWith("--port=")) {
+      port = parseInt(arg.slice("--port=".length), 10);
+    } else if (arg === "--host" || arg === "-h") {
+      host = args[++i];
+    } else if (arg.startsWith("--host=")) {
+      host = arg.slice("--host=".length);
+    } else if (arg === "--home" || arg === "--data-dir") {
+      home = args[++i];
+    } else if (arg.startsWith("--home=")) {
+      home = arg.slice("--home=".length);
+    } else if (arg.startsWith("--cleanup-worktrees=")) {
+      cleanupWorktrees = JSON.parse(arg.slice("--cleanup-worktrees=".length));
+    }
+  }
+
+  if (
+    cleanupWorktrees !== null &&
+    (!Array.isArray(cleanupWorktrees) ||
+      cleanupWorktrees.some(
+        (targetPath) => typeof targetPath !== "string" || !path.isAbsolute(targetPath),
+      ))
+  ) {
+    throw new Error("--cleanup-worktrees must be a JSON array of absolute paths");
+  }
+  return { port, host, home, cleanupWorktrees };
+}
+
+const { port, host, home: customHome, cleanupWorktrees } = parseArgs(process.argv.slice(2));
+const home = customHome || path.join(os.homedir(), ".paseo-web");
+
+// Enable persistent V8 bytecode cache before loading the 24 MB daemon bundle so
+// both server.mjs and forked worker/plugin processes skip cold JS parsing.
+if (!cleanupWorktrees || fs.existsSync(home)) {
+  const compileCacheDir = process.env.NODE_COMPILE_CACHE || path.join(home, ".compile-cache");
+  process.env.NODE_COMPILE_CACHE = compileCacheDir;
+  try {
+    fs.mkdirSync(compileCacheDir, { recursive: true });
+    module.enableCompileCache?.(compileCacheDir);
+  } catch {}
+}
+
+// Enable voice features for embedded mode
+process.env.PASEO_DICTATION_ENABLED = "true";
+process.env.PASEO_VOICE_MODE_ENABLED = "true";
+process.env.PASEO_AUTH_REQUIRED = "false";
+process.env.PASEO_RELAY_ENABLED = "false";
+
+// Auto-extract runtime native modules if bundled as runtime-node-modules.tgz.
+const bundledNodeModulesRoot = path.join(__dirname, "node_modules");
+const bundledArchive = path.join(__dirname, "runtime-node-modules.tgz");
+const sherpaPlatform = process.platform === "win32" ? "win" : process.platform;
+const requiredRuntimePackages = [
+  "node-pty",
+  "sherpa-onnx-node",
+  `sherpa-onnx-${sherpaPlatform}-${process.arch}`,
+  "typescript",
+  "esbuild",
+  `@esbuild/${process.platform}-${process.arch}`,
+];
+
+if (
+  fs.existsSync(bundledArchive) &&
+  requiredRuntimePackages.some(
+    (packageName) => !fs.existsSync(path.join(bundledNodeModulesRoot, packageName)),
+  )
+) {
+  fs.mkdirSync(bundledNodeModulesRoot, { recursive: true });
+  execFileSync("tar", ["-xzf", bundledArchive, "-C", bundledNodeModulesRoot], {
+    stdio: "ignore",
+  });
+}
+
+// Point web UI directory to bundled web-ui
+const webUiDist = path.join(__dirname, "web-ui");
+if (fs.existsSync(webUiDist)) {
+  process.env.PASEO_WEB_UI_DIST_DIR = webUiDist;
+}
+
+// Import server entrypoint
+const serverModulePath = path.join(__dirname, "server.mjs");
+const {
+  createPaseoDaemon,
+  loadConfig,
+  createRootLogger,
+  readPersistedConfig,
+  savePersistedConfig,
+  getStructuredAgentResponse,
+} = await import(`file://${serverModulePath}`);
+
+if (!cleanupWorktrees)
+  prepareCommunityPlugins({
+    home,
+    sourceRoot: path.join(__dirname, "community-plugins"),
+    readPersistedConfig,
+    savePersistedConfig,
+  });
+
+const config = loadConfig(home, {
+  cli: {
+    listen: `${host}:${port}`,
+    webUiEnabled: true,
+  },
+  env: {
+    PASEO_AUTH_REQUIRED: "false",
+    PASEO_DICTATION_ENABLED: "true",
+    PASEO_RELAY_ENABLED: "false",
+    PASEO_VOICE_MODE_ENABLED: "true",
+    ...(fs.existsSync(webUiDist) ? { PASEO_WEB_UI_DIST_DIR: webUiDist } : {}),
+  },
+});
+
+const logger = createRootLogger({ level: "info", format: "pretty" });
+const daemon = await createPaseoDaemon({ ...config, worktreeCleanupToken }, logger);
+if (cleanupWorktrees) {
+  await daemon.cleanupWorktrees(cleanupWorktrees);
+  await daemon.stop().catch(() => undefined);
+  process.exit(0);
+}
+
+await daemon.start();
+
+const listenTarget = daemon.getListenTarget() || { host, port };
+if (process.send) {
+  const { attachMockPlannerIpc, createMockPlannerBridge, readMockPlannerCatalog } =
+    await import("./mock-planner.mjs");
+  attachMockPlannerIpc(
+    createMockPlannerBridge({
+      manager: daemon.agentManager,
+      structured: getStructuredAgentResponse,
+      providerOverrides: config.providerOverrides ?? {},
+      catalog: () => readMockPlannerCatalog(listenTarget.port, config.providerOverrides ?? {}),
+    }),
+  );
+}
+console.log(`[Paseo] Paseo Web UI is running at http://${listenTarget.host}:${listenTarget.port}`);
+
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  console.log("[Paseo] Shutting down Paseo Web UI server...");
+  try {
+    await daemon.stop();
+  } catch (err) {
+    console.error("[Paseo] Error during shutdown:", err);
+  }
+  process.exit(0);
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

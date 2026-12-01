@@ -279,11 +279,10 @@ export function Tooltip({
   const { finePointer: opensOnHover } = usePointerCapabilities();
   const enabled = active && (opensOnPress ? enabledOnMobile : enabledOnDesktop);
 
-  // Remove the portal in the inactive commit, before the retained chat freezes.
-  // Closing also prevents the tooltip from returning when its panel is shown again.
+  // Portals escape the hidden panel, so dismiss them before its chat freezes.
   useEffect(() => {
-    if (!active && isOpen) setIsOpen(false);
-  }, [active, isOpen, setIsOpen]);
+    if (!enabled && isOpen) setIsOpen(false);
+  }, [enabled, isOpen, setIsOpen]);
 
   const measureTrigger = useCallback(() => {
     const element = triggerRef.current;
@@ -392,6 +391,10 @@ export function TooltipTrigger({
     clearOpenTimer();
     ctx.setOpen(false);
   }, [clearOpenTimer, ctx]);
+
+  useEffect(() => {
+    if (!ctx.enabled || disabled) clearOpenTimer();
+  }, [clearOpenTimer, ctx.enabled, disabled]);
 
   useEffect(() => {
     return () => {

@@ -83,6 +83,10 @@ interface ImportSessionSheetProps {
   onImportedAgent?: (agentId: string) => void;
   /** The agent belongs to its own workspace; open that workspace and navigate. */
   onImported?: (agent: ImportedAgent) => void;
+  /** Labels applied to the imported agent, e.g. to file it under a bot. */
+  labels?: Record<string, string>;
+  /** Keeps the listing on `cwd`, hiding "Show all". */
+  scopeLocked?: boolean;
 }
 
 type SessionsQueryKey = ReadonlyArray<string | number | null>;
@@ -275,7 +279,7 @@ function ScopeSubtitle({
 }: {
   hostLabel: string;
   isScoped: boolean;
-  onShowAll: () => void;
+  onShowAll?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -285,7 +289,7 @@ function ScopeSubtitle({
           ? t("importSession.scope.workspace")
           : t("importSession.scope.host", { host: hostLabel })}
       </Text>
-      {isScoped ? (
+      {isScoped && onShowAll ? (
         <Button
           variant="ghost"
           size="sm"
@@ -516,6 +520,8 @@ export function ImportSessionSheet({
   onClose,
   onImportedAgent,
   onImported,
+  labels,
+  scopeLocked = false,
 }: ImportSessionSheetProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -724,6 +730,7 @@ export function ImportSessionSheet({
         cwd: entry.cwd,
         ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
         ...(target.newWorkspace ? { newWorkspace: true } : {}),
+        ...(labels ? { labels } : {}),
       });
       // A pending import keeps the listing and navigation from the host it was sent to.
       void queryClient.invalidateQueries({
@@ -794,7 +801,7 @@ export function ImportSessionSheet({
         <ScopeSubtitle
           hostLabel={hostLabel}
           isScoped={scopeCwd !== null}
-          onShowAll={handleShowAll}
+          onShowAll={scopeLocked ? undefined : handleShowAll}
         />
       ),
       ...(supportsSearch
@@ -819,7 +826,17 @@ export function ImportSessionSheet({
         />
       ),
     }),
-    [handleRefresh, handleShowAll, hostLabel, isRefreshing, scopeCwd, supportsSearch, t, visible],
+    [
+      handleRefresh,
+      handleShowAll,
+      hostLabel,
+      isRefreshing,
+      scopeCwd,
+      scopeLocked,
+      supportsSearch,
+      t,
+      visible,
+    ],
   );
 
   const isSnapshotUnsupported = requiresHostUpgrade;

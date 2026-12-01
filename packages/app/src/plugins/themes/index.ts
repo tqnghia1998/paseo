@@ -37,10 +37,13 @@ const contributionSchema: z.ZodType<PluginThemeContribution> = z.strictObject({
     raised: HexColorSchema,
     control: HexColorSchema,
     border: HexColorSchema,
+    raisedStrong: HexColorSchema.optional(),
     accent: HexColorSchema.optional(),
     mutedForeground: HexColorSchema,
     ring: HexColorSchema,
     sidebar: HexColorSchema.optional(),
+    popover: HexColorSchema.optional(),
+    selected: HexColorSchema.optional(),
     sidebarHover: HexColorSchema.optional(),
     sidebarSelected: HexColorSchema.optional(),
     surface3: HexColorSchema.optional(),
@@ -82,9 +85,11 @@ function buildDarkPluginTheme(contribution: PluginThemeContribution): Theme {
       surface0: colors.background,
       surface1: colors.raised,
       surface2: colors.control,
-      surface3: colors.surface3 ?? fills.surface3,
+      surface3: colors.surface3 ?? colors.raisedStrong ?? fills.surface3,
       surface4: colors.surface4 ?? fills.surface4,
       surfaceSidebar: sidebar,
+      popover: colors.popover,
+      selected: colors.selected,
       surfaceSidebarHover: hover,
       surfaceSidebarSelected: selected,
       foregroundSidebarHover:
@@ -92,6 +97,8 @@ function buildDarkPluginTheme(contribution: PluginThemeContribution): Theme {
       foregroundSidebarSelected:
         colors.foregroundExtraMuted ??
         deriveSidebarStateText(tertiary, selected, colors.foreground),
+
+
       foreground: colors.foreground,
       foregroundMuted: colors.mutedForeground,
       foregroundExtraMuted: tertiary,
@@ -123,9 +130,10 @@ function buildLightPluginTheme(contribution: PluginThemeContribution): Theme {
       surface0: colors.background,
       surface1: colors.raised,
       surface2: colors.control,
-      surface3: colors.surface3 ?? fills.surface3,
+      surface3: colors.surface3 ?? colors.raisedStrong ?? fills.surface3,
       surface4: colors.surface4 ?? fills.surface4,
       surfaceSidebar: sidebar,
+      popover: colors.popover,
       surfaceSidebarHover: hover,
       surfaceSidebarSelected: selected,
       foregroundSidebarHover:
@@ -133,6 +141,10 @@ function buildLightPluginTheme(contribution: PluginThemeContribution): Theme {
       foregroundSidebarSelected:
         colors.foregroundExtraMuted ??
         deriveSidebarStateText(tertiary, selected, colors.foreground),
+
+
+      selected: colors.selected,
+
       foreground: colors.foreground,
       foregroundMuted: colors.mutedForeground,
       foregroundExtraMuted: tertiary,
