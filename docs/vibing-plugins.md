@@ -14,7 +14,7 @@ is the per-plugin reference and the upgrade procedure.
 | Codex usage (`codex-usage-source`)                | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, in place (`052e4718d`)                |
 | AIS Switch usage (`ais-switch-usage-source`)      | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
 | Space App Vibing theme (`space-app-vibing-theme`) | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
-| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `cf97c28`                      | 1.7.0         | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
+| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `e1c0c35`                      | 1.8.0         | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
 | Generative UI (`genui`)                           | [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) `cd50b2a`                  | 0.3.3         | Community install          | Yes: `scripts/genui-vibing.patch`          |
 | Shell Yeah (`shell-yeah`)                         | [stevecastaneda/paseo-plugins](https://github.com/stevecastaneda/paseo-plugins) `shell-yeah` `f60daad` | 1.5.0         | Community install          | Cleanup: `scripts/shell-yeah-vibing.patch` |
 | Reply follow-ups (`reply-followups`)              | Fork-owned                                                                                             | —             | Community install          | Fork-owned                                 |
@@ -220,8 +220,10 @@ internal helper sessions (`vibing-chief`, `live-design`, title/translation helpe
 Overview/Breakdown sidebar when no card is selected while replacing the selected-card sidebar with the
 host's full interactive Paseo Bot Chat (`sidebarBotChat` / `tasks-sidebar-bot-chat.tsx`), enables
 `liveUiReplies` by default so replies with `ui` or `app` fences yield to `genui`, and forwards
-embedded Bots file clicks to Vibing's VS Code (`paseo:open-file`). Inlines its locked Shiki and `remend`
-dependencies.
+embedded Bots file clicks to Vibing's VS Code (`paseo:open-file`), including the paths that 1.8.0
+previews inside Better Paseo or opens in the default browser elsewhere. Inlines its locked Shiki
+and `remend` dependencies. The link cards can read page titles from public sites on hover, and the
+Google favicon fallback is off by default.
 
 ### Generative UI (`scripts/genui-vibing.patch`)
 

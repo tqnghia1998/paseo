@@ -1,12 +1,58 @@
+diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
+index bb634cfb..ee1c0bd8 100644
+--- a/client/components/markdown/render/local-link.tsx
++++ b/client/components/markdown/render/local-link.tsx
+@@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
+ import { useRpc } from "@getpaseo/plugin/client";
+ import { useToast } from "@getpaseo/plugin/client/ui";
+ import { isHtmlPath, revealPathRpc } from "../../../../shared/file-rpc";
+-import { fileOpenError } from "../../../i18n/file-open-error";
++import { fileOpenError, tryOpenInEmbeddedHost } from "../../../i18n/file-open-error";
+ import { ProseSpan } from "../../../ui/prose-text";
+ import { resolveLocalLink } from "./local-path";
+ import { PathContext } from "../../../ui/path-text";
+@@ -57,6 +57,7 @@ export function LocalLink({
+       accessibilityHint={browser ? "Opens in the default browser" : copies ? "Copies the path" : "Opens or reveals the path"}
+       onPress={() => {
+         if (browser) {
++          if (tryOpenInEmbeddedHost(pathContext.cwd ?? "", absolutePath)) return;
+           void openPath({ path: absolutePath, cwd: pathContext.cwd ?? "", browser: true })
+             .then((result) => { if (result.error) toast.error(fileOpenError(result)); })
+             .catch((error: unknown) => toast.error(String(error)));
+diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
+index 7a44670e..0a34e912 100644
+--- a/client/details/file-preview.tsx
++++ b/client/details/file-preview.tsx
+@@ -19,6 +19,7 @@ import { space } from "../components/theme-tokens";
+ import { TYPE } from "../ui/tokens/typography";
+ import { getEnhancerPreferences, useEnhancerPreferences } from "../preferences";
+ import { resolveLanguage } from "../i18n/settings-strings";
++import { tryOpenInEmbeddedHost } from "../i18n/file-open-error";
+ 
+ export { isMarkdownPath, previewsAsText };
+ 
+@@ -106,6 +107,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+   return (target) => {
+     const absolutePath = textPreviewPath(target, cwd);
+     if (!absolutePath) return false;
++    if (tryOpenInEmbeddedHost(cwd, target)) return true;
+     const request = {};
+     pendingOpens.set(agentId, request);
+     void loadTextFile(absolutePath, (path) => read({ cwd, path })).then((file) => {
 diff --git a/client/i18n/file-open-error.ts b/client/i18n/file-open-error.ts
-index 1587b52..12e3466 100644
+index 06dc6ed1..d90ad278 100644
 --- a/client/i18n/file-open-error.ts
 +++ b/client/i18n/file-open-error.ts
-@@ -5,6 +5,36 @@ import type { FileOpenErrorKind } from "../../shared/file-rpc";
+@@ -5,6 +5,41 @@ import { MISSING_PREFIX, type FileOpenErrorKind } from "../../shared/file-rpc";
  
  type RevealResult = { error: string | null; errorKind?: FileOpenErrorKind; errorApp?: FileOpenApp; errorCode?: "system_opener_unavailable" };
  
-+function tryOpenInEmbeddedHost(cwd: string, rawPath: string): boolean {
++export function tryOpenInEmbeddedHost(
++  cwd: string,
++  rawPath: string,
++  expectedApp = getEnhancerPreferences().fileOpenApp,
++): boolean {
++  if (expectedApp !== "system") return false;
 +  if (typeof window === "undefined" || window.parent === window || !cwd) return false;
 +  if (typeof window.name !== "string" || !window.name.startsWith("paseo-workspace:bots:")) return false;
 +  let origin: string | null = null;
@@ -39,32 +85,32 @@ index 1587b52..12e3466 100644
  /**
   * A path press: opens or reveals the path on the host with the current file
   * open setting, and shows any failure in a toast.
-@@ -15,7 +45,9 @@ export function revealWithSetting(
+@@ -15,7 +50,9 @@ export function revealWithSetting(
    cwd: string,
    path: string,
  ): void {
 -  void revealPath({ cwd, path, expectedApp: getEnhancerPreferences().fileOpenApp })
 +  const expectedApp = getEnhancerPreferences().fileOpenApp;
-+  if (expectedApp === "system" && tryOpenInEmbeddedHost(cwd, path)) return;
++  if (tryOpenInEmbeddedHost(cwd, path, expectedApp)) return;
 +  void revealPath({ cwd, path, expectedApp })
      .then((result) => { if (result.error) toast.error(fileOpenError(result)); })
      .catch((error: unknown) => toast.error(String(error)));
  }
 diff --git a/client/preferences.ts b/client/preferences.ts
-index 4ec2f4a..ffeb6eb 100644
+index 01436890..05d0eab6 100644
 --- a/client/preferences.ts
 +++ b/client/preferences.ts
-@@ -241,7 +241,7 @@ export const DEFAULT_PREFERENCES: Readonly<EnhancerPreferences> = {
+@@ -252,7 +252,7 @@ export const DEFAULT_PREFERENCES: Readonly<EnhancerPreferences> = {
    enhancedUserBubble: false,
    selectionActions: true,
    assistantMarkdown: true,
 -  liveUiReplies: false,
 +  liveUiReplies: true,
+   googleFavicons: false,
+   linkTitles: true,
    markdownVariant: "document",
-   rowLabelStyle: "icon",
-   compactRowSpacing: true,
 diff --git a/client/tasks/board/board-screen.tsx b/client/tasks/board/board-screen.tsx
-index b54daca..6a01e99 100644
+index 87c25951..adf09457 100644
 --- a/client/tasks/board/board-screen.tsx
 +++ b/client/tasks/board/board-screen.tsx
 @@ -22,6 +22,11 @@ import { useBoard, type BoardLayoutHandlers } from "./use-board";
@@ -98,19 +144,19 @@ index b54daca..6a01e99 100644
      <TasksTypography theme={props.theme}>
        <View {...pluginRoot} style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
 diff --git a/client/tasks/board/desktop-board.tsx b/client/tasks/board/desktop-board.tsx
-index 64c6793..ea3a932 100644
+index a676c3c8..f5383905 100644
 --- a/client/tasks/board/desktop-board.tsx
 +++ b/client/tasks/board/desktop-board.tsx
 @@ -24,7 +24,7 @@ import { buildFilterOptions } from "./filter-options";
  import { SWITCH_MS } from "../../ui/switch-track";
  import { LANES, boardKeyReducer, clampFocus, boardLaneLayout, type BoardFocus, type LaneShape } from "./navigation";
- import { menuChrome } from "./menu-model";
+ import { menuChrome } from "../../ui/menu/menu-model";
 -import { DetailsSidebar } from "./details-sidebar";
 +import { DetailsSidebar, type TasksSidebarBotChatSlotProps } from "./details-sidebar";
  import { BoardTips } from "../cards/card-hints";
  import { LaneMotionLayer, LaneMotionProvider, scrollNode, useLaneCovered, useLaneMotion, useLaneTarget } from "./lane-motion";
  import { laneChurn } from "./lane-motion-plan";
-@@ -41,6 +41,7 @@ import {
+@@ -42,6 +42,7 @@ import {
    sheetHeight,
    sidebarMode,
    sidebarWidth,
@@ -118,7 +164,7 @@ index 64c6793..ea3a932 100644
    writeSidebarPreference,
    type SheetDetent,
    type SidebarMode,
-@@ -75,6 +76,11 @@ function isTyping(active: HTMLElement | null): boolean {
+@@ -79,6 +80,11 @@ function isTyping(active: HTMLElement | null): boolean {
    return !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
  }
  
@@ -130,7 +176,7 @@ index 64c6793..ea3a932 100644
  /** The band an overlay scrollbar (macOS's, the board row's thin one) covers at a scroller's edge. */
  const OVERLAY_SCROLLBAR = 16;
  
-@@ -105,7 +111,7 @@ function claimKeys(rootRef: RefObject<View | null>, clearFocus: () => void, acti
+@@ -109,7 +115,7 @@ function claimKeys(rootRef: RefObject<View | null>, clearFocus: () => void, acti
        if (typeof document === "undefined") return;
        const root = rootRef.current as unknown as HTMLElement | null;
        const target = event.target as HTMLElement | null;
@@ -139,7 +185,7 @@ index 64c6793..ea3a932 100644
        const active = document.activeElement as HTMLElement | null;
        if (active && root.contains(active)) return;
        focusTaskBoard(root);
-@@ -132,6 +138,7 @@ export function DesktopBoard(props: {
+@@ -136,6 +142,7 @@ export function DesktopBoard(props: {
    board: BoardController;
    rootRef: RefObject<View | null>;
    handlers: RefObject<BoardLayoutHandlers | null>;
@@ -147,7 +193,7 @@ index 64c6793..ea3a932 100644
  }) {
    const { screen, rootRef } = props;
    const [filtersOpen, setFiltersOpen] = useState(false);
-@@ -257,9 +264,13 @@ export function DesktopBoard(props: {
+@@ -271,9 +278,13 @@ export function DesktopBoard(props: {
    // The lanes read it from here: a new room once the sheet is in, out or at another height drew every lane again (50-95 ms on an Android foldable).
    const [laneRoom] = useState(createLaneRoom);
    useLayoutEffect(() => laneRoom.set(sheetRoom), [laneRoom, sheetRoom]);
@@ -157,47 +203,47 @@ index 64c6793..ea3a932 100644
 +  const maxSidebarWidth = chatSelected ? SIDEBAR.chatMax : SIDEBAR.max;
    const panelWidth = tabletFloating
      ? tabletSidebarWidth(boardWidth, floatingDragWidth ?? preference.floatingWidth)
--    : sidebarWidth(boardWidth, dragWidth ?? preference.width, narrow || floating ? "floating" : "inline");
-+    : sidebarWidth(boardWidth, dragWidth ?? preferredSidebarWidth, narrow || floating ? "floating" : "inline", chatSelected);
+-    : sidebarWidth(boardWidth, dragWidth ?? preference.width, narrow || floating ? "floating" : "inline", sidebarMin);
++    : sidebarWidth(boardWidth, dragWidth ?? preferredSidebarWidth, narrow || floating ? "floating" : "inline", sidebarMin, chatSelected);
    const lanesWidth = Math.max(0, boardWidth - (inline ? panelWidth + SIDEBAR.gap : 0));
    const laneSizing = touch ? "stable" : "fit";
    const laneWidth = boardLaneLayout(boardWidth, laneOrder, collapsed, board.laneWidth, lanesWidth, laneSizing).laneWidth;
-@@ -308,9 +319,9 @@ export function DesktopBoard(props: {
+@@ -322,9 +333,9 @@ export function DesktopBoard(props: {
      if (selectedGone) dispatch({ type: "clear" });
    }, [selectedGone]);
  
 -  const floatWidth = touch ? tabletSidebarWidth(boardWidth, preference.floatingWidth) : sidebarWidth(boardWidth, preference.width, "floating");
 -  const latest = useRef({ board, live, emptyLanesSwitch, focus, shapes, menu, searchExpanded, selection, floating, open, narrow, preferred: preference.open, toggleSidebar, boardWidth, lanesWidth, inSheet, floatWidth, laneWidth: layout.laneWidth, collapsed });
 -  latest.current = { board, live, emptyLanesSwitch, focus, shapes, menu, searchExpanded, selection, floating, open, narrow, preferred: preference.open, toggleSidebar, boardWidth, lanesWidth, inSheet, floatWidth, laneWidth: layout.laneWidth, collapsed };
-+  const floatWidth = touch ? tabletSidebarWidth(boardWidth, preference.floatingWidth) : sidebarWidth(boardWidth, preferredSidebarWidth, "floating", chatSelected);
++  const floatWidth = touch ? tabletSidebarWidth(boardWidth, preference.floatingWidth) : sidebarWidth(boardWidth, preferredSidebarWidth, "floating", sidebarMin, chatSelected);
 +  const latest = useRef({ board, live, emptyLanesSwitch, focus, shapes, menu, searchExpanded, selection, floating, open, narrow, preferred: preference.open, preference, chatSelected, drawnOrder: archivedSwitch.drawn, toggleSidebar, boardWidth, lanesWidth, inSheet, floatWidth, laneWidth: layout.laneWidth, collapsed });
 +  latest.current = { board, live, emptyLanesSwitch, focus, shapes, menu, searchExpanded, selection, floating, open, narrow, preferred: preference.open, preference, chatSelected, drawnOrder: archivedSwitch.drawn, toggleSidebar, boardWidth, lanesWidth, inSheet, floatWidth, laneWidth: layout.laneWidth, collapsed };
    const sheetMode = mode === "sheet";
    const sheetModeRef = useRef(sheetMode);
    sheetModeRef.current = sheetMode;
-@@ -330,8 +341,8 @@ export function DesktopBoard(props: {
+@@ -344,8 +355,8 @@ export function DesktopBoard(props: {
    // not the sidebar's (`boardLaneLayout`).
    const dragViewRef = useRef<(width: number) => string>(() => "");
    dragViewRef.current = (width: number) => {
--    if (floating) return lanesInView(laneOrder, collapsed, layout.laneWidth, rowScrollX.current, lanesWidth - sidebarWidth(boardWidth, width, "floating") - SIDEBAR.gap);
--    const viewport = Math.max(0, boardWidth - sidebarWidth(boardWidth, width, "inline") - SIDEBAR.gap);
-+    if (floating) return lanesInView(laneOrder, collapsed, layout.laneWidth, rowScrollX.current, lanesWidth - sidebarWidth(boardWidth, width, "floating", chatSelected) - SIDEBAR.gap);
-+    const viewport = Math.max(0, boardWidth - sidebarWidth(boardWidth, width, "inline", chatSelected) - SIDEBAR.gap);
+-    if (floating) return lanesInView(laneOrder, collapsed, layout.laneWidth, rowScrollX.current, lanesWidth - sidebarWidth(boardWidth, width, "floating", sidebarMin) - SIDEBAR.gap);
+-    const viewport = Math.max(0, boardWidth - sidebarWidth(boardWidth, width, "inline", sidebarMin) - SIDEBAR.gap);
++    if (floating) return lanesInView(laneOrder, collapsed, layout.laneWidth, rowScrollX.current, lanesWidth - sidebarWidth(boardWidth, width, "floating", sidebarMin, chatSelected) - SIDEBAR.gap);
++    const viewport = Math.max(0, boardWidth - sidebarWidth(boardWidth, width, "inline", sidebarMin, chatSelected) - SIDEBAR.gap);
      const lanes = boardLaneLayout(boardWidth, archivedSwitch.drawn, collapsedState, board.laneWidth, viewport, laneSizing);
      return `${lanes.scroll}${lanesInView(laneOrder, collapsed, lanes.laneWidth, rowScrollX.current, viewport)}`;
    };
-@@ -351,8 +362,8 @@ export function DesktopBoard(props: {
+@@ -365,8 +376,8 @@ export function DesktopBoard(props: {
      floatingView.current = view;
      setFloatingDragWidth(width);
    }, []);
--  const fitInline = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "inline"), []);
--  const fitFloating = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "floating"), []);
-+  const fitInline = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "inline", latest.current.chatSelected), []);
-+  const fitFloating = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "floating", latest.current.chatSelected), []);
+-  const fitInline = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "inline", sidebarMin), [sidebarMin]);
+-  const fitFloating = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "floating", sidebarMin), [sidebarMin]);
++  const fitInline = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "inline", sidebarMin, latest.current.chatSelected), [sidebarMin]);
++  const fitFloating = useCallback((width: number) => sidebarWidth(latest.current.boardWidth, width, "floating", sidebarMin, latest.current.chatSelected), [sidebarMin]);
    // The view the board last drew for the dragged width.
    const dragView = useRef<string | null>(null);
    // `drawn`: the column already took the width on the page. The board then
-@@ -370,25 +381,33 @@ export function DesktopBoard(props: {
+@@ -384,25 +395,33 @@ export function DesktopBoard(props: {
    }, []);
    const highlightedLane = board.highlighted ? findCard(lanes, board.highlighted)?.lane ?? null : null;
  
@@ -244,7 +290,7 @@ index 64c6793..ea3a932 100644
  
    // A stat in the sidebar: its lane opens if folded, scrolls into view if it
    // is not all in view (beside the inline sidebar, or out from under a
-@@ -433,25 +452,45 @@ export function DesktopBoard(props: {
+@@ -447,25 +466,45 @@ export function DesktopBoard(props: {
    };
  
    // A click, tap or keyboard preview puts a card in the sidebar.
@@ -273,11 +319,11 @@ index 64c6793..ea3a932 100644
 +      const targetPreferred = hasBotChatSidebar ? (now.preference.chatWidth ?? SIDEBAR.chatWidth) : now.preference.width;
 +      const targetWidth = touch && targetMode === "floating"
 +        ? tabletSidebarWidth(now.boardWidth, now.preference.floatingWidth)
-+        : sidebarWidth(now.boardWidth, targetPreferred, targetMode, hasBotChatSidebar);
++        : sidebarWidth(now.boardWidth, targetPreferred, targetMode, sidebarMin, hasBotChatSidebar);
 +      uncover(card.lane, targetWidth + (touch && targetMode === "floating" ? 0 : SIDEBAR.gap));
      },
 -    [touch, uncover, scrollTo],
-+    [hasBotChatSidebar, touch, uncover, scrollTo],
++    [hasBotChatSidebar, sidebarMin, touch, uncover, scrollTo],
    );
 +
 +  const isSidebarIdle = dragWidth === null && floatingDragWidth === null;
@@ -296,7 +342,7 @@ index 64c6793..ea3a932 100644
    const callbacks = useMemo<CardCallbacks>(() => ({ ...board.callbacks, onSelect: showCard }), [board.callbacks, showCard]);
  
    // A click or tap on the lanes that no card, button or list takes: the lanes'
-@@ -497,7 +536,7 @@ export function DesktopBoard(props: {
+@@ -511,7 +550,7 @@ export function DesktopBoard(props: {
        const active = document.activeElement as HTMLElement | null;
        if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
        if (active && active !== document.body && root && !root.contains(active)) return;
@@ -305,7 +351,7 @@ index 64c6793..ea3a932 100644
        const now = latest.current;
        const domCardId = focusedTaskCardId(root);
        const keyFocus = domCardId ? findCard(now.board.lanes, domCardId) : now.focus;
-@@ -611,6 +650,7 @@ export function DesktopBoard(props: {
+@@ -625,6 +664,7 @@ export function DesktopBoard(props: {
        const root = rootRef.current as unknown as HTMLElement | null;
        if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
        const active = document.activeElement as HTMLElement | null;
@@ -313,7 +359,7 @@ index 64c6793..ea3a932 100644
        const inBoard = !!active && !!root && root.contains(active);
        const disarmed = latest.current.board.stop.cancelAll();
        if (inBoard && latest.current.searchExpanded) {
-@@ -635,7 +675,6 @@ export function DesktopBoard(props: {
+@@ -649,7 +689,6 @@ export function DesktopBoard(props: {
    }, [board.visible, rootRef, showCard, scale]);
  
    const breathing = useBreathing(!tasks.ready && board.visible);
@@ -321,7 +367,7 @@ index 64c6793..ea3a932 100644
    // Native: after a switch that adds or hides cards in every lane (subtasks),
    // a lane out of the row's view shows its cards as they were for a moment,
    // so only the cards on screen mount in the switch's frame. A lane wanted in
-@@ -687,6 +726,7 @@ export function DesktopBoard(props: {
+@@ -701,6 +740,7 @@ export function DesktopBoard(props: {
        tabs={!inSheet || touch}
        sheetToggle={inSheet ? sheetToggle : undefined}
        onSheetClose={inSheet ? closeSheet : undefined}
@@ -329,7 +375,7 @@ index 64c6793..ea3a932 100644
      />
    );
    const activeCardId = focus ? `task-card-${lanes[focus.lane].cards[focus.index]!.id}` : undefined;
-@@ -815,7 +855,7 @@ export function DesktopBoard(props: {
+@@ -830,7 +870,7 @@ export function DesktopBoard(props: {
            {unfilteredEmpty ? <BoardEmpty board={board} theme={theme} /> : null}
          </View>
          {mode === "inline" && !floating ? (
@@ -338,7 +384,7 @@ index 64c6793..ea3a932 100644
              {sidebar}
            </SidebarColumn>
          ) : null}
-@@ -834,7 +874,7 @@ export function DesktopBoard(props: {
+@@ -851,7 +891,7 @@ export function DesktopBoard(props: {
              {sidebar}
            </BoardSheet>
          ) : !touch ? (
@@ -347,7 +393,7 @@ index 64c6793..ea3a932 100644
              {sidebar}
            </SidebarColumn>
          ) : floating ? (
-@@ -1017,6 +1057,8 @@ function SidebarColumn(props: {
+@@ -1035,6 +1075,8 @@ function SidebarColumn(props: {
    open: boolean;
    floating?: boolean;
    width: number;
@@ -356,16 +402,7 @@ index 64c6793..ea3a932 100644
    theme: PluginTheme;
    label: string;
    fit(width: number): number;
-@@ -1060,7 +1102,7 @@ function SidebarColumn(props: {
-   const pan = useMemo(() => {
-     let touchX = 0;
-     let startWidth = 0;
--    const widthAt = (event: GestureResponderEvent) => live.current.fit(clampWidth(startWidth + touchX - event.nativeEvent.pageX));
-+    const widthAt = (event: GestureResponderEvent) => live.current.fit(clampWidth(startWidth + touchX - event.nativeEvent.pageX, live.current.maxWidth));
-     return PanResponder.create({
-       onStartShouldSetPanResponderCapture: (event) => {
-         touchX = event.nativeEvent.pageX;
-@@ -1102,7 +1144,7 @@ function SidebarColumn(props: {
+@@ -1120,7 +1162,7 @@ function SidebarColumn(props: {
      const at = Date.now();
      if (at - lastDown.current < 350) {
        lastDown.current = 0;
@@ -374,35 +411,29 @@ index 64c6793..ea3a932 100644
        return;
      }
      lastDown.current = at;
-@@ -1125,7 +1167,7 @@ function SidebarColumn(props: {
+@@ -1143,7 +1185,7 @@ function SidebarColumn(props: {
      let frame = 0;
      let pointerY = event.nativeEvent.clientY;
      const move = (moved: PointerEvent) => {
 -      width = clampWidth(width0 + (x0 - moved.pageX));
-+      width = clampWidth(width0 + (x0 - moved.pageX), live.current.maxWidth);
++      width = clampWidth(width0 + (x0 - moved.pageX), SIDEBAR.min, live.current.maxWidth);
        if (moved.pageX !== x0) setResizing(handle, true);
        pointerY = moved.clientY;
        if (!frame) {
-@@ -1168,12 +1210,12 @@ function SidebarColumn(props: {
+@@ -1186,7 +1228,7 @@ function SidebarColumn(props: {
        accessible
        accessibilityRole="adjustable"
        accessibilityLabel={props.label}
--      accessibilityValue={{ min: SIDEBAR.min, max: props.fit(SIDEBAR.max), now: props.width }}
-+      accessibilityValue={{ min: SIDEBAR.min, max: props.fit(props.maxWidth ?? SIDEBAR.max), now: props.width }}
+-      accessibilityValue={{ min: props.fit(0), max: props.fit(SIDEBAR.max), now: props.width }}
++      accessibilityValue={{ min: props.fit(0), max: props.fit(props.maxWidth ?? SIDEBAR.max), now: props.width }}
        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
        onAccessibilityAction={(event) => {
          const action = event.nativeEvent.actionName;
-         if (action !== "increment" && action !== "decrement") return;
--        props.onResize(props.fit(clampWidth(props.width + (action === "increment" ? 20 : -20))));
-+        props.onResize(props.fit(clampWidth(props.width + (action === "increment" ? 20 : -20), props.maxWidth)));
-       }}
-       testID="sidebar-resize"
-       style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 12, alignItems: "center", justifyContent: "center", zIndex: 5 }}
 diff --git a/client/tasks/board/details-sidebar.tsx b/client/tasks/board/details-sidebar.tsx
-index 7ee363a..2bf9ac8 100644
+index 51d1ffca..2d269266 100644
 --- a/client/tasks/board/details-sidebar.tsx
 +++ b/client/tasks/board/details-sidebar.tsx
-@@ -14,7 +14,7 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
+@@ -15,7 +15,7 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
  import { usePressCue } from "../cards/action-pressable";
  import { hoverFill } from "../hover-fill";
  import { HoverControl } from "../hover-control";
@@ -411,7 +442,7 @@ index 7ee363a..2bf9ac8 100644
  import { LANE_STATUS, turnRunning, type LaneId, type TaskCard } from "../model";
  import { activeStopChildren } from "../actions/stop-targets";
  import { SheetFoot, SheetScrollRoom } from "../sheet-motion";
-@@ -39,6 +39,17 @@ import { useTitleUpdateState } from "../actions/title-update";
+@@ -40,6 +40,17 @@ import { useTitleUpdateState } from "../actions/title-update";
  type GroupKind = (typeof FILTER_GROUP_ORDER)[number];
  const GROUP_KINDS: readonly GroupKind[] = FILTER_GROUP_ORDER;
  
@@ -429,7 +460,7 @@ index 7ee363a..2bf9ac8 100644
  export interface DetailsSidebarProps {
    board: BoardController;
    theme: PluginTheme;
-@@ -57,6 +68,7 @@ export interface DetailsSidebarProps {
+@@ -58,6 +69,7 @@ export interface DetailsSidebarProps {
    tabs?: boolean;
    sheetToggle?: { full: boolean; label: string; onPress(): void };
    onSheetClose?(): void;
@@ -437,7 +468,7 @@ index 7ee363a..2bf9ac8 100644
    testID?: string;
  }
  
-@@ -118,7 +130,9 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+@@ -119,7 +131,9 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
    const backId = selection.back[selection.back.length - 1]?.id;
    const backCard = backId ? board.cardById(backId) : undefined;
  
@@ -448,10 +479,10 @@ index 7ee363a..2bf9ac8 100644
    // The counts' summary and the groups read the same options: built once here, and only while one of them is shown.
    const optionsShown = showStats || card === undefined;
    const showEmpty = board.showEmptyGroups;
-@@ -131,6 +145,43 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
-   const tabs = props.tabs === true && card !== undefined;
+@@ -133,6 +147,43 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
    const columns = !tabs && props.scrollAll === true && card !== undefined && layout.wide;
    const short = !tabs && !columns && (props.scrollAll === true || layout.short);
+   const tabletSheet = props.touch && props.scrollAll === true;
 +  // Whether the column's size can change what it draws. A touch card in tabs
 +  // (the tablet's sheet and floating panel) ignores it: there the layout that
 +  // follows a card's first frame only drew the whole card again, the same,
@@ -492,10 +523,10 @@ index 7ee363a..2bf9ac8 100644
    const content = (
      <>
        {menu && board.cardById(menu.id) ? <SidebarCardMenu board={board} card={board.cardById(menu.id)!} theme={theme} point={menu.point} onClose={() => setMenu(null)} /> : null}
-@@ -163,20 +214,6 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+@@ -165,20 +216,6 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
      </>
    );
-   const sheetActions = !tabs && card && props.onSheetClose && !requestInSection(card, board.buttonsFor(card)) ? <SheetFoot><DetailActionBar {...detailActions(board, card)} theme={theme} sidebar onClose={props.onSheetClose} /></SheetFoot> : null;
+   const sheetActions = !tabs && card && props.onSheetClose && !requestInSection(card, board.buttonsFor(card)) ? <SheetFoot><DetailActionBar {...detailActions(board, card)} theme={theme} sidebar onClose={props.onSheetClose} horizontalInset={Platform.OS === "web" ? undefined : SHEET_EDGE - SHEET_SURFACE_INSET} /></SheetFoot> : null;
 -  // Whether the column's size can change what it draws. A touch card in tabs
 -  // (the tablet's sheet and floating panel) ignores it: there the layout that
 -  // follows a card's first frame only drew the whole card again, the same,
@@ -513,10 +544,10 @@ index 7ee363a..2bf9ac8 100644
    const onLayout = (event: { nativeEvent: { layout: { width: number; height: number } } }) => {
      const height = Math.round(event.nativeEvent.layout.height);
      const short = height > 0 && height < SHORT_COLUMN;
-@@ -384,12 +421,12 @@ function StatsCard(props: { board: BoardController; options: ShownFilterOptions;
-   const summary = filterSummary(board.params, board.defaults, options, board.strings);
-   return (
-     <DetailCard tokens={tokens} style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: props.touch ? 4 : 8, gap: 6 }} testID="sidebar-stats">
+@@ -393,12 +430,12 @@ function StatsCard(props: { board: BoardController; options: ShownFilterOptions;
+       gap: 6,
+       ...(props.tabletSheet ? { ...SHEET_SECTION, borderBottomWidth: StyleSheet.hairlineWidth } : null),
+     }} testID="sidebar-stats">
 -      <View style={{ paddingHorizontal: 4, flexDirection: "row", alignItems: "baseline", gap: 8 }}>
 +      <View style={{ paddingHorizontal: 4, flexDirection: "row", alignItems: "center", gap: 8 }}>
          <View style={{ flexShrink: 0 }}>
@@ -528,7 +559,7 @@ index 7ee363a..2bf9ac8 100644
              {summary}
            </Text>
          ) : null}
-@@ -544,7 +581,7 @@ function GroupCard(props: { board: BoardController; options: ShownFilterOptions;
+@@ -553,7 +590,7 @@ function GroupCard(props: { board: BoardController; options: ShownFilterOptions;
    }, []);
    // All four labels appear together, only after every current measurement fits.
    const showLabels = GROUP_KINDS.every((id) => labelFits[id]?.key === `${strings.groups[id]}|${scale}` && labelFits[id]?.fits);
@@ -537,7 +568,7 @@ index 7ee363a..2bf9ac8 100644
    const [queries, setQueries] = useState<Record<GroupKind, string>>({ agent: "", project: "", workspace: "", label: "" });
    const [searchFocused, setSearchFocused] = useState(false);
    const query = queries[kind];
-@@ -804,6 +841,175 @@ function GroupRowView(props: { row: GroupRow; tokens: TaskTokens; touch: boolean
+@@ -814,6 +851,175 @@ function GroupRowView(props: { row: GroupRow; tokens: TaskTokens; touch: boolean
    );
  }
  
@@ -714,7 +745,7 @@ index 7ee363a..2bf9ac8 100644
  export function sidebarCard(board: BoardController, id: string | null): TaskCard | undefined {
    return id ? board.cardById(id) : undefined;
 diff --git a/client/tasks/board/filter-bar.tsx b/client/tasks/board/filter-bar.tsx
-index 6d56583..c0d5526 100644
+index e71b1ca7..fcbf64c3 100644
 --- a/client/tasks/board/filter-bar.tsx
 +++ b/client/tasks/board/filter-bar.tsx
 @@ -567,10 +567,10 @@ function DesktopFilterBarView(props: {
@@ -780,7 +811,7 @@ index 6d56583..c0d5526 100644
              />
            </MenuButton>
 diff --git a/client/tasks/board/filter-options.ts b/client/tasks/board/filter-options.ts
-index 6754b24..25d5524 100644
+index 6754b249..25d55243 100644
 --- a/client/tasks/board/filter-options.ts
 +++ b/client/tasks/board/filter-options.ts
 @@ -219,18 +219,17 @@ export type ChipGroupKind = "workspace" | "label" | "agent";
@@ -839,10 +870,10 @@ index 6754b24..25d5524 100644
  
  /**
 diff --git a/client/tasks/board/filter-sheet.tsx b/client/tasks/board/filter-sheet.tsx
-index a7042ad..e3bb325 100644
+index 46058b77..7bf6502f 100644
 --- a/client/tasks/board/filter-sheet.tsx
 +++ b/client/tasks/board/filter-sheet.tsx
-@@ -15,7 +15,7 @@ import { SwitchTrack } from "../../ui/switch-track";
+@@ -16,7 +16,7 @@ import { SwitchTrack } from "../../ui/switch-track";
  import { useSwitchSpace } from "../../ui/use-switch-space";
  import { useReducedMotion } from "../../ui/use-reduced-motion";
  import { easing } from "../../ui/tokens/motion";
@@ -851,7 +882,7 @@ index a7042ad..e3bb325 100644
  import { matchesSearch, searchWords } from "./search";
  import { iconlessProjects, useRequestProjectIcons } from "./project-icons";
  import { detailScrollProps } from "../cards/detail-scrollbar";
-@@ -169,40 +169,40 @@ export function FilterSheetBody(props: {
+@@ -171,40 +171,40 @@ export function FilterSheetBody(props: {
              </>
            ) : null}
            {!props.phone && !props.tablet && props.laneWidth ? range : null}
@@ -908,7 +939,7 @@ index a7042ad..e3bb325 100644
            {projectsOpen && shown.projects.length === 0 ? <Muted text={strings.noOptions} theme={theme} /> : null}
            {projectsOpen && shown.projects.length > 0 ? <SheetSearch value={projectQuery} onChange={setProjectQuery} placeholder={strings.sheetSearch} clear={strings.menuSearch.clear} theme={theme} onFocus={() => { setProjectSearching(true); setTimeout(() => scrollRef.current?.scrollTo({ y: projectsY.current, animated: true }), 0); }} onBlur={() => setProjectSearching(false)} /> : null}
          </View>
-@@ -211,7 +211,7 @@ export function FilterSheetBody(props: {
+@@ -213,7 +213,7 @@ export function FilterSheetBody(props: {
            {projectsOpen ? <ChipWrap>{projects.map((project) => <Chip key={project.id} option={project} theme={theme} leading={<ProjectIcon location={project.group} size={16} hostId={board.hostId} />} onPress={() => setParams((p) => toggleProject(p, project))} />)}</ChipWrap> : null}
          </View>
          <View testID="filter-sheet-workspace-header" onLayout={(event: LayoutChangeEvent) => (workspacesY.current = event.nativeEvent.layout.y)} style={{ paddingHorizontal: inset, backgroundColor: props.phone ? colors.surface0 : colors.surface1 }}>
@@ -918,10 +949,10 @@ index a7042ad..e3bb325 100644
            {workspacesOpen && shown.workspaceGroups.length > 0 ? (
              <SheetSearch
 diff --git a/client/tasks/board/phone-board.tsx b/client/tasks/board/phone-board.tsx
-index 0c0bea6..4fc3d8a 100644
+index c30ce524..28016f91 100644
 --- a/client/tasks/board/phone-board.tsx
 +++ b/client/tasks/board/phone-board.tsx
-@@ -45,7 +45,7 @@ import { SearchQueryChip } from "./filter-bar";
+@@ -44,7 +44,7 @@ import { SearchQueryChip } from "./filter-bar";
  import { PhoneSearch } from "./phone-search";
  import { defaultLane, laneAfter, swallowsTap, swipeStep, tabsOverflow, type TabBox } from "./navigation";
  import { activeFilterCount, rememberLane, rememberedLane, rememberPhoneLaneOffset, rememberedPhoneLaneOffset, rememberPhoneTabsOffset, rememberedPhoneTabsOffset, resolveBoardParams } from "./params";
@@ -930,7 +961,7 @@ index 0c0bea6..4fc3d8a 100644
  import { LANE_EMPTY_ICON, sortLabel } from "./strings";
  import { sortsLoadedOnly } from "./sort";
  import { findCard, type BoardController, type BoardLayoutHandlers } from "./use-board";
-@@ -81,6 +81,7 @@ export function PhoneBoard(props: {
+@@ -80,6 +80,7 @@ export function PhoneBoard(props: {
    board: BoardController;
    rootRef: RefObject<View | null>;
    handlers: RefObject<BoardLayoutHandlers | null>;
@@ -939,10 +970,10 @@ index 0c0bea6..4fc3d8a 100644
    const { screen, board, rootRef } = props;
    const theme = screen.theme;
 diff --git a/client/tasks/board/sidebar-model.ts b/client/tasks/board/sidebar-model.ts
-index cecbf8f..247509b 100644
+index f19e7ce8..ba03495c 100644
 --- a/client/tasks/board/sidebar-model.ts
 +++ b/client/tasks/board/sidebar-model.ts
-@@ -12,8 +12,12 @@ import { deviceSidebarSource, LEGACY_SIDEBAR_KEY } from "../device-settings";
+@@ -13,8 +13,12 @@ import { deviceSidebarSource, LEGACY_SIDEBAR_KEY } from "../device-settings";
  export const SIDEBAR = {
    /** The width it opens at, and where a double click on its edge puts it back. */
    width: 380,
@@ -955,7 +986,7 @@ index cecbf8f..247509b 100644
    /** Between the lanes and the sidebar, and its margin at the board's right. */
    gap: 12,
    /** Inline from this board width; floating below `floatBelow`; between the two it keeps its mode. */
-@@ -24,6 +28,8 @@ export const SIDEBAR = {
+@@ -25,6 +29,8 @@ export const SIDEBAR = {
    sheetBelow: 760,
    /** What an inline sidebar leaves the lanes at least: two lanes at their scroll width and the edges. */
    lanesMin: 612,
@@ -964,32 +995,32 @@ index cecbf8f..247509b 100644
    /** At most this many cards to go back through. */
    history: 20,
  } as const;
-@@ -71,14 +77,44 @@ export function sheetRelease(detent: SheetDetent, dy: number, vy: number): Sheet
+@@ -76,14 +82,44 @@ export function sheetRelease(detent: SheetDetent, dy: number, vy: number): Sheet
  }
  
  /** The sidebar's width: the user's, made narrower (down to the minimum) when an inline one would squeeze the lanes. */
--export function sidebarWidth(boardWidth: number, preferred: number, mode: SidebarMode): number {
--  const wanted = clampWidth(preferred);
--  if (mode === "floating") return Math.min(wanted, Math.max(SIDEBAR.min, boardWidth - 2 * SIDEBAR.gap));
--  return Math.max(SIDEBAR.min, Math.min(wanted, boardWidth - SIDEBAR.gap - SIDEBAR.lanesMin));
-+export function sidebarWidth(boardWidth: number, preferred: number, mode: SidebarMode, chat = false): number {
-+  const wanted = clampWidth(preferred, chat ? SIDEBAR.chatMax : SIDEBAR.max);
+-export function sidebarWidth(boardWidth: number, preferred: number, mode: SidebarMode, min: number = SIDEBAR.min): number {
+-  const wanted = clampWidth(preferred, min);
+-  if (mode === "floating") return Math.min(wanted, Math.max(min, boardWidth - 2 * SIDEBAR.gap));
+-  return Math.max(min, Math.min(wanted, boardWidth - SIDEBAR.gap - SIDEBAR.lanesMin));
++export function sidebarWidth(boardWidth: number, preferred: number, mode: SidebarMode, min: number = SIDEBAR.min, chat = false): number {
++  const wanted = clampWidth(preferred, min, chat ? SIDEBAR.chatMax : SIDEBAR.max);
 +  if (mode === "floating") {
 +    const maxFloating = chat
-+      ? Math.max(SIDEBAR.min, boardWidth - SIDEBAR.chatLanesMin)
-+      : Math.max(SIDEBAR.min, boardWidth - 2 * SIDEBAR.gap);
++      ? Math.max(min, boardWidth - SIDEBAR.chatLanesMin)
++      : Math.max(min, boardWidth - 2 * SIDEBAR.gap);
 +    return Math.min(wanted, maxFloating);
 +  }
 +  const lanesMin = chat ? SIDEBAR.chatLanesMin : SIDEBAR.lanesMin;
-+  return Math.max(SIDEBAR.min, Math.min(wanted, boardWidth - SIDEBAR.gap - lanesMin));
++  return Math.max(min, Math.min(wanted, boardWidth - SIDEBAR.gap - lanesMin));
 +}
 +
-+export function clampWidth(width: number, max: number = SIDEBAR.max): number {
-+  return Math.round(Math.max(SIDEBAR.min, Math.min(max, width)));
++export function clampWidth(width: number, min: number = SIDEBAR.min, max: number = SIDEBAR.max): number {
++  return Math.round(Math.max(min, Math.min(max, width)));
  }
  
--export function clampWidth(width: number): number {
--  return Math.round(Math.max(SIDEBAR.min, Math.min(SIDEBAR.max, width)));
+-export function clampWidth(width: number, min: number = SIDEBAR.min): number {
+-  return Math.round(Math.max(min, Math.min(SIDEBAR.max, width)));
 +/**
 + * Horizontal scroll offset that keeps `[laneLeft - edge, laneRight + edge]` unobstructed inside `[scrollX, scrollX + visibleWidth]`;
 + * `null` when the lane is already completely clear of both edges and the sidebar.
@@ -1015,7 +1046,7 @@ index cecbf8f..247509b 100644
  }
  
  /** Which card the sidebar shows, and the cards to go back to. */
-@@ -143,6 +179,7 @@ export function escapeStep(selection: SidebarSelection, floatingOpen: boolean):
+@@ -148,6 +184,7 @@ export function escapeStep(selection: SidebarSelection, floatingOpen: boolean):
  export interface SidebarPreference {
    open: boolean;
    width: number;
@@ -1023,18 +1054,18 @@ index cecbf8f..247509b 100644
    floatingWidth?: number;
  }
  
-@@ -165,6 +202,9 @@ export function parseSidebarPreference(raw: unknown): SidebarPreference | null {
-   return {
+@@ -171,6 +208,9 @@ export function parseSidebarPreference(raw: unknown): SidebarPreference | null {
      open: typeof parsed.open === "boolean" ? parsed.open : DEFAULT_PREFERENCE.open,
-     width: typeof parsed.width === "number" && Number.isFinite(parsed.width) ? clampWidth(parsed.width) : DEFAULT_PREFERENCE.width,
+     width: typeof parsed.width === "number" && Number.isFinite(parsed.width)
+       ? clampWidth(parsed.width, Platform.OS === "web" ? SIDEBAR.min : TABLET_SIDEBAR.min) : DEFAULT_PREFERENCE.width,
 +    ...(typeof parsed.chatWidth === "number" && Number.isFinite(parsed.chatWidth)
-+      ? { chatWidth: clampWidth(parsed.chatWidth, SIDEBAR.chatMax) }
++      ? { chatWidth: clampWidth(parsed.chatWidth, undefined, SIDEBAR.chatMax) }
 +      : {}),
      ...(typeof parsed.floatingWidth === "number" && Number.isFinite(parsed.floatingWidth)
        ? { floatingWidth: tabletSidebarWidth(Number.POSITIVE_INFINITY, parsed.floatingWidth) }
        : {}),
 diff --git a/client/tasks/board/strings.ts b/client/tasks/board/strings.ts
-index 93a07bc..7df7ed6 100644
+index 93a07bcf..7df7ed69 100644
 --- a/client/tasks/board/strings.ts
 +++ b/client/tasks/board/strings.ts
 @@ -6,39 +6,39 @@ import type { TasksLanguage } from "../i18n";
@@ -1477,10 +1508,10 @@ index 93a07bc..7df7ed6 100644
  };
  
 diff --git a/client/tasks/cards/card-menu.tsx b/client/tasks/cards/card-menu.tsx
-index 41e5e84..96c2b8e 100644
+index 5ae5e84e..6e2d65c6 100644
 --- a/client/tasks/cards/card-menu.tsx
 +++ b/client/tasks/cards/card-menu.tsx
-@@ -72,12 +72,12 @@ export function cardMenuSections(card: TaskCard, strings: ReturnType<typeof card
+@@ -70,12 +70,12 @@ export function cardMenuSections(card: TaskCard, strings: ReturnType<typeof card
    ];
    const stop = actions.stop;
    const filters = actions.filters;
@@ -1499,10 +1530,10 @@ index 41e5e84..96c2b8e 100644
    const filterItems = filters
      ? filterRows.flatMap(([by, label, icon, shortcut, detail]) => {
 diff --git a/client/tasks/cards/strings.ts b/client/tasks/cards/strings.ts
-index 4019832..e540696 100644
+index 35531760..23e1b7a1 100644
 --- a/client/tasks/cards/strings.ts
 +++ b/client/tasks/cards/strings.ts
-@@ -14,7 +14,7 @@ const en = {
+@@ -15,7 +15,7 @@ const en = {
      context: "Agent note", contextLoading: "Reading the agent's note", contextError: "Couldn't read the agent's note", contextRetry: "Retry", copyContext: "Copy agent note",
    },
    searchHits: {
@@ -1511,7 +1542,7 @@ index 4019832..e540696 100644
      viewAll: (count: number) => `View all ${count} matches`,
      more: (count: number) => `+${count} matches`,
      countOnly: (count: number) => `${count} matches`,
-@@ -22,32 +22,32 @@ const en = {
+@@ -23,32 +23,32 @@ const en = {
      dialog: "Search matches",
      close: "Close matches",
      retry: "Retry",
@@ -1553,7 +1584,7 @@ index 4019832..e540696 100644
    copyTitle: "Copy title",
    renameTitle: "Edit title",
    autoTitle: "Automatically update title",
-@@ -63,29 +63,30 @@ const en = {
+@@ -64,29 +64,30 @@ const en = {
    savingTitle: "Saving…",
    cancelTitle: "Cancel",
    renameFailed: (error: string) => `Could not update title: ${error}`,
@@ -1598,7 +1629,7 @@ index 4019832..e540696 100644
    more: (count: number) => `${count} more`,
    showFewer: "Show fewer",
    context: "Context",
-@@ -95,7 +96,7 @@ const en = {
+@@ -96,7 +97,7 @@ const en = {
    sessionCost: (cost: string) => `Session cost ${cost}`,
    starting: "Starting",
    todoHint: (label: string, expanded: boolean) => `${label} · ${expanded ? "Click to collapse" : "Click to expand list"}`,
@@ -1607,7 +1638,7 @@ index 4019832..e540696 100644
    status: {
      needs_input: "needs input",
      running: "running",
-@@ -107,8 +108,8 @@ const en = {
+@@ -108,8 +109,8 @@ const en = {
    /** Hover hints on a desktop card: what each mark on it means. */
    hint: {
      pair: (name: string, value: string) => `${name}: ${value}`,
@@ -1618,7 +1649,7 @@ index 4019832..e540696 100644
      status: "Status",
      stopped: "stopped manually",
      model: "Model",
-@@ -118,13 +119,13 @@ const en = {
+@@ -119,13 +120,13 @@ const en = {
      behind: (count: number) => `${count} ${count === 1 ? "commit" : "commits"} behind`,
      path: "Directory",
      folder: "Folder",
@@ -1635,7 +1666,7 @@ index 4019832..e540696 100644
      waitingSince: "Waiting for input since",
      waitStarted: "Waiting since",
      lastTurn: "Last turn took",
-@@ -137,14 +138,14 @@ const en = {
+@@ -138,14 +139,14 @@ const en = {
      directory: "directory",
    } as Record<WorkspaceKind, string>,
    details: {
@@ -1653,7 +1684,7 @@ index 4019832..e540696 100644
      created: "Created",
      mode: "Mode",
      input: "Input tokens",
-@@ -284,7 +285,7 @@ const zh: CardStrings = {
+@@ -282,7 +283,7 @@ const zh: CardStrings = {
      context: "Agent 说明", contextLoading: "正在读取 Agent 说明", contextError: "没能读取 Agent 说明", contextRetry: "重试", copyContext: "复制 Agent 说明",
    },
    searchHits: {
@@ -1662,7 +1693,7 @@ index 4019832..e540696 100644
      viewAll: (count) => `查看全部 ${count} 处命中`,
      more: (count) => `+${count} 处命中`,
      countOnly: (count) => `${count} 处命中`,
-@@ -298,26 +299,26 @@ const zh: CardStrings = {
+@@ -296,26 +297,26 @@ const zh: CardStrings = {
      conversationLoading: "正在搜索会话",
      conversationUnavailable: "会话内容无法读取",
    },
@@ -1696,7 +1727,7 @@ index 4019832..e540696 100644
    copyTitle: "复制标题",
    renameTitle: "修改标题",
    autoTitle: "自动更新标题",
-@@ -333,24 +334,25 @@ const zh: CardStrings = {
+@@ -331,24 +332,25 @@ const zh: CardStrings = {
    savingTitle: "保存中…",
    cancelTitle: "取消",
    renameFailed: (error) => `修改标题失败：${error}`,
@@ -1736,7 +1767,7 @@ index 4019832..e540696 100644
    more: (count) => `还有 ${count} 条`,
    showFewer: "收起",
    context: "上下文",
-@@ -360,7 +362,7 @@ const zh: CardStrings = {
+@@ -358,7 +360,7 @@ const zh: CardStrings = {
    sessionCost: (cost) => `会话费用 ${cost}`,
    starting: "启动中",
    todoHint: (label, expanded) => `${label} · ${expanded ? "点按收起" : "点按展开清单"}`,
@@ -1745,7 +1776,7 @@ index 4019832..e540696 100644
    status: {
      needs_input: "待输入",
      running: "运行中",
-@@ -371,8 +373,8 @@ const zh: CardStrings = {
+@@ -369,8 +371,8 @@ const zh: CardStrings = {
    },
    hint: {
      pair: (name, value) => `${name}：${value}`,
@@ -1756,7 +1787,7 @@ index 4019832..e540696 100644
      status: "状态",
      stopped: "已手动停止",
      model: "模型",
-@@ -382,13 +384,13 @@ const zh: CardStrings = {
+@@ -380,13 +382,13 @@ const zh: CardStrings = {
      behind: (count) => `落后 ${count} 个提交`,
      path: "工作目录",
      folder: "文件夹",
@@ -1773,7 +1804,7 @@ index 4019832..e540696 100644
      waitingSince: "开始等待输入",
      waitStarted: "开始等待",
      lastTurn: "上一轮耗时",
-@@ -401,14 +403,14 @@ const zh: CardStrings = {
+@@ -399,14 +401,14 @@ const zh: CardStrings = {
      directory: "普通目录",
    },
    details: {
@@ -1791,7 +1822,7 @@ index 4019832..e540696 100644
      created: "创建时间",
      mode: "模式",
      input: "Input token",
-@@ -418,7 +420,7 @@ const zh: CardStrings = {
+@@ -416,7 +418,7 @@ const zh: CardStrings = {
      context: "上下文",
      dirty: "有未提交改动",
      clean: "无未提交改动",
@@ -1801,7 +1832,7 @@ index 4019832..e540696 100644
      cachedHint: (count) => `缓存 ${count}`,
      createdAgo: (when) => `${when}创建`,
 diff --git a/client/tasks/chunk/entry.ts b/client/tasks/chunk/entry.ts
-index a87419e..94cbcc4 100644
+index a87419e3..94cbcc45 100644
 --- a/client/tasks/chunk/entry.ts
 +++ b/client/tasks/chunk/entry.ts
 @@ -1,7 +1,7 @@
@@ -1832,10 +1863,10 @@ index a87419e..94cbcc4 100644
      setSessionTokensLoader(null);
      setSubagentTimelineLoader(null);
 diff --git a/client/tasks/data/index.ts b/client/tasks/data/index.ts
-index 83b3c1a..d2bc31a 100644
+index 868df713..2226a74b 100644
 --- a/client/tasks/data/index.ts
 +++ b/client/tasks/data/index.ts
-@@ -15,7 +15,7 @@ import type {
+@@ -16,7 +16,7 @@ import type {
  } from "@getpaseo/client";
  import { doneWindowMs, type DoneWindow } from "../../../shared/tasks-settings";
  import type { LastTurn } from "../../../shared/turn-usage-rpc";
@@ -1844,7 +1875,7 @@ index 83b3c1a..d2bc31a 100644
  import { footerModel } from "../../state/footer-model";
  import { MARK_IDS } from "../../components/marks";
  import { normalizeProvider } from "../../components/provider-logo";
-@@ -393,10 +393,43 @@ const compareText: (left: string, right: string) => number = (() => {
+@@ -417,10 +417,43 @@ const compareText: (left: string, right: string) => number = (() => {
    return (left, right) => left.localeCompare(right);
  })();
  
@@ -1890,7 +1921,7 @@ index 83b3c1a..d2bc31a 100644
  }
  
  /**
-@@ -585,6 +618,15 @@ export function setLabelDefinitionsLoader(next: LabelDefinitionsLoader | null):
+@@ -622,6 +655,15 @@ export function setLabelDefinitionsLoader(next: LabelDefinitionsLoader | null):
    labelDefinitionsLoader = next;
  }
  
@@ -1906,7 +1937,7 @@ index 83b3c1a..d2bc31a 100644
  /** `tasks.project-icons`: the projects' icons, for a host whose API has no icon call; null when the server cannot read them. */
  export type ProjectIconsLoader = (projectIds: string[]) => Promise<Array<{ projectId: string; icon: ProjectIconData | null }> | null>;
  
-@@ -887,6 +929,7 @@ function buildBaseCard(
+@@ -948,6 +990,7 @@ function buildBaseCard(
    colorNames: ReadonlyMap<string, string>,
    modelCatalog: PaseoProviderModelsResult | undefined,
    icon: ProjectIconValue | undefined,
@@ -1914,7 +1945,7 @@ index 83b3c1a..d2bc31a 100644
  ): TaskCard {
    const { agent, placement } = entry;
    const pendingPermissions = agent.pendingPermissions ?? [];
-@@ -970,7 +1013,7 @@ function buildBaseCard(
+@@ -1032,7 +1075,7 @@ function buildBaseCard(
          ? { number: pullRequest.number ?? null, title: pullRequest.title, url: pullRequest.url }
          : null,
      },
@@ -1923,7 +1954,7 @@ index 83b3c1a..d2bc31a 100644
      timing: {
        createdAt: agent.createdAt,
        updatedAt: agent.updatedAt,
-@@ -1125,6 +1168,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -1188,6 +1231,7 @@ function createStore(api: PaseoApi): TaskStore {
    const workspaceArchiveTimes = new Map<string, string>();
    const projects = new Map<string, PaseoProject>();
    const colorNames = new Map<string, string>();
@@ -1931,7 +1962,7 @@ index 83b3c1a..d2bc31a 100644
    const modelCatalogs = new Map<string, PaseoProviderModelsResult>();
    const modelRequests = new Set<string>();
    const baseCards = new Map<string, TaskCard>();
-@@ -1582,7 +1626,12 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -1650,7 +1694,12 @@ function createStore(api: PaseoApi): TaskStore {
     * daemon decides; an older daemon's snapshot has no flag of its own.
     */
    function isBackground(card: TaskCard): boolean {
@@ -1945,16 +1976,16 @@ index 83b3c1a..d2bc31a 100644
      return Boolean(card.location.workspaceId && workspaces.get(card.location.workspaceId)?.background);
    }
  
-@@ -1802,7 +1851,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -1876,7 +1925,7 @@ function createStore(api: PaseoApi): TaskStore {
      const projectId = workspace?.projectId ?? project?.projectId ?? null;
      const catalog = modelCatalogs.get(agent.provider);
      const icon = projectId ? projectIcons.get(projectId) : undefined;
--    const base = buildBaseCard({ agent, placement }, workspace, project, colorNames, catalog, icon);
-+    const base = buildBaseCard({ agent, placement }, workspace, project, colorNames, catalog, icon, botsById);
+-    const base = buildBaseCard(entry, workspace, project, colorNames, catalog, icon);
++    const base = buildBaseCard(entry, workspace, project, colorNames, catalog, icon, botsById);
      const oldBase = baseCards.get(agent.id);
      if (!shallowCardEqual(oldBase, base)) baseCards.set(agent.id, base);
      else if (!oldBase) baseCards.set(agent.id, base);
-@@ -3017,7 +3066,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3160,7 +3209,7 @@ function createStore(api: PaseoApi): TaskStore {
            const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
            const project = projectFor(entry, workspace, projects);
            const projectId = workspace?.projectId ?? project?.projectId ?? null;
@@ -1963,7 +1994,7 @@ index 83b3c1a..d2bc31a 100644
            baseCards.set(id, base);
            refreshFinalCard(id);
            for (const child of childrenByParent.get(id) ?? []) refreshFinalCard(child);
-@@ -3180,7 +3229,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3323,7 +3372,7 @@ function createStore(api: PaseoApi): TaskStore {
      for (const [id, entry] of entries) {
        if (entry.agent.workspaceId !== workspace.id) continue;
        const project = projects.get(workspace.projectId);
@@ -1972,7 +2003,7 @@ index 83b3c1a..d2bc31a 100644
        baseCards.set(id, base);
        if (refreshWithKin(id)) changed = true;
      }
-@@ -3235,7 +3284,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3378,7 +3427,7 @@ function createStore(api: PaseoApi): TaskStore {
          if (!entry.agent.workspaceId || next.has(entry.agent.workspaceId)) continue;
          if (removedIds.has(entry.agent.workspaceId)) {
            const project = projectFor(entry, undefined, projects);
@@ -1981,7 +2012,7 @@ index 83b3c1a..d2bc31a 100644
          }
          refreshWithKin(id);
        }
-@@ -3320,7 +3369,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3463,7 +3512,7 @@ function createStore(api: PaseoApi): TaskStore {
            workspaceStamps.set(envelope.payload.id, ++recordClock);
            for (const [id, entry] of entries) {
              if (entry.agent.workspaceId !== envelope.payload.id) continue;
@@ -1990,17 +2021,17 @@ index 83b3c1a..d2bc31a 100644
              baseCards.set(id, base);
              refreshWithKin(id);
            }
-@@ -3363,12 +3412,36 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3506,12 +3555,36 @@ function createStore(api: PaseoApi): TaskStore {
        const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
        const project = projectFor(entry, workspace, projects);
        const projectId = workspace?.projectId ?? project?.projectId ?? null;
 -      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectId ? projectIcons.get(projectId) : undefined));
 +      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectId ? projectIcons.get(projectId) : undefined, botsById));
-+      refreshFinalCard(id);
-+    }
-+    notify();
-+  }
-+
+       refreshFinalCard(id);
+     }
+     notify();
+   }
+ 
 +  function applyBotDefinitions(bots: TasksBotDefinition[]) {
 +    botsById.clear();
 +    for (const bot of bots) botsById.set(bot.id, bot);
@@ -2009,11 +2040,11 @@ index 83b3c1a..d2bc31a 100644
 +      const project = projectFor(entry, workspace, projects);
 +      const projectId = workspace?.projectId ?? project?.projectId ?? null;
 +      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectId ? projectIcons.get(projectId) : undefined, botsById));
-       refreshFinalCard(id);
-     }
-     notify();
-   }
- 
++      refreshFinalCard(id);
++    }
++    notify();
++  }
++
 +  async function readBotDefinitions(run: Run) {
 +    const loader = botDefinitionsLoader;
 +    if (!loader) return;
@@ -2028,7 +2059,7 @@ index 83b3c1a..d2bc31a 100644
    async function startLabelSubscription(run: Run) {
      const labelApi = api.workspaces as unknown as OptionalLabelsApi;
      if (typeof labelApi.listLabels !== "function") {
-@@ -3449,7 +3522,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3592,7 +3665,7 @@ function createStore(api: PaseoApi): TaskStore {
        const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
        const projectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
        if (projectId !== project.projectId) continue;
@@ -2037,7 +2068,7 @@ index 83b3c1a..d2bc31a 100644
        refreshFinalCard(id);
        for (const childId of childrenByParent.get(id) ?? []) refreshFinalCard(childId);
      }
-@@ -3467,7 +3540,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3610,7 +3683,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const matchesProject = workspace?.projectId === payload.projectId || Boolean(removed?.projectKey && entry.placement?.projectKey === removed.projectKey);
          if (!matchesProject) continue;
@@ -2046,7 +2077,7 @@ index 83b3c1a..d2bc31a 100644
          refreshFinalCard(id);
        }
        notify();
-@@ -3528,7 +3601,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3671,7 +3744,7 @@ function createStore(api: PaseoApi): TaskStore {
        if (entry.agent.workspaceId !== workspaceId) continue;
        const workspace = workspaces.get(workspaceId);
        const project = workspace ? projects.get(workspace.projectId) : undefined;
@@ -2055,7 +2086,7 @@ index 83b3c1a..d2bc31a 100644
        refreshFinalCard(id);
        for (const childId of linkedChildrenOf(id)) refreshFinalCard(childId);
      }
-@@ -3543,6 +3616,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3686,6 +3759,7 @@ function createStore(api: PaseoApi): TaskStore {
      sourceMembers.set(STATUS_KEY, new Set());
      void openAgentSubscription(STATUS_KEY, activeOptions(STATUS_FILTER), run);
      void startWorkspaceSubscription({ generation, tier: "workspaces", tierRun: ++workspaceRun });
@@ -2063,7 +2094,7 @@ index 83b3c1a..d2bc31a 100644
      scheduleSubagents(0);
    }
  
-@@ -3556,6 +3630,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3699,6 +3773,7 @@ function createStore(api: PaseoApi): TaskStore {
    function startBoard() {
      const run: Run = { generation, tier: "board", tierRun: ++boardRun };
      void startLabelSubscription(run);
@@ -2071,7 +2102,7 @@ index 83b3c1a..d2bc31a 100644
      void startProjects(run);
      void startProviders(run);
      for (const entry of entries.values()) {
-@@ -3861,7 +3936,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4008,7 +4083,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2080,7 +2111,7 @@ index 83b3c1a..d2bc31a 100644
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -3888,7 +3963,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4036,7 +4111,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2089,7 +2120,7 @@ index 83b3c1a..d2bc31a 100644
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -3931,6 +4006,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4079,6 +4154,7 @@ function createStore(api: PaseoApi): TaskStore {
      workspaceStamps.clear();
      projects.clear();
      colorNames.clear();
@@ -2097,7 +2128,7 @@ index 83b3c1a..d2bc31a 100644
      modelCatalogs.clear();
      modelRequests.clear();
      projectIcons.clear();
-@@ -4031,11 +4107,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4182,11 +4258,7 @@ function createStore(api: PaseoApi): TaskStore {
      const now = Date.now();
      const filteredCards = [...cards.values()].filter((card) => {
        const labels = entries.get(card.id)?.agent.labels;
@@ -2110,8 +2141,8 @@ index 83b3c1a..d2bc31a 100644
        if (!isHistoryLane(card.lane)) return true;
        if (!options.includeDone || (card.lane === "archived" && !showArchived)) return false;
        if (cutoff === null) return true;
-@@ -4071,8 +4143,14 @@ function createStore(api: PaseoApi): TaskStore {
-     }
+@@ -4222,8 +4294,14 @@ function createStore(api: PaseoApi): TaskStore {
+     });
      // Every enabled provider, then any other a card was run with (one disabled since).
      const providersById = new Map<string, string>(enabledProviders);
 -    // Every label Paseo defines or a live workspace carries, then any other on a card.
@@ -2127,7 +2158,7 @@ index 83b3c1a..d2bc31a 100644
      for (const workspace of workspaces.values()) {
        if (workspace.archivingAt || workspace.background) continue;
        for (const name of workspace.labels ?? []) if (!labelsByName.has(name)) labelsByName.set(name, { name, color: fallbackLabelColor(name) });
-@@ -4139,11 +4217,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4290,11 +4368,7 @@ function createStore(api: PaseoApi): TaskStore {
        };
        for (const card of cards.values()) {
          const labels = entries.get(card.id)?.agent.labels;
@@ -2140,7 +2171,7 @@ index 83b3c1a..d2bc31a 100644
          add(card);
          // A provider subagent's card counts in its lane, as the board draws it (`withSubagentCards`).
          if (card.lane !== "archived" && card.children.some((child) => child.kind === "provider")) {
-@@ -4415,7 +4489,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4566,7 +4640,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const entryProjectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
          if (entryProjectId !== projectId) continue;
@@ -2150,7 +2181,7 @@ index 83b3c1a..d2bc31a 100644
        }
        notify();
 diff --git a/client/tasks/shortcut-model.ts b/client/tasks/shortcut-model.ts
-index a16750b..ab8e17c 100644
+index a16750b6..ab8e17ce 100644
 --- a/client/tasks/shortcut-model.ts
 +++ b/client/tasks/shortcut-model.ts
 @@ -1,4 +1,4 @@
@@ -2160,7 +2191,7 @@ index a16750b..ab8e17c 100644
  
  type ShortcutInput = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 diff --git a/client/tools/transform.ts b/client/tools/transform.ts
-index 517d6d2..0385dc2 100644
+index 517d6d26..0385dc2c 100644
 --- a/client/tools/transform.ts
 +++ b/client/tools/transform.ts
 @@ -25,6 +25,126 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
@@ -2309,7 +2340,7 @@ index 517d6d2..0385dc2 100644
    return transformToolCall(input);
  }
 diff --git a/server/tasks/provider-subagents.ts b/server/tasks/provider-subagents.ts
-index 2c6e227..b464247 100644
+index 2c6e2272..b4642479 100644
 --- a/server/tasks/provider-subagents.ts
 +++ b/server/tasks/provider-subagents.ts
 @@ -31,11 +31,13 @@ export interface SeedDaemon {
@@ -2352,7 +2383,7 @@ index 2c6e227..b464247 100644
    if (!entry) return null;
    try {
 diff --git a/server/tasks/register.ts b/server/tasks/register.ts
-index 8b23812..2f6cce9 100644
+index b1a39cee..83c032b0 100644
 --- a/server/tasks/register.ts
 +++ b/server/tasks/register.ts
 @@ -1,7 +1,7 @@
@@ -2554,7 +2585,7 @@ index 8b23812..2f6cce9 100644
 -  const availability = createTaskAvailability(titleSettings, host.available, async () => (await resolveCli()) !== null, host.connect);
 +  const canControlAgents = async () => host.available() || (await resolveCli()) !== null;
 +  const availability = createTaskAvailability(titleSettings, host.available, canControlAgents, host.connect);
-   server.handle(tasksAvailabilityRpc, (input, { paseo }) => availability(paseo, input.agentIds));
+   server.handle(tasksAvailabilityRpc, (input, { paseo }) => availability(paseo, input.agentIds, input.roundId));
    server.handle(conversationSearchRpc, (input, { paseo }) => searchConversationPage(paseo, host, input));
    // A new turn means a new prompt: the agent is no longer "stopped manually", nor read.
 @@ -439,7 +523,7 @@ export function registerTasksServer(
@@ -2614,7 +2645,7 @@ index 8b23812..2f6cce9 100644
    });
  }
 diff --git a/server/update-check.ts b/server/update-check.ts
-index 96f0f6f..9090d80 100644
+index 293d9b09..61b06dd8 100644
 --- a/server/update-check.ts
 +++ b/server/update-check.ts
 @@ -105,10 +105,6 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
@@ -2640,7 +2671,7 @@ index 96f0f6f..9090d80 100644
        let notes: Notes = { status: "unavailable" };
        let versions: Versions = { status: "unavailable" };
 diff --git a/shared/preferences-settings.ts b/shared/preferences-settings.ts
-index 5ee7909..f21dc9a 100644
+index adb2bf6e..1960cf9e 100644
 --- a/shared/preferences-settings.ts
 +++ b/shared/preferences-settings.ts
 @@ -162,7 +162,7 @@ export const preferencesSchema = z.preprocess((raw) => migrateHoverDelay(migrate
@@ -2649,11 +2680,11 @@ index 5ee7909..f21dc9a 100644
    assistantMarkdown: flag(true),
 -  liveUiReplies: flag(false),
 +  liveUiReplies: flag(true),
+   googleFavicons: flag(false),
+   linkTitles: flag(true),
    markdownVariant: z.enum(MARKDOWN_VARIANTS_STORED).catch("document"),
-   rowLabelStyle: z.enum(ROW_LABEL_STYLES).catch("icon"),
-   compactRowSpacing: flag(true),
 diff --git a/shared/tasks-rpc.ts b/shared/tasks-rpc.ts
-index 56de956..8bf69e6 100644
+index 56de9567..8bf69e6f 100644
 --- a/shared/tasks-rpc.ts
 +++ b/shared/tasks-rpc.ts
 @@ -267,6 +267,24 @@ export const tasksLabelsRpc = defineRpc({
@@ -2682,10 +2713,10 @@ index 56de956..8bf69e6 100644
   * Projects' icons as Paseo's sidebar draws them: the uploaded image, or the
   * one the daemon found in the repository. `PaseoApi` has no icon call on
 diff --git a/test/unit/tasks-settings-page.test.ts b/test/unit/tasks-settings-page.test.ts
-index ce598f2..223b7e5 100644
+index bce985f2..df3ce691 100644
 --- a/test/unit/tasks-settings-page.test.ts
 +++ b/test/unit/tasks-settings-page.test.ts
-@@ -199,7 +199,7 @@ it("records, cancels, clears and restores the device shortcut without saving hos
+@@ -201,7 +201,7 @@ it("records, cancels, clears and restores the device shortcut without saving hos
      act(() => r!.unmount());
      r = undefined;
      press("KeyJ", { metaKey: true });
@@ -2695,10 +2726,10 @@ index ce598f2..223b7e5 100644
      act(() => r?.unmount());
      vi.unstubAllGlobals();
 diff --git a/test/unit/tasks-sidebar-model.test.ts b/test/unit/tasks-sidebar-model.test.ts
-index 86f6336..27f7108 100644
+index 3879d61b..3defc538 100644
 --- a/test/unit/tasks-sidebar-model.test.ts
 +++ b/test/unit/tasks-sidebar-model.test.ts
-@@ -14,6 +14,7 @@ import {
+@@ -15,6 +15,7 @@ import {
    selectionReducer,
    sidebarMode,
    sidebarWidth,
@@ -2706,17 +2737,17 @@ index 86f6336..27f7108 100644
    writeSidebarPreference,
    type SidebarSelection,
    sheetHeight,
-@@ -105,6 +106,23 @@ describe("sidebar width", () => {
+@@ -122,6 +123,23 @@ describe("sidebar width", () => {
      expect(sidebarWidth(820, 380, "floating")).toBe(380);
      expect(sidebarWidth(360, 380, "floating")).toBe(336);
    });
 +
 +  it("gives the Bot Chat sidebar a wider 680 px default up to 1100 px while leaving one full lane visible", () => {
 +    expect(SIDEBAR.chatWidth).toBe(680);
-+    expect(sidebarWidth(1240, SIDEBAR.chatWidth, "inline", true)).toBe(680);
-+    expect(sidebarWidth(1600, 1200, "inline", true)).toBe(SIDEBAR.chatMax);
-+    expect(sidebarWidth(1050, SIDEBAR.chatWidth, "inline", true)).toBe(1050 - SIDEBAR.gap - SIDEBAR.chatLanesMin);
-+    expect(sidebarWidth(920, SIDEBAR.chatWidth, "floating", true)).toBe(920 - SIDEBAR.chatLanesMin);
++    expect(sidebarWidth(1240, SIDEBAR.chatWidth, "inline", undefined, true)).toBe(680);
++    expect(sidebarWidth(1600, 1200, "inline", undefined, true)).toBe(SIDEBAR.chatMax);
++    expect(sidebarWidth(1050, SIDEBAR.chatWidth, "inline", undefined, true)).toBe(1050 - SIDEBAR.gap - SIDEBAR.chatLanesMin);
++    expect(sidebarWidth(920, SIDEBAR.chatWidth, "floating", undefined, true)).toBe(920 - SIDEBAR.chatLanesMin);
 +  });
 +
 +  it("computes the minimal horizontal scroll target so a selected card is never overlapped by the sidebar", () => {
@@ -2731,7 +2762,7 @@ index 86f6336..27f7108 100644
  
  describe("sidebar selection", () => {
 diff --git a/test/unit/tasks-sidebar-tips.test.tsx b/test/unit/tasks-sidebar-tips.test.tsx
-index 5abfcf2..c7856b5 100644
+index 5abfcf29..c7856b5f 100644
 --- a/test/unit/tasks-sidebar-tips.test.tsx
 +++ b/test/unit/tasks-sidebar-tips.test.tsx
 @@ -184,6 +184,90 @@ describe("sidebar action tips", () => {
