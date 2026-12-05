@@ -415,7 +415,10 @@ export class ProviderSnapshotManager {
 
   /** Refresh the catalog without asking providers to replace an active server. */
   async refreshLiveSettingsSnapshot(): Promise<void> {
-    await this.refreshAllTargets(this.getProviderIds(), "live");
+    const providers = this.getProviderIds();
+    // The disk cache also covers workspace targets not opened in this daemon run.
+    for (const provider of providers) this.catalogCache?.deleteProvider(provider);
+    await this.refreshAllTargets(providers, "live");
   }
 
   private async refreshAllTargets(
