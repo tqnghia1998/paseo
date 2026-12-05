@@ -10167,6 +10167,10 @@ describe("ACP shared warm process", () => {
     };
   }
 
+  function isPromptCapture(entry: Record<string, unknown>): boolean {
+    return entry.method === "session/prompt";
+  }
+
   async function readCapture(capturePath: string) {
     const raw = await readFile(capturePath, "utf8");
     return raw
@@ -10359,6 +10363,107 @@ describe("ACP shared warm process", () => {
       await connection.close();
     }
   });
+
+  it("refreshes provider credentials for new sessions while an earlier prompt keeps running", async () => {
+    const { directory, capturePath, launch } = await writeSharedAgentScript(`
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const folder = path.dirname(process.env.CAPTURE);
+      if (method === "initialize") {
+        record({ kind: "credentials", value: fs.readFileSync(path.join(folder, "credentials"), "utf8") });
+      }
+      if (method === "session/prompt" && params.prompt[0].text === "hold while refreshing") {
+        const pending = setInterval(() => {
+          if (!fs.existsSync(path.join(folder, "continue"))) return;
+          clearInterval(pending);
+          send({ id, result: { stopReason: "end_turn" } });
+        }, 10);
+        return;
+      }
+    `);
+    const credentials = path.join(directory, "credentials");
+    await writeFile(credentials, "old");
+    const registration = runAcpProvider({
+      id: "shared-refresh",
+      label: "Shared Refresh",
+      command: [process.execPath, launch.args[0]!],
+      acpOptions: { shareProcess: true },
+    });
+    const connection = await registration.connect({
+      launch,
+      versions: [1],
+      capabilities: ["prompt.message"],
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    const open = async (sessionId: string) => {
+      const input = openInput();
+      await connection.send({
+        ...input,
+        requestId: `open-${sessionId}`,
+        sessionId,
+        config: { ...input.config, cwd: directory },
+      });
+      await waitForEvent(
+        events,
+        (event) => event.type === "session.ready" && event.sessionId === sessionId,
+      );
+    };
+    try {
+      await open("original");
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "original",
+        prompt: {
+          clientMessageId: "during-refresh",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "hold while refreshing" }] },
+        },
+      });
+      const hasStarted = async () => {
+        const captured = await readCapture(capturePath);
+        return captured.some(isPromptCapture);
+      };
+      await expect.poll(hasStarted).toBe(true);
+
+      await writeFile(credentials, "new");
+      await connection.send({ type: "catalog", requestId: "regular" });
+      await waitForEvent(
+        events,
+        (event) => event.type === "catalog" && event.requestId === "regular",
+      );
+      await connection.send({ type: "catalog", requestId: "fresh", refreshCredentials: true });
+      await waitForEvent(
+        events,
+        (event) => event.type === "catalog" && event.requestId === "fresh",
+      );
+      await open("new");
+      const captures = await readCapture(capturePath);
+      const profiles = captures.filter((entry) => entry.kind === "credentials");
+      expect(profiles.map((entry) => entry.value)).toEqual(["old", "new"]);
+      expect(captures.findLast((entry) => entry.method === "session/new")?.pid).toBe(
+        profiles[1]?.pid,
+      );
+      expect(
+        events.some(
+          (event) =>
+            (event.type === "session.closed" || event.type === "session.runtime_failed") &&
+            event.sessionId === "original",
+        ),
+      ).toBe(false);
+
+      await writeFile(path.join(directory, "continue"), "");
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.sessionId === "original" &&
+          event.state === "completed",
+      );
+    } finally {
+      await connection.close();
+    }
+  }, 15_000);
 
   it("recovers cleanly after a shared process exits unexpectedly and retires deferred turns per session", async () => {
     const { directory, capturePath, launch } = await writeSharedAgentScript();

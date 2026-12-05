@@ -380,7 +380,7 @@ export type ProviderContent =
     };
 
 export type ProviderInput =
-  | { type: "catalog"; requestId: string; cwd?: string }
+  | { type: "catalog"; requestId: string; cwd?: string; refreshCredentials?: boolean }
   | { type: "sessions"; requestId: string; query?: string; cwd?: string; limit?: number }
   | {
       type: "session.open";
@@ -1104,7 +1104,14 @@ const configChangesSchema = z
   .strip();
 
 export const ProviderInputSchema: z.ZodType<ProviderInput> = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("catalog"), requestId: idSchema, cwd: z.string().optional() }).strip(),
+  z
+    .object({
+      type: z.literal("catalog"),
+      requestId: idSchema,
+      cwd: z.string().optional(),
+      refreshCredentials: z.boolean().optional(),
+    })
+    .strip(),
   z
     .object({
       type: z.literal("sessions"),

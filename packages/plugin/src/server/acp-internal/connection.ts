@@ -308,18 +308,9 @@ export async function createAcpProviderConnection(
     shareConfig: shareEnabled ? shareConfig : { ...shareConfig, enabled: false },
     sharedTransport: shareEnabled ? probe : null,
     sharedTransportPromise: null,
+    sharedTransports: new Set(),
   };
-  if (shareEnabled) {
-    const clearSharedIfCurrent = () => {
-      if (state.sharedTransport === probe) state.sharedTransport = null;
-    };
-    probe.setOnUnexpectedExit(() => {
-      clearSharedIfCurrent();
-      trackRetirement(probe.close());
-    });
-    probe.setOnIdleReap(clearSharedIfCurrent);
-    probe.scheduleIdleReap();
-  }
+  if (shareEnabled) trackSharedTransport(state, probe);
 
   return {
     version: PROVIDER_PROTOCOL_VERSION,
@@ -374,17 +365,11 @@ export async function createAcpProviderConnection(
           ...retiring,
           ...active.map(({ runtime }) => runtime.closeSession()),
         ]);
-        const pendingShared = state.sharedTransportPromise;
-        const currentShared = state.sharedTransport;
+        await state.sharedTransportPromise?.catch(() => undefined);
         state.sharedTransport = null;
         state.sharedTransportPromise = null;
-        const transportsToClose = new Set<AcpTransport>();
-        if (currentShared) transportsToClose.add(currentShared);
-        if (pendingShared) {
-          const started = await pendingShared.catch(() => null);
-          if (started) transportsToClose.add(started);
-        }
-        await Promise.all([...transportsToClose].map((transport) => transport.close()));
+        await Promise.all([...state.sharedTransports].map((transport) => transport.close()));
+        state.sharedTransports.clear();
         listeners.clear();
       })();
       return closePromise;
@@ -410,6 +395,22 @@ interface AcpConnectionState {
   shareConfig: NormalizedShareProcess;
   sharedTransport: AcpTransport | null;
   sharedTransportPromise: Promise<AcpTransport> | null;
+  sharedTransports: Set<AcpTransport>;
+}
+
+function trackSharedTransport(state: AcpConnectionState, transport: AcpTransport): void {
+  state.sharedTransports.add(transport);
+  const forget = () => {
+    state.sharedTransports.delete(transport);
+    if (state.sharedTransport === transport) state.sharedTransport = null;
+  };
+  const retire = () => {
+    forget();
+    state.trackRetirement(transport.close());
+  };
+  transport.setOnUnexpectedExit(retire);
+  transport.setOnIdleReap(retire);
+  transport.scheduleIdleReap();
 }
 
 async function acquireSharedTransport(state: AcpConnectionState): Promise<AcpTransport> {
@@ -432,16 +433,9 @@ async function acquireSharedTransport(state: AcpConnectionState): Promise<AcpTra
         await transport.close();
         throw new Error("ACP provider connection is closed");
       }
-      state.sharedTransport = transport;
-      const clearSharedIfCurrent = () => {
-        if (state.sharedTransport === transport) state.sharedTransport = null;
-      };
-      transport.setOnUnexpectedExit(() => {
-        clearSharedIfCurrent();
-        state.trackRetirement(transport.close());
-      });
-      transport.setOnIdleReap(clearSharedIfCurrent);
-      transport.scheduleIdleReap();
+      // A refresh may have detached this startup while it was still opening.
+      if (state.sharedTransportPromise === starting) state.sharedTransport = transport;
+      trackSharedTransport(state, transport);
       return transport;
     })
     .finally(() => {
@@ -619,6 +613,13 @@ async function discover(
     state.discardWarmProbe();
     state.emit({ type: "catalog", requestId: input.requestId, catalog: { models: [], modes: [] } });
     return;
+  }
+  signal.throwIfAborted();
+  if (input.refreshCredentials && input.cwd === undefined && state.shareConfig.enabled) {
+    // Admit discovery and new sessions to a fresh process. Existing sessions
+    // keep their transport and its ordinary idle timeout.
+    state.sharedTransport = null;
+    state.sharedTransportPromise = null;
   }
   await withRequestRuntime(state, {
     boundarySessionId: "catalog",

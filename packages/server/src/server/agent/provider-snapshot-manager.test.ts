@@ -1,4 +1,5 @@
 import pino from "pino";
+import { BUILTIN_PROVIDER_IDS } from "@getpaseo/protocol/provider-manifest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -162,6 +163,92 @@ async function runTestCatalogActivities(
 }
 
 describe("ProviderSnapshotManager public surface", () => {
+  test("live refresh updates model data without forcing OpenCode and requests fresh Antigravity credentials", async () => {
+    const [cwd] = createWorkspaceDirectories(1, "live-refresh");
+    let codexModel = "old";
+    const fetchCodex = vi.fn(async (_options: FetchCatalogOptions) => ({
+      models: [{ provider: "codex", id: codexModel, label: codexModel }],
+      modes: [],
+    }));
+    const fetchOpenCode = vi.fn(async (_options: FetchCatalogOptions) => ({
+      models: [],
+      modes: [],
+    }));
+    const catalogRequests: Array<{ cwd?: string; refreshCredentials?: boolean }> = [];
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      providerOverrides: Object.fromEntries(
+        BUILTIN_PROVIDER_IDS.filter((id) => id !== "codex" && id !== "opencode").map((id) => [
+          id,
+          { enabled: false },
+        ]),
+      ),
+      extraClients: {
+        codex: createExtraClient("codex", {
+          isAvailable: async () => true,
+          fetchCatalog: fetchCodex,
+        }),
+        opencode: createExtraClient("opencode", {
+          isAvailable: async () => true,
+          fetchCatalog: fetchOpenCode,
+        }),
+      },
+    });
+    manager.replacePluginProviders([
+      {
+        id: "antigravity",
+        label: "Antigravity",
+        async connect() {
+          let listener: ((event: ProviderEvent) => void) | undefined;
+          return {
+            version: 1,
+            capabilities: [],
+            async send(input) {
+              if (input.type !== "catalog") return;
+              catalogRequests.push({
+                cwd: input.cwd,
+                refreshCredentials: input.refreshCredentials,
+              });
+              listener?.({
+                type: "catalog",
+                requestId: input.requestId,
+                catalog: { models: [], modes: [] },
+              });
+            },
+            onEvent(next) {
+              listener = next;
+              return () => {
+                listener = undefined;
+              };
+            },
+            async close() {},
+          };
+        },
+      },
+    ]);
+    try {
+      await manager.warmUpSnapshotForCwd({ cwd, providers: ["codex", "opencode", "antigravity"] });
+      codexModel = "new";
+      catalogRequests.length = 0;
+      fetchOpenCode.mockClear();
+
+      await manager.refreshLiveSettingsSnapshot();
+
+      expect(
+        manager.getSnapshot(cwd).records.find(({ entry }) => entry.provider === "codex")?.entry
+          .models,
+      ).toMatchObject([{ id: "new" }]);
+      expect(fetchOpenCode).toHaveBeenCalled();
+      expect(fetchOpenCode.mock.calls.every(([options]) => !options.force)).toBe(true);
+      expect(catalogRequests.filter((request) => request.refreshCredentials)).toEqual([
+        { cwd: undefined, refreshCredentials: true },
+      ]);
+    } finally {
+      await manager.shutdown();
+      manager.destroy();
+    }
+  });
+
   test("publishes one model per provider identity and retains the first definition", async () => {
     const first = { provider: "codex", id: "shared", label: "First", isDefault: true };
     const manager = new ProviderSnapshotManager({

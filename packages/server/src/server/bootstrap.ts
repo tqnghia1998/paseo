@@ -242,6 +242,7 @@ import {
   pruneMissingWorktreeAgents,
   registerWorktreeRoutes,
 } from "../patches/vibing/worktree-runtime.js";
+import { registerProviderRefreshRoute } from "../patches/vibing/provider-refresh.js";
 import { registerUsageSummaryRoute } from "../patches/vibing/usage-summary.js";
 import { configureGitProcessPolicy } from "../utils/run-git-command.js";
 import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
@@ -894,6 +895,13 @@ async function assemblePaseoDaemon({
   });
 
   const handleTerminalActivityRequest = createTerminalActivityRouteHandler(terminalManager);
+
+  registerProviderRefreshRoute({
+    app,
+    token: config.worktreeCleanupToken,
+    logger,
+    refresh: () => providerSnapshotManager.refreshLiveSettingsSnapshot(),
+  });
 
   // Local, harmless, and token-gated; deliberately skips daemon auth.
   app.post("/api/terminal-activity", express.json(), handleTerminalActivityRequest);
