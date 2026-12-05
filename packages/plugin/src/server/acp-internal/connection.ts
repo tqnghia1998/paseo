@@ -609,17 +609,17 @@ async function discover(
   state: AcpConnectionState,
   signal: AbortSignal,
 ): Promise<void> {
-  if (input.cwd === undefined && state.options.acpOptions?.workspaceOnlyCatalog) {
-    state.discardWarmProbe();
-    state.emit({ type: "catalog", requestId: input.requestId, catalog: { models: [], modes: [] } });
-    return;
-  }
   signal.throwIfAborted();
   if (input.refreshCredentials && input.cwd === undefined && state.shareConfig.enabled) {
     // Admit discovery and new sessions to a fresh process. Existing sessions
     // keep their transport and its ordinary idle timeout.
     state.sharedTransport = null;
     state.sharedTransportPromise = null;
+  }
+  if (input.cwd === undefined && state.options.acpOptions?.workspaceOnlyCatalog) {
+    state.discardWarmProbe();
+    state.emit({ type: "catalog", requestId: input.requestId, catalog: { models: [], modes: [] } });
+    return;
   }
   await withRequestRuntime(state, {
     boundarySessionId: "catalog",
