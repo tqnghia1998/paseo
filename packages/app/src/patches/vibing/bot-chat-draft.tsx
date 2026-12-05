@@ -167,6 +167,7 @@ function BotChatDraft(
               onChangeAttachments={input.setAttachments}
               cwd={cwd}
               clearDraft={input.clear}
+              getDraftRevision={input.getRevision}
               editingSession={editingSession}
               commandDraft={input.composerState?.commandDraft}
               agentControls={agentControls}

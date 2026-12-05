@@ -57,7 +57,10 @@ vi.mock("@/stores/workspace-layout-store", () => ({
 }));
 // Subagent panels register every workspace panel; these tests only open the chat itself.
 vi.mock("@/panels/register-panels", () => ({ ensurePanelsRegistered: () => {} }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-i18next")>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 vi.mock("./bot-workspace", () => ({ BotWorkspaceBridge: () => null }));
 vi.mock("./workspace-boundary", () => ({
   getEmbeddedWorkspace: () => null,

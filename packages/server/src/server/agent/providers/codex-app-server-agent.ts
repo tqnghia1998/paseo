@@ -8945,7 +8945,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       const provider = toObjectRecord(providers?.[selected]);
       if (provider) {
         const prefix = await resolveCodexLaunchPrefix(this.runtimeSettings);
-        const version = await resolveBinaryVersion(prefix.command, context?.signal);
+        const version = await this.readLaunchVersion(prefix, context?.signal);
         const env = buildCodexAppServerEnv(this.runtimeSettings);
         reportedContexts = await fetchCodexModelContexts({
           provider,

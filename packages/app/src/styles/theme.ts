@@ -7,6 +7,7 @@ import {
   resolveLightRoles,
 } from "@/patches/vibing/default-dark-tint";
 import { resolveLightReadable } from "@/patches/vibing/light-readable";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 import { scrimStrengthForCanvas } from "@/styles/scrim";
 import { darkHighlightColors, lightHighlightColors } from "@getpaseo/highlight";
 import {
@@ -313,8 +314,13 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     surface2: tint.surface2,
     surface3: tint.surface3,
     surface4: tint.surface4,
-    surfaceHover: tint.surfaceHover ?? surfaceStates.hover,
-    surfaceSelected: tint.surfaceSelected ?? surfaceStates.selected,
+    surfaceHover:
+      tint.surfaceHover ??
+      (isEmbeddedFocusMode && tint.selected !== undefined ? tint.surface1 : surfaceStates.hover),
+    surfaceSelected:
+      tint.surfaceSelected ??
+      (isEmbeddedFocusMode ? tint.selected : undefined) ??
+      surfaceStates.selected,
     // Only themes that carry the palette have a selected tone; the key is absent elsewhere (plugins read its presence).
     ...(tint.selected === undefined ? {} : { selected: tint.selected }),
     surfaceSidebar: tint.surfaceSidebar,
@@ -469,8 +475,13 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     surface2: tint.surface2,
     surface3: tint.surface3,
     surface4: tint.surface4,
-    surfaceHover: tint.surfaceHover ?? surfaceStates.hover,
-    surfaceSelected: tint.surfaceSelected ?? surfaceStates.selected,
+    surfaceHover:
+      tint.surfaceHover ??
+      (isEmbeddedFocusMode && tint.selected !== undefined ? tint.surface1 : surfaceStates.hover),
+    surfaceSelected:
+      tint.surfaceSelected ??
+      (isEmbeddedFocusMode ? tint.selected : undefined) ??
+      surfaceStates.selected,
     // Only themes that carry the palette have a selected tone; the key is absent elsewhere (plugins read its presence).
     ...(tint.selected === undefined ? {} : { selected: tint.selected }),
     surfaceSidebar: tint.surfaceSidebar,

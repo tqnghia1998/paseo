@@ -63,7 +63,11 @@ function ComposerTrackBarContent({
   const scrollBoundary = useHorizontalScrollBoundary();
   return (
     <View style={styles.bar} dataSet={CHAT_COLUMN_RAIL_DATASET} pointerEvents="box-none">
-      <View ref={trackViewportRef} style={[styles.trackViewport, { maxWidth: contentMaxWidth }]} pointerEvents="box-none">
+      <View
+        ref={trackViewportRef}
+        style={[styles.trackViewport, { maxWidth: contentMaxWidth }]}
+        pointerEvents="box-none"
+      >
         <GestureDetector gesture={scrollGesture}>
           <Animated.ScrollView
             testID="composer-track-scroll"

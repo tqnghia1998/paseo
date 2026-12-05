@@ -165,7 +165,6 @@ export const PcCase = StubIcon;
 export const Waypoints = StubIcon;
 export const AlertCircle = StubIcon;
 export const ArchiveRestore = StubIcon;
-export const ArrowUpToLine = StubIcon;
 export const BookOpen = StubIcon;
 export const Boxes = StubIcon;
 export const Bug = StubIcon;

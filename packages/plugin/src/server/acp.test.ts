@@ -10105,7 +10105,9 @@ describe("ACP shared warm process", () => {
     try {
       await open("active");
       await open("idle");
-      const initialBoots = (await readCapture(capturePath)).filter((entry) => entry.kind === "boot");
+      const initialBoots = (await readCapture(capturePath)).filter(
+        (entry) => entry.kind === "boot",
+      );
       expect(initialBoots).toHaveLength(1);
       const pid = initialBoots[0]?.pid;
       if (typeof pid !== "number") throw new Error("Shared process did not record its pid");

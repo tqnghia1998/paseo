@@ -1,3 +1,4 @@
+import type { ComposerInputMode } from "@/composer/input-mode";
 import { useEffect, useId } from "react";
 import {
   getEmbeddedHostOrigin,
@@ -39,7 +40,7 @@ export function useEmbeddedPromptActivation(input: {
 export function useEmbeddedPromptInsert(input: {
   enabled: boolean;
   workspaceId?: string | null;
-  inputMode: "chat" | "terminal";
+  inputMode: ComposerInputMode;
   readOnly: boolean;
   getText: () => string;
   replaceText: (text: string) => void;
