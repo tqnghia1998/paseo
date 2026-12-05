@@ -38,7 +38,10 @@ vi.mock("expo-router", async () => ({
   useRouter: () => ({ push: vi.fn() }),
   ...(await vi.importActual("expo-router/build/react-navigation/core/useIsFocused")),
 }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-i18next")>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 vi.mock("./bot-workspace", () => ({ BotWorkspaceBridge: () => null }));
 vi.mock("./workspace-boundary", () => ({
   getEmbeddedWorkspace: () => null,

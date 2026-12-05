@@ -152,6 +152,7 @@ it("waits for a new handshake if the composer becomes inactive after readiness",
 it.each([
   { workspaceId: undefined, inputMode: "chat" as const, readOnly: false },
   { workspaceId: "workspace", inputMode: "terminal" as const, readOnly: false },
+  { workspaceId: "workspace", inputMode: "message" as const, readOnly: false },
   { workspaceId: "workspace", inputMode: "chat" as const, readOnly: true },
 ])("ignores non-workspace or non-editable composers: %j", (eligibility) => {
   const h = host();

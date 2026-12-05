@@ -87,6 +87,17 @@ it("does not prune a draft another iframe has made active again", async () => {
   );
 });
 
+it("reads peer drafts for attachment collection without claiming their records", async () => {
+  const first = createWebDraftStorage(window.localStorage);
+  const second = createWebDraftStorage(window.localStorage);
+  await second.getItem(name);
+  const peerDraft = draft("another frame owns these attachments");
+  await first.setItem(name, envelope({ peer: peerDraft }));
+  expect(second.snapshot(name).drafts.peer).toEqual(peerDraft);
+  await second.setItem(name, envelope({ local: draft("a local edit") }));
+  expect(second.snapshot(name).drafts.peer).toEqual(peerDraft);
+});
+
 it("retains the legacy snapshot when importing its records fails", async () => {
   const saved = JSON.stringify(envelope({ a: draft("keep this text") }));
   window.localStorage.setItem(name, saved);

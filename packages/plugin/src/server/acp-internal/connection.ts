@@ -956,6 +956,7 @@ class AcpTransport {
       } else {
         this.handleProcessFailure("ACP transport closed unexpectedly", true);
       }
+      return undefined;
     });
     child?.on("error", (error) => {
       this.handleProcessFailure(describeError(error), false);
@@ -997,7 +998,7 @@ class AcpTransport {
       this.idleTimer = null;
       if (!this.isIdle()) return;
       this.onIdleReap?.();
-      void this.close().catch(() => undefined);
+      this.closeUnobserved();
     }, this.idleTimeoutMs);
     this.idleTimer.unref?.();
   }
@@ -1088,6 +1089,10 @@ class AcpTransport {
     if (this.streamFailure) return this.streamFailure;
     const reason = this.connection.signal.reason;
     return reason instanceof ProviderStreamLimitError ? reason : new Error(fallback);
+  }
+
+  private closeUnobserved(options?: { force?: boolean }): void {
+    void this.close(options).catch(() => undefined);
   }
 
   close(options?: { force?: boolean; timeoutMs?: number; killGraceMs?: number }): Promise<void> {
@@ -1257,7 +1262,7 @@ class AcpTransport {
   private handleStreamLimit(error: ProviderStreamLimitError): void {
     this.streamFailure ??= error;
     this.handleProcessFailure(error.message, false);
-    void this.close({ force: true }).catch(() => undefined);
+    this.closeUnobserved({ force: true });
   }
 }
 

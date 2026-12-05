@@ -1,5 +1,5 @@
 diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
-index bb634cfb..ee1c0bd8 100644
+index 8a682ae1..3730ecaf 100644
 --- a/client/components/markdown/render/local-link.tsx
 +++ b/client/components/markdown/render/local-link.tsx
 @@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
@@ -11,36 +11,43 @@ index bb634cfb..ee1c0bd8 100644
  import { ProseSpan } from "../../../ui/prose-text";
  import { resolveLocalLink } from "./local-path";
  import { PathContext } from "../../../ui/path-text";
-@@ -57,6 +57,7 @@ export function LocalLink({
-       accessibilityHint={browser ? "Opens in the default browser" : copies ? "Copies the path" : "Opens or reveals the path"}
+@@ -58,6 +58,7 @@ export function LocalLink({
        onPress={() => {
+         const copyLabel = () => void copy(label, { feedback: "toast" });
          if (browser) {
 +          if (tryOpenInEmbeddedHost(pathContext.cwd ?? "", absolutePath)) return;
            void openPath({ path: absolutePath, cwd: pathContext.cwd ?? "", browser: true })
-             .then((result) => { if (result.error) toast.error(fileOpenError(result)); })
-             .catch((error: unknown) => toast.error(String(error)));
+             .then((result) => {
+               if (result.errorKind === "missing") return copyLabel();
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index 7a44670e..0a34e912 100644
+index 702d0455..68d64147 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
-@@ -19,6 +19,7 @@ import { space } from "../components/theme-tokens";
- import { TYPE } from "../ui/tokens/typography";
+@@ -22,6 +22,7 @@ import { TYPE } from "../ui/tokens/typography";
  import { getEnhancerPreferences, useEnhancerPreferences } from "../preferences";
  import { resolveLanguage } from "../i18n/settings-strings";
+ import { NoComposerContext } from "../ui/chat-composer";
 +import { tryOpenInEmbeddedHost } from "../i18n/file-open-error";
  
  export { isMarkdownPath, previewsAsText };
  
-@@ -106,6 +107,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
-   return (target) => {
-     const absolutePath = textPreviewPath(target, cwd);
-     if (!absolutePath) return false;
+@@ -169,12 +170,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+   if (knownPath !== undefined && !textPreviewPath(knownPath, cwd)) return null;
+   return (target, onMissing, onUnreadable) => {
+     if (sidebar && /\.xcresult[\\/]?$/i.test(target)) {
++      if (tryOpenInEmbeddedHost(cwd, target)) return true;
+       const path = resolveLocalLink(target.replace(/[\\/]$/, ""), cwd);
+       sidebar({ path: home && path.startsWith("~/") ? home + path.slice(1) : path, context, reveal, bundle: true });
+       return true;
+     }
+     const textPath = textPreviewPath(target, cwd);
+     if (!textPath) return false;
 +    if (tryOpenInEmbeddedHost(cwd, target)) return true;
-     const request = {};
-     pendingOpens.set(agentId, request);
-     void loadTextFile(absolutePath, (path) => read({ cwd, path })).then((file) => {
+     const absolutePath = home && textPath.startsWith("~/") ? home + textPath.slice(1) : textPath;
+     if (sidebar) {
+       const path = resolveLocalLink(absolutePath, cwd);
 diff --git a/client/i18n/file-open-error.ts b/client/i18n/file-open-error.ts
-index 06dc6ed1..d90ad278 100644
+index 50a42d10..c4db84fb 100644
 --- a/client/i18n/file-open-error.ts
 +++ b/client/i18n/file-open-error.ts
 @@ -5,6 +5,41 @@ import { MISSING_PREFIX, type FileOpenErrorKind } from "../../shared/file-rpc";
@@ -85,30 +92,30 @@ index 06dc6ed1..d90ad278 100644
  /**
   * A path press: opens or reveals the path on the host with the current file
   * open setting, and shows any failure in a toast.
-@@ -15,7 +50,9 @@ export function revealWithSetting(
-   cwd: string,
+@@ -16,7 +51,9 @@ export function revealWithSetting(
    path: string,
+   onMissing?: () => void,
  ): void {
 -  void revealPath({ cwd, path, expectedApp: getEnhancerPreferences().fileOpenApp })
 +  const expectedApp = getEnhancerPreferences().fileOpenApp;
 +  if (tryOpenInEmbeddedHost(cwd, path, expectedApp)) return;
 +  void revealPath({ cwd, path, expectedApp })
-     .then((result) => { if (result.error) toast.error(fileOpenError(result)); })
-     .catch((error: unknown) => toast.error(String(error)));
- }
+     .then((result) => {
+       if (result.errorKind === "missing" && onMissing) return onMissing();
+       if (result.error) toast.error(fileOpenError(result));
 diff --git a/client/preferences.ts b/client/preferences.ts
-index 01436890..05d0eab6 100644
+index 1c476453..c2a71260 100644
 --- a/client/preferences.ts
 +++ b/client/preferences.ts
-@@ -252,7 +252,7 @@ export const DEFAULT_PREFERENCES: Readonly<EnhancerPreferences> = {
+@@ -254,7 +254,7 @@ export const DEFAULT_PREFERENCES: Readonly<EnhancerPreferences> = {
    enhancedUserBubble: false,
    selectionActions: true,
    assistantMarkdown: true,
 -  liveUiReplies: false,
 +  liveUiReplies: true,
+   passThroughTools: "",
    googleFavicons: false,
    linkTitles: true,
-   markdownVariant: "document",
 diff --git a/client/tasks/board/board-screen.tsx b/client/tasks/board/board-screen.tsx
 index 87c25951..adf09457 100644
 --- a/client/tasks/board/board-screen.tsx
@@ -144,7 +151,7 @@ index 87c25951..adf09457 100644
      <TasksTypography theme={props.theme}>
        <View {...pluginRoot} style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
 diff --git a/client/tasks/board/desktop-board.tsx b/client/tasks/board/desktop-board.tsx
-index a676c3c8..f5383905 100644
+index 0a784b5c..e5af8910 100644
 --- a/client/tasks/board/desktop-board.tsx
 +++ b/client/tasks/board/desktop-board.tsx
 @@ -24,7 +24,7 @@ import { buildFilterOptions } from "./filter-options";
@@ -164,7 +171,7 @@ index a676c3c8..f5383905 100644
    writeSidebarPreference,
    type SheetDetent,
    type SidebarMode,
-@@ -79,6 +80,11 @@ function isTyping(active: HTMLElement | null): boolean {
+@@ -80,6 +81,11 @@ function isTyping(active: HTMLElement | null): boolean {
    return !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
  }
  
@@ -176,7 +183,7 @@ index a676c3c8..f5383905 100644
  /** The band an overlay scrollbar (macOS's, the board row's thin one) covers at a scroller's edge. */
  const OVERLAY_SCROLLBAR = 16;
  
-@@ -109,7 +115,7 @@ function claimKeys(rootRef: RefObject<View | null>, clearFocus: () => void, acti
+@@ -112,7 +118,7 @@ function claimKeys(rootRef: RefObject<View | null>, clearFocus: () => void, acti
        if (typeof document === "undefined") return;
        const root = rootRef.current as unknown as HTMLElement | null;
        const target = event.target as HTMLElement | null;
@@ -185,7 +192,7 @@ index a676c3c8..f5383905 100644
        const active = document.activeElement as HTMLElement | null;
        if (active && root.contains(active)) return;
        focusTaskBoard(root);
-@@ -136,6 +142,7 @@ export function DesktopBoard(props: {
+@@ -146,6 +152,7 @@ export function DesktopBoard(props: {
    board: BoardController;
    rootRef: RefObject<View | null>;
    handlers: RefObject<BoardLayoutHandlers | null>;
@@ -193,7 +200,7 @@ index a676c3c8..f5383905 100644
  }) {
    const { screen, rootRef } = props;
    const [filtersOpen, setFiltersOpen] = useState(false);
-@@ -271,9 +278,13 @@ export function DesktopBoard(props: {
+@@ -281,9 +288,13 @@ export function DesktopBoard(props: {
    // The lanes read it from here: a new room once the sheet is in, out or at another height drew every lane again (50-95 ms on an Android foldable).
    const [laneRoom] = useState(createLaneRoom);
    useLayoutEffect(() => laneRoom.set(sheetRoom), [laneRoom, sheetRoom]);
@@ -208,7 +215,7 @@ index a676c3c8..f5383905 100644
    const lanesWidth = Math.max(0, boardWidth - (inline ? panelWidth + SIDEBAR.gap : 0));
    const laneSizing = touch ? "stable" : "fit";
    const laneWidth = boardLaneLayout(boardWidth, laneOrder, collapsed, board.laneWidth, lanesWidth, laneSizing).laneWidth;
-@@ -322,9 +333,9 @@ export function DesktopBoard(props: {
+@@ -332,9 +343,9 @@ export function DesktopBoard(props: {
      if (selectedGone) dispatch({ type: "clear" });
    }, [selectedGone]);
  
@@ -221,7 +228,7 @@ index a676c3c8..f5383905 100644
    const sheetMode = mode === "sheet";
    const sheetModeRef = useRef(sheetMode);
    sheetModeRef.current = sheetMode;
-@@ -344,8 +355,8 @@ export function DesktopBoard(props: {
+@@ -354,8 +365,8 @@ export function DesktopBoard(props: {
    // not the sidebar's (`boardLaneLayout`).
    const dragViewRef = useRef<(width: number) => string>(() => "");
    dragViewRef.current = (width: number) => {
@@ -232,7 +239,7 @@ index a676c3c8..f5383905 100644
      const lanes = boardLaneLayout(boardWidth, archivedSwitch.drawn, collapsedState, board.laneWidth, viewport, laneSizing);
      return `${lanes.scroll}${lanesInView(laneOrder, collapsed, lanes.laneWidth, rowScrollX.current, viewport)}`;
    };
-@@ -365,8 +376,8 @@ export function DesktopBoard(props: {
+@@ -375,8 +386,8 @@ export function DesktopBoard(props: {
      floatingView.current = view;
      setFloatingDragWidth(width);
    }, []);
@@ -243,7 +250,7 @@ index a676c3c8..f5383905 100644
    // The view the board last drew for the dragged width.
    const dragView = useRef<string | null>(null);
    // `drawn`: the column already took the width on the page. The board then
-@@ -384,25 +395,33 @@ export function DesktopBoard(props: {
+@@ -394,25 +405,33 @@ export function DesktopBoard(props: {
    }, []);
    const highlightedLane = board.highlighted ? findCard(lanes, board.highlighted)?.lane ?? null : null;
  
@@ -290,7 +297,7 @@ index a676c3c8..f5383905 100644
  
    // A stat in the sidebar: its lane opens if folded, scrolls into view if it
    // is not all in view (beside the inline sidebar, or out from under a
-@@ -447,25 +466,45 @@ export function DesktopBoard(props: {
+@@ -457,25 +476,45 @@ export function DesktopBoard(props: {
    };
  
    // A click, tap or keyboard preview puts a card in the sidebar.
@@ -342,7 +349,7 @@ index a676c3c8..f5383905 100644
    const callbacks = useMemo<CardCallbacks>(() => ({ ...board.callbacks, onSelect: showCard }), [board.callbacks, showCard]);
  
    // A click or tap on the lanes that no card, button or list takes: the lanes'
-@@ -511,7 +550,7 @@ export function DesktopBoard(props: {
+@@ -521,7 +560,7 @@ export function DesktopBoard(props: {
        const active = document.activeElement as HTMLElement | null;
        if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
        if (active && active !== document.body && root && !root.contains(active)) return;
@@ -351,7 +358,7 @@ index a676c3c8..f5383905 100644
        const now = latest.current;
        const domCardId = focusedTaskCardId(root);
        const keyFocus = domCardId ? findCard(now.board.lanes, domCardId) : now.focus;
-@@ -625,6 +664,7 @@ export function DesktopBoard(props: {
+@@ -652,6 +691,7 @@ export function DesktopBoard(props: {
        const root = rootRef.current as unknown as HTMLElement | null;
        if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
        const active = document.activeElement as HTMLElement | null;
@@ -359,7 +366,7 @@ index a676c3c8..f5383905 100644
        const inBoard = !!active && !!root && root.contains(active);
        const disarmed = latest.current.board.stop.cancelAll();
        if (inBoard && latest.current.searchExpanded) {
-@@ -649,7 +689,6 @@ export function DesktopBoard(props: {
+@@ -676,7 +716,6 @@ export function DesktopBoard(props: {
    }, [board.visible, rootRef, showCard, scale]);
  
    const breathing = useBreathing(!tasks.ready && board.visible);
@@ -367,7 +374,7 @@ index a676c3c8..f5383905 100644
    // Native: after a switch that adds or hides cards in every lane (subtasks),
    // a lane out of the row's view shows its cards as they were for a moment,
    // so only the cards on screen mount in the switch's frame. A lane wanted in
-@@ -701,6 +740,7 @@ export function DesktopBoard(props: {
+@@ -728,6 +767,7 @@ export function DesktopBoard(props: {
        tabs={!inSheet || touch}
        sheetToggle={inSheet ? sheetToggle : undefined}
        onSheetClose={inSheet ? closeSheet : undefined}
@@ -375,7 +382,7 @@ index a676c3c8..f5383905 100644
      />
    );
    const activeCardId = focus ? `task-card-${lanes[focus.lane].cards[focus.index]!.id}` : undefined;
-@@ -830,7 +870,7 @@ export function DesktopBoard(props: {
+@@ -857,7 +897,7 @@ export function DesktopBoard(props: {
            {unfilteredEmpty ? <BoardEmpty board={board} theme={theme} /> : null}
          </View>
          {mode === "inline" && !floating ? (
@@ -384,7 +391,7 @@ index a676c3c8..f5383905 100644
              {sidebar}
            </SidebarColumn>
          ) : null}
-@@ -851,7 +891,7 @@ export function DesktopBoard(props: {
+@@ -878,7 +918,7 @@ export function DesktopBoard(props: {
              {sidebar}
            </BoardSheet>
          ) : !touch ? (
@@ -393,7 +400,7 @@ index a676c3c8..f5383905 100644
              {sidebar}
            </SidebarColumn>
          ) : floating ? (
-@@ -1035,6 +1075,8 @@ function SidebarColumn(props: {
+@@ -1062,6 +1102,8 @@ function SidebarColumn(props: {
    open: boolean;
    floating?: boolean;
    width: number;
@@ -402,7 +409,7 @@ index a676c3c8..f5383905 100644
    theme: PluginTheme;
    label: string;
    fit(width: number): number;
-@@ -1120,7 +1162,7 @@ function SidebarColumn(props: {
+@@ -1147,7 +1189,7 @@ function SidebarColumn(props: {
      const at = Date.now();
      if (at - lastDown.current < 350) {
        lastDown.current = 0;
@@ -411,7 +418,7 @@ index a676c3c8..f5383905 100644
        return;
      }
      lastDown.current = at;
-@@ -1143,7 +1185,7 @@ function SidebarColumn(props: {
+@@ -1170,7 +1212,7 @@ function SidebarColumn(props: {
      let frame = 0;
      let pointerY = event.nativeEvent.clientY;
      const move = (moved: PointerEvent) => {
@@ -420,7 +427,7 @@ index a676c3c8..f5383905 100644
        if (moved.pageX !== x0) setResizing(handle, true);
        pointerY = moved.clientY;
        if (!frame) {
-@@ -1186,7 +1228,7 @@ function SidebarColumn(props: {
+@@ -1213,7 +1255,7 @@ function SidebarColumn(props: {
        accessible
        accessibilityRole="adjustable"
        accessibilityLabel={props.label}
@@ -430,10 +437,10 @@ index a676c3c8..f5383905 100644
        onAccessibilityAction={(event) => {
          const action = event.nativeEvent.actionName;
 diff --git a/client/tasks/board/details-sidebar.tsx b/client/tasks/board/details-sidebar.tsx
-index 51d1ffca..2d269266 100644
+index 5883d128..50ba2a1a 100644
 --- a/client/tasks/board/details-sidebar.tsx
 +++ b/client/tasks/board/details-sidebar.tsx
-@@ -15,7 +15,7 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
+@@ -16,7 +16,7 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
  import { usePressCue } from "../cards/action-pressable";
  import { hoverFill } from "../hover-fill";
  import { HoverControl } from "../hover-control";
@@ -442,7 +449,7 @@ index 51d1ffca..2d269266 100644
  import { LANE_STATUS, turnRunning, type LaneId, type TaskCard } from "../model";
  import { activeStopChildren } from "../actions/stop-targets";
  import { SheetFoot, SheetScrollRoom } from "../sheet-motion";
-@@ -40,6 +40,17 @@ import { useTitleUpdateState } from "../actions/title-update";
+@@ -41,6 +41,17 @@ import { useTitleUpdateState } from "../actions/title-update";
  type GroupKind = (typeof FILTER_GROUP_ORDER)[number];
  const GROUP_KINDS: readonly GroupKind[] = FILTER_GROUP_ORDER;
  
@@ -460,7 +467,7 @@ index 51d1ffca..2d269266 100644
  export interface DetailsSidebarProps {
    board: BoardController;
    theme: PluginTheme;
-@@ -58,6 +69,7 @@ export interface DetailsSidebarProps {
+@@ -59,6 +70,7 @@ export interface DetailsSidebarProps {
    tabs?: boolean;
    sheetToggle?: { full: boolean; label: string; onPress(): void };
    onSheetClose?(): void;
@@ -468,7 +475,7 @@ index 51d1ffca..2d269266 100644
    testID?: string;
  }
  
-@@ -119,7 +131,9 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+@@ -120,7 +132,9 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
    const backId = selection.back[selection.back.length - 1]?.id;
    const backCard = backId ? board.cardById(backId) : undefined;
  
@@ -479,7 +486,7 @@ index 51d1ffca..2d269266 100644
    // The counts' summary and the groups read the same options: built once here, and only while one of them is shown.
    const optionsShown = showStats || card === undefined;
    const showEmpty = board.showEmptyGroups;
-@@ -133,6 +147,43 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+@@ -134,6 +148,43 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
    const columns = !tabs && props.scrollAll === true && card !== undefined && layout.wide;
    const short = !tabs && !columns && (props.scrollAll === true || layout.short);
    const tabletSheet = props.touch && props.scrollAll === true;
@@ -523,10 +530,10 @@ index 51d1ffca..2d269266 100644
    const content = (
      <>
        {menu && board.cardById(menu.id) ? <SidebarCardMenu board={board} card={board.cardById(menu.id)!} theme={theme} point={menu.point} onClose={() => setMenu(null)} /> : null}
-@@ -165,20 +216,6 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+@@ -166,20 +217,6 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
      </>
    );
-   const sheetActions = !tabs && card && props.onSheetClose && !requestInSection(card, board.buttonsFor(card)) ? <SheetFoot><DetailActionBar {...detailActions(board, card)} theme={theme} sidebar onClose={props.onSheetClose} horizontalInset={Platform.OS === "web" ? undefined : SHEET_EDGE - SHEET_SURFACE_INSET} /></SheetFoot> : null;
+   const sheetActions = !tabs && card && props.onSheetClose && !requestInSection(card, board.buttonsFor(card)) ? <SheetFoot><DetailActionBar {...detailActions(board, card)} theme={theme} sidebar onClose={props.onSheetClose} horizontalInset={Platform.OS === "web" ? DETAIL_CARD.padH : SHEET_EDGE - SHEET_SURFACE_INSET} /></SheetFoot> : null;
 -  // Whether the column's size can change what it draws. A touch card in tabs
 -  // (the tablet's sheet and floating panel) ignores it: there the layout that
 -  // follows a card's first frame only drew the whole card again, the same,
@@ -544,7 +551,7 @@ index 51d1ffca..2d269266 100644
    const onLayout = (event: { nativeEvent: { layout: { width: number; height: number } } }) => {
      const height = Math.round(event.nativeEvent.layout.height);
      const short = height > 0 && height < SHORT_COLUMN;
-@@ -393,12 +430,12 @@ function StatsCard(props: { board: BoardController; options: ShownFilterOptions;
+@@ -398,12 +435,12 @@ function StatsCard(props: { board: BoardController; options: ShownFilterOptions;
        gap: 6,
        ...(props.tabletSheet ? { ...SHEET_SECTION, borderBottomWidth: StyleSheet.hairlineWidth } : null),
      }} testID="sidebar-stats">
@@ -559,7 +566,7 @@ index 51d1ffca..2d269266 100644
              {summary}
            </Text>
          ) : null}
-@@ -553,7 +590,7 @@ function GroupCard(props: { board: BoardController; options: ShownFilterOptions;
+@@ -558,7 +595,7 @@ function GroupCard(props: { board: BoardController; options: ShownFilterOptions;
    }, []);
    // All four labels appear together, only after every current measurement fits.
    const showLabels = GROUP_KINDS.every((id) => labelFits[id]?.key === `${strings.groups[id]}|${scale}` && labelFits[id]?.fits);
@@ -568,7 +575,7 @@ index 51d1ffca..2d269266 100644
    const [queries, setQueries] = useState<Record<GroupKind, string>>({ agent: "", project: "", workspace: "", label: "" });
    const [searchFocused, setSearchFocused] = useState(false);
    const query = queries[kind];
-@@ -814,6 +851,175 @@ function GroupRowView(props: { row: GroupRow; tokens: TaskTokens; touch: boolean
+@@ -819,6 +856,175 @@ function GroupRowView(props: { row: GroupRow; tokens: TaskTokens; touch: boolean
    );
  }
  
@@ -745,7 +752,7 @@ index 51d1ffca..2d269266 100644
  export function sidebarCard(board: BoardController, id: string | null): TaskCard | undefined {
    return id ? board.cardById(id) : undefined;
 diff --git a/client/tasks/board/filter-bar.tsx b/client/tasks/board/filter-bar.tsx
-index e71b1ca7..fcbf64c3 100644
+index 238f03a0..c0a76424 100644
 --- a/client/tasks/board/filter-bar.tsx
 +++ b/client/tasks/board/filter-bar.tsx
 @@ -567,10 +567,10 @@ function DesktopFilterBarView(props: {
@@ -949,10 +956,10 @@ index 46058b77..7bf6502f 100644
            {workspacesOpen && shown.workspaceGroups.length > 0 ? (
              <SheetSearch
 diff --git a/client/tasks/board/phone-board.tsx b/client/tasks/board/phone-board.tsx
-index c30ce524..28016f91 100644
+index 9fa9510a..882e41ba 100644
 --- a/client/tasks/board/phone-board.tsx
 +++ b/client/tasks/board/phone-board.tsx
-@@ -44,7 +44,7 @@ import { SearchQueryChip } from "./filter-bar";
+@@ -46,7 +46,7 @@ import { SearchQueryChip } from "./filter-bar";
  import { PhoneSearch } from "./phone-search";
  import { defaultLane, laneAfter, swallowsTap, swipeStep, tabsOverflow, type TabBox } from "./navigation";
  import { activeFilterCount, rememberLane, rememberedLane, rememberPhoneLaneOffset, rememberedPhoneLaneOffset, rememberPhoneTabsOffset, rememberedPhoneTabsOffset, resolveBoardParams } from "./params";
@@ -961,7 +968,7 @@ index c30ce524..28016f91 100644
  import { LANE_EMPTY_ICON, sortLabel } from "./strings";
  import { sortsLoadedOnly } from "./sort";
  import { findCard, type BoardController, type BoardLayoutHandlers } from "./use-board";
-@@ -80,6 +80,7 @@ export function PhoneBoard(props: {
+@@ -82,6 +82,7 @@ export function PhoneBoard(props: {
    board: BoardController;
    rootRef: RefObject<View | null>;
    handlers: RefObject<BoardLayoutHandlers | null>;
@@ -1508,10 +1515,10 @@ index 93a07bcf..7df7ed69 100644
  };
  
 diff --git a/client/tasks/cards/card-menu.tsx b/client/tasks/cards/card-menu.tsx
-index 5ae5e84e..6e2d65c6 100644
+index 5003aa2b..1ce6e678 100644
 --- a/client/tasks/cards/card-menu.tsx
 +++ b/client/tasks/cards/card-menu.tsx
-@@ -70,12 +70,12 @@ export function cardMenuSections(card: TaskCard, strings: ReturnType<typeof card
+@@ -71,12 +71,12 @@ export function cardMenuSections(card: TaskCard, strings: ReturnType<typeof card
    ];
    const stop = actions.stop;
    const filters = actions.filters;
@@ -1863,7 +1870,7 @@ index a87419e3..94cbcc45 100644
      setSessionTokensLoader(null);
      setSubagentTimelineLoader(null);
 diff --git a/client/tasks/data/index.ts b/client/tasks/data/index.ts
-index 868df713..2226a74b 100644
+index 130fbfd8..7d50cd79 100644
 --- a/client/tasks/data/index.ts
 +++ b/client/tasks/data/index.ts
 @@ -16,7 +16,7 @@ import type {
@@ -1921,7 +1928,7 @@ index 868df713..2226a74b 100644
  }
  
  /**
-@@ -622,6 +655,15 @@ export function setLabelDefinitionsLoader(next: LabelDefinitionsLoader | null):
+@@ -621,6 +654,15 @@ export function setLabelDefinitionsLoader(next: LabelDefinitionsLoader | null):
    labelDefinitionsLoader = next;
  }
  
@@ -1937,7 +1944,7 @@ index 868df713..2226a74b 100644
  /** `tasks.project-icons`: the projects' icons, for a host whose API has no icon call; null when the server cannot read them. */
  export type ProjectIconsLoader = (projectIds: string[]) => Promise<Array<{ projectId: string; icon: ProjectIconData | null }> | null>;
  
-@@ -948,6 +990,7 @@ function buildBaseCard(
+@@ -947,6 +989,7 @@ function buildBaseCard(
    colorNames: ReadonlyMap<string, string>,
    modelCatalog: PaseoProviderModelsResult | undefined,
    icon: ProjectIconValue | undefined,
@@ -1945,7 +1952,7 @@ index 868df713..2226a74b 100644
  ): TaskCard {
    const { agent, placement } = entry;
    const pendingPermissions = agent.pendingPermissions ?? [];
-@@ -1032,7 +1075,7 @@ function buildBaseCard(
+@@ -1031,7 +1074,7 @@ function buildBaseCard(
          ? { number: pullRequest.number ?? null, title: pullRequest.title, url: pullRequest.url }
          : null,
      },
@@ -1954,7 +1961,7 @@ index 868df713..2226a74b 100644
      timing: {
        createdAt: agent.createdAt,
        updatedAt: agent.updatedAt,
-@@ -1188,6 +1231,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -1187,6 +1230,7 @@ function createStore(api: PaseoApi): TaskStore {
    const workspaceArchiveTimes = new Map<string, string>();
    const projects = new Map<string, PaseoProject>();
    const colorNames = new Map<string, string>();
@@ -1962,9 +1969,9 @@ index 868df713..2226a74b 100644
    const modelCatalogs = new Map<string, PaseoProviderModelsResult>();
    const modelRequests = new Set<string>();
    const baseCards = new Map<string, TaskCard>();
-@@ -1650,7 +1694,12 @@ function createStore(api: PaseoApi): TaskStore {
-    * daemon decides; an older daemon's snapshot has no flag of its own.
-    */
+@@ -1647,13 +1691,18 @@ function createStore(api: PaseoApi): TaskStore {
+ 
+   /** An agent is background when it was created so or its workspace is. */
    function isBackground(card: TaskCard): boolean {
 -    if (entries.get(card.id)?.agent.background === true) return true;
 +    const entry = entries.get(card.id);
@@ -1976,7 +1983,14 @@ index 868df713..2226a74b 100644
      return Boolean(card.location.workspaceId && workspaces.get(card.location.workspaceId)?.background);
    }
  
-@@ -1876,7 +1925,7 @@ function createStore(api: PaseoApi): TaskStore {
+   function hiddenFromLanes(card: TaskCard): boolean {
+     const labels = entries.get(card.id)?.agent.labels;
+-    if (labels?.[TITLE_HELPER_LABEL] === TITLE_HELPER_PURPOSE || labels?.[TRANSLATION_HELPER_LABEL] === TRANSLATION_HELPER_PURPOSE) return true;
++    if (isInternalHelperChat(labels)) return true;
+     if (!isBackground(card)) return false;
+     // A dispatch's requester label does not establish a Paseo parent link.
+     return parentByChild.has(card.id) || labels?.["paseo-bots.session-role"] !== "dispatched-worker";
+@@ -1881,7 +1930,7 @@ function createStore(api: PaseoApi): TaskStore {
      const projectId = workspace?.projectId ?? project?.projectId ?? null;
      const catalog = modelCatalogs.get(agent.provider);
      const icon = projectId ? projectIcons.get(projectId) : undefined;
@@ -1985,7 +1999,7 @@ index 868df713..2226a74b 100644
      const oldBase = baseCards.get(agent.id);
      if (!shallowCardEqual(oldBase, base)) baseCards.set(agent.id, base);
      else if (!oldBase) baseCards.set(agent.id, base);
-@@ -3160,7 +3209,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3190,7 +3239,7 @@ function createStore(api: PaseoApi): TaskStore {
            const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
            const project = projectFor(entry, workspace, projects);
            const projectId = workspace?.projectId ?? project?.projectId ?? null;
@@ -1994,7 +2008,7 @@ index 868df713..2226a74b 100644
            baseCards.set(id, base);
            refreshFinalCard(id);
            for (const child of childrenByParent.get(id) ?? []) refreshFinalCard(child);
-@@ -3323,7 +3372,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3353,7 +3402,7 @@ function createStore(api: PaseoApi): TaskStore {
      for (const [id, entry] of entries) {
        if (entry.agent.workspaceId !== workspace.id) continue;
        const project = projects.get(workspace.projectId);
@@ -2003,7 +2017,7 @@ index 868df713..2226a74b 100644
        baseCards.set(id, base);
        if (refreshWithKin(id)) changed = true;
      }
-@@ -3378,7 +3427,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3408,7 +3457,7 @@ function createStore(api: PaseoApi): TaskStore {
          if (!entry.agent.workspaceId || next.has(entry.agent.workspaceId)) continue;
          if (removedIds.has(entry.agent.workspaceId)) {
            const project = projectFor(entry, undefined, projects);
@@ -2012,7 +2026,7 @@ index 868df713..2226a74b 100644
          }
          refreshWithKin(id);
        }
-@@ -3463,7 +3512,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3493,7 +3542,7 @@ function createStore(api: PaseoApi): TaskStore {
            workspaceStamps.set(envelope.payload.id, ++recordClock);
            for (const [id, entry] of entries) {
              if (entry.agent.workspaceId !== envelope.payload.id) continue;
@@ -2021,17 +2035,17 @@ index 868df713..2226a74b 100644
              baseCards.set(id, base);
              refreshWithKin(id);
            }
-@@ -3506,12 +3555,36 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3536,12 +3585,36 @@ function createStore(api: PaseoApi): TaskStore {
        const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
        const project = projectFor(entry, workspace, projects);
        const projectId = workspace?.projectId ?? project?.projectId ?? null;
 -      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectId ? projectIcons.get(projectId) : undefined));
 +      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectId ? projectIcons.get(projectId) : undefined, botsById));
-       refreshFinalCard(id);
-     }
-     notify();
-   }
- 
++      refreshFinalCard(id);
++    }
++    notify();
++  }
++
 +  function applyBotDefinitions(bots: TasksBotDefinition[]) {
 +    botsById.clear();
 +    for (const bot of bots) botsById.set(bot.id, bot);
@@ -2040,11 +2054,11 @@ index 868df713..2226a74b 100644
 +      const project = projectFor(entry, workspace, projects);
 +      const projectId = workspace?.projectId ?? project?.projectId ?? null;
 +      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectId ? projectIcons.get(projectId) : undefined, botsById));
-+      refreshFinalCard(id);
-+    }
-+    notify();
-+  }
-+
+       refreshFinalCard(id);
+     }
+     notify();
+   }
+ 
 +  async function readBotDefinitions(run: Run) {
 +    const loader = botDefinitionsLoader;
 +    if (!loader) return;
@@ -2059,7 +2073,7 @@ index 868df713..2226a74b 100644
    async function startLabelSubscription(run: Run) {
      const labelApi = api.workspaces as unknown as OptionalLabelsApi;
      if (typeof labelApi.listLabels !== "function") {
-@@ -3592,7 +3665,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3622,7 +3695,7 @@ function createStore(api: PaseoApi): TaskStore {
        const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
        const projectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
        if (projectId !== project.projectId) continue;
@@ -2068,7 +2082,7 @@ index 868df713..2226a74b 100644
        refreshFinalCard(id);
        for (const childId of childrenByParent.get(id) ?? []) refreshFinalCard(childId);
      }
-@@ -3610,7 +3683,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3640,7 +3713,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const matchesProject = workspace?.projectId === payload.projectId || Boolean(removed?.projectKey && entry.placement?.projectKey === removed.projectKey);
          if (!matchesProject) continue;
@@ -2077,7 +2091,7 @@ index 868df713..2226a74b 100644
          refreshFinalCard(id);
        }
        notify();
-@@ -3671,7 +3744,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3701,7 +3774,7 @@ function createStore(api: PaseoApi): TaskStore {
        if (entry.agent.workspaceId !== workspaceId) continue;
        const workspace = workspaces.get(workspaceId);
        const project = workspace ? projects.get(workspace.projectId) : undefined;
@@ -2086,7 +2100,7 @@ index 868df713..2226a74b 100644
        refreshFinalCard(id);
        for (const childId of linkedChildrenOf(id)) refreshFinalCard(childId);
      }
-@@ -3686,6 +3759,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3716,6 +3789,7 @@ function createStore(api: PaseoApi): TaskStore {
      sourceMembers.set(STATUS_KEY, new Set());
      void openAgentSubscription(STATUS_KEY, activeOptions(STATUS_FILTER), run);
      void startWorkspaceSubscription({ generation, tier: "workspaces", tierRun: ++workspaceRun });
@@ -2094,7 +2108,7 @@ index 868df713..2226a74b 100644
      scheduleSubagents(0);
    }
  
-@@ -3699,6 +3773,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3729,6 +3803,7 @@ function createStore(api: PaseoApi): TaskStore {
    function startBoard() {
      const run: Run = { generation, tier: "board", tierRun: ++boardRun };
      void startLabelSubscription(run);
@@ -2102,7 +2116,7 @@ index 868df713..2226a74b 100644
      void startProjects(run);
      void startProviders(run);
      for (const entry of entries.values()) {
-@@ -4008,7 +4083,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4038,7 +4113,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2111,7 +2125,7 @@ index 868df713..2226a74b 100644
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -4036,7 +4111,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4066,7 +4141,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2120,7 +2134,7 @@ index 868df713..2226a74b 100644
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -4079,6 +4154,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4109,6 +4184,7 @@ function createStore(api: PaseoApi): TaskStore {
      workspaceStamps.clear();
      projects.clear();
      colorNames.clear();
@@ -2128,20 +2142,7 @@ index 868df713..2226a74b 100644
      modelCatalogs.clear();
      modelRequests.clear();
      projectIcons.clear();
-@@ -4182,11 +4258,7 @@ function createStore(api: PaseoApi): TaskStore {
-     const now = Date.now();
-     const filteredCards = [...cards.values()].filter((card) => {
-       const labels = entries.get(card.id)?.agent.labels;
--      if (
--        isBackground(card) ||
--        labels?.[TITLE_HELPER_LABEL] === TITLE_HELPER_PURPOSE ||
--        labels?.[TRANSLATION_HELPER_LABEL] === TRANSLATION_HELPER_PURPOSE
--      ) return false;
-+      if (isBackground(card) || isInternalHelperChat(labels)) return false;
-       if (!isHistoryLane(card.lane)) return true;
-       if (!options.includeDone || (card.lane === "archived" && !showArchived)) return false;
-       if (cutoff === null) return true;
-@@ -4222,8 +4294,14 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4253,8 +4329,14 @@ function createStore(api: PaseoApi): TaskStore {
      });
      // Every enabled provider, then any other a card was run with (one disabled since).
      const providersById = new Map<string, string>(enabledProviders);
@@ -2155,23 +2156,10 @@ index 868df713..2226a74b 100644
 +    for (const [name, color] of colorNames) {
 +      if (!labelsByName.has(name)) labelsByName.set(name, { name, color });
 +    }
-     for (const workspace of workspaces.values()) {
-       if (workspace.archivingAt || workspace.background) continue;
-       for (const name of workspace.labels ?? []) if (!labelsByName.has(name)) labelsByName.set(name, { name, color: fallbackLabelColor(name) });
-@@ -4290,11 +4368,7 @@ function createStore(api: PaseoApi): TaskStore {
-       };
-       for (const card of cards.values()) {
-         const labels = entries.get(card.id)?.agent.labels;
--        if (
--          isBackground(card) ||
--          labels?.[TITLE_HELPER_LABEL] === TITLE_HELPER_PURPOSE ||
--          labels?.[TRANSLATION_HELPER_LABEL] === TRANSLATION_HELPER_PURPOSE
--        ) continue;
-+        if (isBackground(card) || isInternalHelperChat(labels)) continue;
-         add(card);
-         // A provider subagent's card counts in its lane, as the board draws it (`withSubagentCards`).
-         if (card.lane !== "archived" && card.children.some((child) => child.kind === "provider")) {
-@@ -4566,7 +4640,7 @@ function createStore(api: PaseoApi): TaskStore {
+     for (const { id } of workspaceOptions) {
+       for (const name of workspaces.get(id)?.labels ?? []) if (!labelsByName.has(name)) labelsByName.set(name, { name, color: fallbackLabelColor(name) });
+     }
+@@ -4591,7 +4673,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const entryProjectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
          if (entryProjectId !== projectId) continue;
@@ -2191,10 +2179,10 @@ index a16750b6..ab8e17ce 100644
  
  type ShortcutInput = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 diff --git a/client/tools/transform.ts b/client/tools/transform.ts
-index 517d6d26..0385dc2c 100644
+index c35e6bdf..dba95419 100644
 --- a/client/tools/transform.ts
 +++ b/client/tools/transform.ts
-@@ -25,6 +25,126 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
+@@ -29,6 +29,126 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
    return Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
  }
  
@@ -2321,7 +2309,7 @@ index 517d6d26..0385dc2c 100644
  /**
   * Context compaction has no card in the host's style; it is drawn as a row
   * like a tool call's, which the host replaces in place once it completes.
-@@ -52,7 +172,7 @@ export function transformToolCall({ item, phase }: {
+@@ -56,7 +176,7 @@ export function transformToolCall({ item, phase }: {
    item: ToolCallTimelineItem;
    phase: "streaming" | "complete";
  }): PluginTimelineTransformResult | undefined {
@@ -2329,21 +2317,21 @@ index 517d6d26..0385dc2c 100644
 +  if (item.type !== "tool_call" || isBotsCardToolCall(item)) return undefined;
    // The host's provenance when it passes it on; otherwise the notification's own status line.
    const provenance = item.name === "agent_message"
-     ? (item as { agentMessage?: unknown }).agentMessage ?? agentMessageFromDetail(item.detail) : undefined;
-@@ -103,7 +223,7 @@ export function transformToolCall({ item, phase }: {
+     ? (item as { agentMessage?: unknown }).agentMessage ?? agentMessageFromDetail(item.detail)
+@@ -110,7 +230,7 @@ export function transformToolCall({ item, phase }: {
  export function transformToolCallAt(input: { item: ToolCallTimelineItem; phase: "streaming" | "complete" },
-   preferences: Pick<EnhancerPreferences, "chatEnabled" | "timelineLevel" | "assistantMarkdown">,
+   preferences: ToolTimelinePreferences,
  ): PluginTimelineTransformResult | undefined {
 -  if (input.item.type !== "tool_call") return undefined;
 +  if (input.item.type !== "tool_call" || isBotsCardToolCall(input.item)) return undefined;
+   // An empty result still claims the item, so handoff must precede visibility filtering.
+   if (leavesToolToOtherPlugins(input.item, preferences.passThroughTools)) return undefined;
    if (!showToolAtLevel(input.item, preferences.timelineLevel, standardFoldActive(preferences))) return { items: [] };
-   return transformToolCall(input);
- }
 diff --git a/server/tasks/provider-subagents.ts b/server/tasks/provider-subagents.ts
-index 2c6e2272..b4642479 100644
+index 8a25de67..927efb2e 100644
 --- a/server/tasks/provider-subagents.ts
 +++ b/server/tasks/provider-subagents.ts
-@@ -31,11 +31,13 @@ export interface SeedDaemon {
+@@ -45,6 +45,8 @@ export interface SeedDaemon {
  /** The daemon's own client as the board's server uses it: the seed, metadata updates and attention. */
  export interface HostDaemon extends SeedDaemon {
    deleteAgent?(agentId: string): Promise<void>;
@@ -2352,13 +2340,7 @@ index 2c6e2272..b4642479 100644
    updateAgent(agentId: string, updates: { name: string }): Promise<void>;
    inspectWorkspaceRecovery?(workspaceId: string): Promise<{ kind: "recoverable"; action: "unarchive" | "restore" } | { kind: "unavailable"; message: string }>;
    restoreWorkspace?(workspaceId: string): Promise<void>;
-   /** The agent as the daemon lists it, live or from storage; null for an unknown one. */
--  fetchAgent(agentId: string): Promise<{ agent: { cwd: string; status: string } } | null>;
-+  fetchAgent(agentId: string): Promise<{ agent: { cwd: string; status: string; archivedAt?: string | null } } | null>;
-   /** Resolves when the daemon cleared every agent's; it never answers a request naming an unknown agent. */
-   clearAgentAttention(agentId: string | string[]): Promise<void>;
-   /**
-@@ -164,8 +166,14 @@ export type SubagentRegistry = ReturnType<typeof createSubagentRegistry>;
+@@ -186,8 +188,14 @@ export type SubagentRegistry = ReturnType<typeof createSubagentRegistry>;
  
  const HOST_MODULES = ["@getpaseo/client/internal/daemon-client", "@getpaseo/server/daemon-control", "ws"] as const;
  
@@ -2373,7 +2355,7 @@ index 2c6e2272..b4642479 100644
    const entry = process.argv[1];
    if (!entry) return false;
    try {
-@@ -185,6 +193,8 @@ export function hasHostDaemon(): boolean {
+@@ -207,6 +215,8 @@ export function hasHostDaemon(): boolean {
   * `PASEO_HOME`, as the CLI finds them. Null where any of it is missing.
   */
  export async function connectHostDaemon(clientId = "cid_better_paseo_tasks"): Promise<HostDaemon | null> {
@@ -2383,7 +2365,7 @@ index 2c6e2272..b4642479 100644
    if (!entry) return null;
    try {
 diff --git a/server/tasks/register.ts b/server/tasks/register.ts
-index b1a39cee..83c032b0 100644
+index 53f05621..330a33a2 100644
 --- a/server/tasks/register.ts
 +++ b/server/tasks/register.ts
 @@ -1,7 +1,7 @@
@@ -2634,10 +2616,10 @@ index b1a39cee..83c032b0 100644
 +    const cli = host.available() ? null : await resolveCli();
 +    if (!host.available() && !cli) return { ok: false, error: "Paseo CLI is unavailable." };
      if (!AGENT_ID_PATTERN.test(agentId)) return { ok: false, error: "Invalid agent ID." };
-     const source = await paseo.agents.ref(agentId).refresh();
-     const { issue, archivedWorkspaceId } = await taskUpdateState(source, paseo);
-@@ -517,6 +602,6 @@ export function registerTasksServer(
-         await daemon.close().catch(() => {});
+     const readState = async () => taskUpdateState(await paseo.agents.ref(agentId).refresh(), paseo);
+     const { issue, archivedWorkspaceId } = await readState();
+@@ -530,6 +615,6 @@ export function registerTasksServer(
+         if (!current || current.issue) return { ok: false, error: recoveryError };
        }
      }
 -    return await unarchiveAgent(cli, agentId);
@@ -2671,18 +2653,18 @@ index 293d9b09..61b06dd8 100644
        let notes: Notes = { status: "unavailable" };
        let versions: Versions = { status: "unavailable" };
 diff --git a/shared/preferences-settings.ts b/shared/preferences-settings.ts
-index adb2bf6e..1960cf9e 100644
+index ec6de61e..82786e11 100644
 --- a/shared/preferences-settings.ts
 +++ b/shared/preferences-settings.ts
-@@ -162,7 +162,7 @@ export const preferencesSchema = z.preprocess((raw) => migrateHoverDelay(migrate
+@@ -163,7 +163,7 @@ export const preferencesSchema = z.preprocess((raw) => migrateHoverDelay(migrate
    enhancedUserBubble: flag(false),
    selectionActions: flag(true),
    assistantMarkdown: flag(true),
 -  liveUiReplies: flag(false),
 +  liveUiReplies: flag(true),
+   passThroughTools: z.string().trim().max(PASS_THROUGH_TOOLS_MAX_LENGTH).catch(""),
    googleFavicons: flag(false),
    linkTitles: flag(true),
-   markdownVariant: z.enum(MARKDOWN_VARIANTS_STORED).catch("document"),
 diff --git a/shared/tasks-rpc.ts b/shared/tasks-rpc.ts
 index 56de9567..8bf69e6f 100644
 --- a/shared/tasks-rpc.ts
@@ -2712,6 +2694,76 @@ index 56de9567..8bf69e6f 100644
  /**
   * Projects' icons as Paseo's sidebar draws them: the uploaded image, or the
   * one the daemon found in the repository. `PaseoApi` has no icon call on
+diff --git a/test/unit/preferences.test.ts b/test/unit/preferences.test.ts
+index 95fab46a..ebc91975 100644
+--- a/test/unit/preferences.test.ts
++++ b/test/unit/preferences.test.ts
+@@ -34,11 +34,11 @@ const V1 = {
+ };
+ 
+ describe("preferences v2 defaults", () => {
+-  it("keeps interactive reply handoff off until explicitly enabled", () => {
+-    expect(DEFAULT_PREFERENCES.liveUiReplies).toBe(false);
+-    expect(parsePreferences({}).liveUiReplies).toBe(false);
+-    expect(parsePreferences({ liveUiReplies: "true" }).liveUiReplies).toBe(false);
+-    expect(storedPart(parsePreferences({ liveUiReplies: true })).liveUiReplies).toBe(true);
++  it("enables interactive reply handoff by default and preserves an explicit opt-out", () => {
++    expect(DEFAULT_PREFERENCES.liveUiReplies).toBe(true);
++    expect(parsePreferences({}).liveUiReplies).toBe(true);
++    expect(parsePreferences({ liveUiReplies: "false" }).liveUiReplies).toBe(true);
++    expect(storedPart(parsePreferences({ liveUiReplies: false })).liveUiReplies).toBe(false);
+   });
+   it.each(["zinc", "midnight", "claude", "ghostty", "pureBlack"] as const)("preserves the %s accent", (accent) => {
+     expect(parsePreferences({ accent }).accent).toBe(accent);
+diff --git a/test/unit/tasks-data.test.ts b/test/unit/tasks-data.test.ts
+index f192bf4a..08a1066f 100644
+--- a/test/unit/tasks-data.test.ts
++++ b/test/unit/tasks-data.test.ts
+@@ -4363,7 +4363,10 @@ describe("Tasks data store", () => {
+     const oldMounted = await mountTasks(oldHost, "24h", false);
+     try {
+       // No label definitions: Linear's Bug red.
+-      expect(oldMounted.current.byId.get("a")?.labels).toEqual([{ name: "bug", color: "#eb5757" }]);
++      expect(oldMounted.current.byId.get("a")?.labels).toEqual([
++        { name: "Codex", color: fallbackLabelColor("Codex") },
++        { name: "bug", color: "#eb5757" },
++      ]);
+       expect(oldMounted.current.byId.get("a")?.openTab).toBe(true);
+       oldMounted.current.requestProjectIcon("project-id");
+       expect(oldHost.calls.some((call) => call.method === "projects.icon")).toBe(false);
+@@ -4381,7 +4384,10 @@ describe("Tasks data store", () => {
+     });
+     const freshMounted = await mountTasks(freshHost, "24h", false);
+     try {
+-      expect(freshMounted.current.byId.get("a")?.labels).toEqual([{ name: "bug", color: "#d88381" }]);
++      expect(freshMounted.current.byId.get("a")?.labels).toEqual([
++        { name: "Codex", color: fallbackLabelColor("Codex") },
++        { name: "bug", color: "#d88381" },
++      ]);
+       await act(async () => {
+         freshMounted.current.requestProjectIcon("project-id");
+         freshMounted.current.requestProjectIcon("project-id");
+@@ -4413,7 +4419,11 @@ describe("Tasks data store", () => {
+     });
+     const mounted = await mountTasks(host, "24h", false);
+     try {
+-      expect(mounted.current.labels).toEqual([{ name: "bug", color: "#d88381" }, { name: "spare", color: "#d88381" }]);
++      expect(mounted.current.labels).toEqual([
++        { name: "bug", color: "#d88381" },
++        { name: "Codex", color: fallbackLabelColor("Codex") },
++        { name: "spare", color: "#d88381" },
++      ]);
+     } finally {
+       mounted.unmount();
+     }
+@@ -4429,6 +4439,7 @@ describe("Tasks data store", () => {
+       try {
+         expect(loader).toHaveBeenCalledTimes(1);
+         expect(mounted.current.byId.get("a")?.labels).toEqual([
++          { name: "Codex", color: fallbackLabelColor("Codex") },
+           { name: "bug", color: "#d87da3" },
+           { name: "infra", color: "#6cae96" },
+           { name: "unlisted", color: fallbackLabelColor("unlisted") },
 diff --git a/test/unit/tasks-settings-page.test.ts b/test/unit/tasks-settings-page.test.ts
 index bce985f2..df3ce691 100644
 --- a/test/unit/tasks-settings-page.test.ts
@@ -2762,7 +2814,7 @@ index 3879d61b..3defc538 100644
  
  describe("sidebar selection", () => {
 diff --git a/test/unit/tasks-sidebar-tips.test.tsx b/test/unit/tasks-sidebar-tips.test.tsx
-index 5abfcf29..c7856b5f 100644
+index 25cdc767..3c4e0aba 100644
 --- a/test/unit/tasks-sidebar-tips.test.tsx
 +++ b/test/unit/tasks-sidebar-tips.test.tsx
 @@ -184,6 +184,90 @@ describe("sidebar action tips", () => {
@@ -2856,3 +2908,446 @@ index 5abfcf29..c7856b5f 100644
    it("restarts the countdown if a hovered undo button is unmounted", async () => {
      vi.useFakeTimers();
      const child = details("en").card.children[0]!;
+@@ -318,7 +402,7 @@ describe("sidebar action tips", () => {
+     expect(rows()[3]!.props.style.height).toBe(touch ? 44 : 36);
+     await act(async () => rows()[0]!.props.onPress());
+     expect(board.setParams).toHaveBeenCalledOnce();
+-    await act(async () => host(root, "sidebar-group-tab-FolderGit2").props.onPress());
++    await act(async () => host(root, "sidebar-group-tab-GitBranch").props.onPress());
+     expectLines(rows()[0]!, "Main", "Payments");
+     expectLines(rows()[1]!, "Website", "Website");
+     await act(async () => rows()[0]!.props.onPress());
+@@ -351,10 +435,10 @@ describe("sidebar action tips", () => {
+     await act(async () => input().props.onBlur());
+     expect(host(root, "sidebar-groups-search").props.style.borderColor).toBe(THEME.colors.border);
+     for (const [icon, query, label] of [
+-      ["Bot", "  CODEX ", "Codex 0"],
++      ["Bot", "FIX bug", "Bug fix 0"],
++      ["GitBranch", "payments main", "Main Payments 0"],
+       ["FolderKanban", "PAY", "Payments 0"],
+-      ["FolderGit2", "payments main", "Main Payments 0"],
+-      ["Tag", "FIX bug", "Bug fix 0"],
++      ["Cpu", "  CODEX ", "Codex 0"],
+     ]) {
+       await act(async () => host(root, `sidebar-group-tab-${icon}`).props.onPress());
+       expect(input().props.value).toBe("");
+@@ -370,7 +454,7 @@ describe("sidebar action tips", () => {
+       await act(async () => input().props.onChangeText(query));
+     }
+     await act(async () => host(root, "sidebar-group-tab-Bot").props.onPress());
+-    expect(input().props.value).toBe("  CODEX ");
++    expect(input().props.value).toBe("FIX bug");
+     await act(async () => rows()[0]!.props.onPress());
+     expect(board.setParams).toHaveBeenCalledOnce();
+   });
+@@ -478,6 +562,7 @@ describe("sidebar action tips", () => {
+     expect(iconSizes()).toEqual([14, 14, 14, 14]);
+     await act(async () => tabsAt(30));
+     expect(iconSizes()).toEqual([18, 18, 18, 18]);
++    await act(async () => host(root, "sidebar-group-tab-Cpu").props.onPress());
+     const filter = root.find((node) => typeof node.type === "string" && node.props.accessibilityRole === "checkbox");
+     expect(tip(filter)).toBe("Claude");
+     const controlHover = detailColors(taskTokens(THEME)).rowHover;
+diff --git a/test/unit/tasks-server.test.ts b/test/unit/tasks-server.test.ts
+index 3c82b923..69316a5c 100644
+--- a/test/unit/tasks-server.test.ts
++++ b/test/unit/tasks-server.test.ts
+@@ -1,7 +1,7 @@
+ import { mkdirSync } from "node:fs";
+ import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+-import { delimiter, join } from "node:path";
++import { join } from "node:path";
+ import type { PluginServerContext } from "@getpaseo/plugin/server";
+ import type { PaseoApi } from "@getpaseo/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+@@ -82,6 +82,22 @@ async function daemonInstall(root: string, options: { nested?: boolean; cliVersi
+ /** The command line a host CLI runs with: this process's Node, quietened as the bin's shebang does. */
+ const hostCliCall = (bin: string, ...args: string[]) => [process.execPath, ["--disable-warning=DEP0040", bin, ...args], expect.any(Object)];
+ 
++async function useHostCli() {
++  const { entry, bin } = await daemonInstall(join(tempRoot, "prefix"));
++  process.argv[1] = entry;
++  return bin;
++}
++
++function archivedAgentAccess(order: string[]) {
++  return {
++    fetchAgent: vi.fn(async () => {
++      order.push("fetch");
++      return { agent: { cwd: tempRoot, status: "idle", archivedAt: "2026-10-31T00:00:00Z" } };
++    }),
++    refreshAgent: vi.fn(async () => { order.push("refresh"); }),
++  };
++}
++
+ beforeEach(async () => {
+   originalPaseoCli = process.env.PASEO_CLI;
+   originalPath = process.env.PATH;
+@@ -105,7 +121,7 @@ afterEach(async () => {
+ 
+ describe("Tasks server stop RPC", () => {
+   it("dismisses idle Codex async questions without starting a new turn", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    await useHostCli();
+     const respondToPermission = vi.fn(async () => {});
+     const paseo = { agents: { ref: () => ({
+       refresh: async () => ({ agent: { status: "idle", pendingPermissions: [
+@@ -121,7 +137,7 @@ describe("Tasks server stop RPC", () => {
+   });
+ 
+   it("reports a dismissal failure without recording a stop", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    await useHostCli();
+     const paseo = { agents: { ref: () => ({
+       refresh: async () => ({ agent: { status: "idle", pendingPermissions: [{ id: "question", provider: "codex", name: "request_user_input_async" }] } }),
+       respondToPermission: async () => { throw new Error("Question is no longer pending"); },
+@@ -132,60 +148,54 @@ describe("Tasks server stop RPC", () => {
+   });
+ 
+   it("reports a no-op when the agent stops before the CLI acts", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    await useHostCli();
+     execCommand.mockResolvedValue({ stdout: JSON.stringify({ stoppedCount: 0, agentIds: [] }), stderr: "" });
+     const handlers = await registerHandlers();
+     await expect(invoke(handlers, "tasks.stop", { agentIds: ["agent-a"] })).resolves.toEqual({ results: [{ agentId: "agent-a", ok: false, error: "Paseo CLI did not stop the agent." }] });
+     await expect(invoke(handlers, "tasks.stopped", {})).resolves.toEqual({ stops: [] });
+   });
+ 
+-  it("prefers an executable PASEO_CLI, reports capability, and passes the host environment", async () => {
+-    const configured = await executable(tempRoot, "configured paseo");
+-    const pathCandidate = await executable(join(tempRoot, "bin"));
+-    process.env.PASEO_CLI = configured;
+-    process.env.PATH = join(tempRoot, "bin");
+-    execCommand.mockResolvedValue({ stdout: validJson, stderr: "" });
++  it("uses the daemon to stop an agent even when the host CLI is installed", async () => {
++    await useHostCli();
++    const fetchAgent = vi.fn(async () => ({ agent: { cwd: tempRoot, status: "running" } }));
++    const cancelAgent = vi.fn(async () => {});
++    const close = vi.fn(async () => {});
++    const host: HostAccess = { available: () => true, connect: async () => ({ fetchAgent, cancelAgent, close }) as never };
++    const handlers = await registerHandlers(host);
+ 
+-    const handlers = await registerHandlers();
+-    await expect(invoke(handlers, "tasks.capabilities", {})).resolves.toEqual({ stop: true, read: false });
++    await expect(invoke(handlers, "tasks.capabilities", {})).resolves.toEqual({ stop: true, read: true });
+     await expect(invoke(handlers, "tasks.stop", { agentIds: ["agent-a"] })).resolves.toEqual({
+       results: [{ agentId: "agent-a", ok: true, error: null }],
+     });
+-
+-    expect(execCommand).toHaveBeenCalledWith(configured, ["agent", "stop", "agent-a", "--json"], {
+-      timeout: 10_000,
+-      env: process.env,
+-    });
+-    expect(execCommand.mock.calls[0]?.[2]?.env).toBe(process.env);
+-    expect(configured).not.toBe(pathCandidate);
++    expect(fetchAgent).toHaveBeenCalledExactlyOnceWith("agent-a");
++    expect(cancelAgent).toHaveBeenCalledExactlyOnceWith("agent-a");
++    expect(close).toHaveBeenCalledTimes(1);
++    expect(execCommand).not.toHaveBeenCalled();
+   });
+ 
+-  it("falls back from a non-executable PASEO_CLI and scans PATH in order", async () => {
+-    const notExecutable = await executable(tempRoot, "not-executable", 0o644);
+-    const firstCandidate = await executable(join(tempRoot, "first"));
+-    await executable(join(tempRoot, "second"));
+-    process.env.PASEO_CLI = notExecutable;
+-    process.env.PATH = [join(tempRoot, "first"), join(tempRoot, "second")].join(delimiter);
+-    execCommand.mockResolvedValue({ stdout: validJson, stderr: "" });
+-
++  it("rejects external CLIs from PASEO_CLI and PATH", async () => {
++    process.env.PASEO_CLI = await executable(join(tempRoot, "configured"));
++    await executable(join(tempRoot, "bin"));
++    process.env.PATH = join(tempRoot, "bin");
+     const handlers = await registerHandlers();
+-    await expect(invoke(handlers, "tasks.capabilities", {})).resolves.toEqual({ stop: true, read: false });
+-    await invoke(handlers, "tasks.stop", { agentIds: ["agent-a"] });
+-    expect(execCommand).toHaveBeenCalledWith(firstCandidate, expect.any(Array), expect.any(Object));
++
++    await expect(invoke(handlers, "tasks.capabilities", {})).resolves.toEqual({ stop: false, read: false });
++    await expect(invoke(handlers, "tasks.stop", { agentIds: ["agent-a"] })).resolves.toEqual({
++      results: [{ agentId: "agent-a", ok: false, error: "Paseo CLI is unavailable." }],
++    });
++    expect(execCommand).not.toHaveBeenCalled();
+   });
+ 
+-  it("uses PATH when PASEO_CLI is unset and caches the resolved executable", async () => {
+-    const pathCandidate = await executable(join(tempRoot, "bin"));
+-    process.env.PATH = join(tempRoot, "bin");
++  it("caches the resolved host CLI", async () => {
++    const bin = await useHostCli();
+     execCommand.mockResolvedValue({ stdout: validJson, stderr: "" });
+     const handlers = await registerHandlers();
+ 
+     await expect(invoke(handlers, "tasks.capabilities", {})).resolves.toEqual({ stop: true, read: false });
+-    process.env.PASEO_CLI = await executable(join(tempRoot, "later"));
+-    process.env.PATH = "";
++    process.argv[1] = join(tempRoot, "plugin-process.js");
+     await invoke(handlers, "tasks.stop", { agentIds: ["agent-a"] });
+ 
+-    expect(execCommand).toHaveBeenCalledWith(pathCandidate, expect.any(Array), expect.any(Object));
++    expect(execCommand).toHaveBeenCalledWith(...hostCliCall(bin, "agent", "stop", "agent-a", "--json"));
+   });
+ 
+   it("reports unavailable when neither PASEO_CLI nor PATH contains an executable", async () => {
+@@ -218,19 +228,15 @@ describe("Tasks server stop RPC", () => {
+     expect(execCommand.mock.calls[0]?.[2]?.env).toBe(process.env);
+   });
+ 
+-  it("keeps PASEO_CLI, then PATH, ahead of the CLI beside the daemon", async () => {
+-    process.argv[1] = (await daemonInstall(join(tempRoot, "prefix"))).entry;
+-    const configured = await executable(join(tempRoot, "configured"));
+-    const onPath = await executable(join(tempRoot, "bin"));
+-    process.env.PASEO_CLI = configured;
++  it("uses the CLI beside the daemon when external CLIs are also present", async () => {
++    const bin = await useHostCli();
++    process.env.PASEO_CLI = await executable(join(tempRoot, "configured"));
++    await executable(join(tempRoot, "bin"));
+     process.env.PATH = join(tempRoot, "bin");
+     execCommand.mockResolvedValue({ stdout: validJson, stderr: "" });
+-    await invoke(await registerHandlers(), "tasks.stop", { agentIds: ["agent-a"] });
+-    expect(execCommand).toHaveBeenLastCalledWith(configured, ["agent", "stop", "agent-a", "--json"], expect.any(Object));
+ 
+-    delete process.env.PASEO_CLI;
+     await invoke(await registerHandlers(), "tasks.stop", { agentIds: ["agent-a"] });
+-    expect(execCommand).toHaveBeenLastCalledWith(onPath, ["agent", "stop", "agent-a", "--json"], expect.any(Object));
++    expect(execCommand).toHaveBeenCalledWith(...hostCliCall(bin, "agent", "stop", "agent-a", "--json"));
+   });
+ 
+   it.each([
+@@ -244,13 +250,12 @@ describe("Tasks server stop RPC", () => {
+   });
+ 
+   it("maps per-agent errors, validates ids, and stops ids sequentially", async () => {
+-    const cli = await executable(join(tempRoot, "bin"));
+-    process.env.PATH = join(tempRoot, "bin");
++    const cli = await useHostCli();
+     const order: string[] = [];
+     let inFlight = 0;
+     let maxInFlight = 0;
+     execCommand.mockImplementation(async (_command: string, args: string[]) => {
+-      const agentId = args[2]!;
++      const agentId = args.at(-2)!;
+       order.push(agentId);
+       inFlight += 1;
+       maxInFlight = Math.max(maxInFlight, inFlight);
+@@ -280,15 +285,15 @@ describe("Tasks server stop RPC", () => {
+     expect(order).toEqual(["agent-ok", "agent-exit", "agent-timeout", "agent-json"]);
+     expect(maxInFlight).toBe(1);
+     expect(execCommand).toHaveBeenCalledTimes(4);
+-    expect(execCommand.mock.calls.every((call) => call[0] === cli)).toBe(true);
++    expect(execCommand.mock.calls.every(([command, args]) => command === process.execPath && args.includes(cli))).toBe(true);
+   });
+ });
+ 
+ describe("Tasks server stopped record", () => {
+   it("remembers successful stops with their time, newest last, and forgets nothing it did not stop", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    await useHostCli();
+     execCommand.mockImplementation(async (_cli: string, args: string[]) =>
+-      args[2] === "agent-bad" ? Promise.reject(Object.assign(new Error("boom"), { code: 1 })) : { stdout: JSON.stringify({ stoppedCount: 1, agentIds: [args[2]] }), stderr: "" });
++      args.at(-2) === "agent-bad" ? Promise.reject(Object.assign(new Error("boom"), { code: 1 })) : { stdout: JSON.stringify({ stoppedCount: 1, agentIds: [args.at(-2)] }), stderr: "" });
+     const handlers = await registerHandlers();
+     await expect(invoke(handlers, "tasks.stopped", {})).resolves.toEqual({ stops: [] });
+     await invoke(handlers, "tasks.stop", { agentIds: ["agent-a", "agent-bad", "agent-b"] });
+@@ -301,47 +306,47 @@ describe("Tasks server stopped record", () => {
+ 
+ describe("Tasks server unarchive RPC", () => {
+   it("restores the archived workspace before reloading its agent", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
+     const order: string[] = [];
+     const inspectWorkspaceRecovery = vi.fn(async () => ({ kind: "recoverable" as const, action: "unarchive" as const }));
+     const restoreWorkspace = vi.fn(async () => { order.push("restore"); });
+     const close = vi.fn(async () => {});
+-    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close }) as never };
++    const agentAccess = archivedAgentAccess(order);
++    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close, ...agentAccess }) as never };
+     const paseo = { agents: { ref: () => ({ refresh: async () => ({ agent: { cwd: tempRoot, workspaceId: "workspace-a" } }) }) }, workspaces: { ref: () => ({ refresh: async () => null }) } } as unknown as PaseoApi;
+-    execCommand.mockImplementation(async (_cli: string, args: string[]) => {
+-      order.push(args[1]!);
+-      return { stdout: args[1] === "inspect" ? JSON.stringify({ Archived: true }) : "{}", stderr: "" };
+-    });
+     const handlers = await registerHandlers(host);
+     await expect(invoke(handlers, "tasks.unarchive", { agentId: "agent-a" }, paseo)).resolves.toEqual({ ok: true, error: null });
+     expect(inspectWorkspaceRecovery).toHaveBeenCalledWith("workspace-a");
+     expect(restoreWorkspace).toHaveBeenCalledWith("workspace-a");
+-    expect(order).toEqual(["restore", "inspect", "reload"]);
+-    expect(close).toHaveBeenCalledTimes(1);
++    expect(order).toEqual(["restore", "fetch", "refresh"]);
++    expect(agentAccess.refreshAgent).toHaveBeenCalledExactlyOnceWith("agent-a");
++    expect(execCommand).not.toHaveBeenCalled();
++    expect(close).toHaveBeenCalledTimes(2);
+   });
+ 
+   it("rebuilds a removed worktree through Paseo before reloading its agent", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    const cwd = join(tempRoot, "removed-worktree");
+     const order: string[] = [];
+     const inspectWorkspaceRecovery = vi.fn(async () => ({ kind: "recoverable" as const, action: "restore" as const }));
+-    const restoreWorkspace = vi.fn(async () => { order.push("restore"); });
+-    const close = vi.fn(async () => {});
+-    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close }) as never };
+-    const paseo = { agents: { ref: () => ({ refresh: async () => ({ agent: { cwd: join(tempRoot, "removed-worktree"), workspaceId: "workspace-a" } }) }) }, workspaces: { ref: () => ({ refresh: async () => null }) } } as unknown as PaseoApi;
+-    execCommand.mockImplementation(async (_cli: string, args: string[]) => {
+-      order.push(args[1]!);
+-      return { stdout: args[1] === "inspect" ? JSON.stringify({ Archived: true }) : "{}", stderr: "" };
++    const restoreWorkspace = vi.fn(async () => {
++      await mkdir(cwd);
++      order.push("restore");
+     });
++    const close = vi.fn(async () => {});
++    const agentAccess = archivedAgentAccess(order);
++    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close, ...agentAccess }) as never };
++    const paseo = { agents: { ref: () => ({ refresh: async () => ({ agent: { cwd, workspaceId: "workspace-a" } }) }) }, workspaces: { ref: () => ({ refresh: async () => null }) } } as unknown as PaseoApi;
+     const handlers = await registerHandlers(host);
+     await expect(invoke(handlers, "tasks.unarchive", { agentId: "agent-a" }, paseo)).resolves.toEqual({ ok: true, error: null });
+     expect(inspectWorkspaceRecovery).toHaveBeenCalledWith("workspace-a");
+     expect(restoreWorkspace).toHaveBeenCalledWith("workspace-a");
+-    expect(order).toEqual(["restore", "inspect", "reload"]);
+-    expect(close).toHaveBeenCalledTimes(1);
++    expect(order).toEqual(["restore", "fetch", "refresh"]);
++    expect(agentAccess.refreshAgent).toHaveBeenCalledExactlyOnceWith("agent-a");
++    expect(execCommand).not.toHaveBeenCalled();
++    expect(close).toHaveBeenCalledTimes(2);
+   });
+ 
+   it("continues when another request restored the workspace meanwhile", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    const order: string[] = [];
+     const cwd = join(tempRoot, "removed-worktree");
+     const refreshWorkspace = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ id: "workspace-a" });
+     const inspectWorkspaceRecovery = vi.fn(async () => ({ kind: "recoverable" as const, action: "restore" as const }));
+@@ -350,28 +355,25 @@ describe("Tasks server unarchive RPC", () => {
+       throw new Error("This workspace is not archived, but it is unavailable from the host.");
+     });
+     const close = vi.fn(async () => {});
+-    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close }) as never };
++    const agentAccess = archivedAgentAccess(order);
++    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close, ...agentAccess }) as never };
+     const paseo = {
+       agents: { ref: () => ({ refresh: async () => ({ agent: { cwd, workspaceId: "workspace-a" } }) }) },
+       workspaces: { ref: () => ({ refresh: refreshWorkspace }) },
+     } as unknown as PaseoApi;
+-    execCommand
+-      .mockResolvedValueOnce({ stdout: JSON.stringify({ Archived: true }), stderr: "" })
+-      .mockResolvedValueOnce({ stdout: "{}", stderr: "" });
+     const handlers = await registerHandlers(host);
+ 
+     await expect(invoke(handlers, "tasks.unarchive", { agentId: "agent-a" }, paseo)).resolves.toEqual({ ok: true, error: null });
+     expect(restoreWorkspace).toHaveBeenCalledExactlyOnceWith("workspace-a");
+     expect(refreshWorkspace).toHaveBeenCalledTimes(2);
+-    expect(execCommand.mock.calls.map((call) => call[1])).toEqual([
+-      ["agent", "inspect", "agent-a", "--json"],
+-      ["agent", "reload", "agent-a", "--json"],
+-    ]);
+-    expect(close).toHaveBeenCalledTimes(1);
++    expect(order).toEqual(["fetch", "refresh"]);
++    expect(agentAccess.refreshAgent).toHaveBeenCalledExactlyOnceWith("agent-a");
++    expect(execCommand).not.toHaveBeenCalled();
++    expect(close).toHaveBeenCalledTimes(2);
+   });
+ 
+   it("continues when recovery inspection finds the workspace already restored", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    const order: string[] = [];
+     const cwd = join(tempRoot, "removed-worktree");
+     const refreshWorkspace = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ id: "workspace-a" });
+     const inspectWorkspaceRecovery = vi.fn(async () => {
+@@ -380,28 +382,24 @@ describe("Tasks server unarchive RPC", () => {
+     });
+     const restoreWorkspace = vi.fn(async () => {});
+     const close = vi.fn(async () => {});
+-    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close }) as never };
++    const agentAccess = archivedAgentAccess(order);
++    const host: HostAccess = { available: () => true, connect: async () => ({ inspectWorkspaceRecovery, restoreWorkspace, close, ...agentAccess }) as never };
+     const paseo = {
+       agents: { ref: () => ({ refresh: async () => ({ agent: { cwd, workspaceId: "workspace-a" } }) }) },
+       workspaces: { ref: () => ({ refresh: refreshWorkspace }) },
+     } as unknown as PaseoApi;
+-    execCommand
+-      .mockResolvedValueOnce({ stdout: JSON.stringify({ Archived: true }), stderr: "" })
+-      .mockResolvedValueOnce({ stdout: "{}", stderr: "" });
+     const handlers = await registerHandlers(host);
+ 
+     await expect(invoke(handlers, "tasks.unarchive", { agentId: "agent-a" }, paseo)).resolves.toEqual({ ok: true, error: null });
+     expect(restoreWorkspace).not.toHaveBeenCalled();
+     expect(refreshWorkspace).toHaveBeenCalledTimes(2);
+-    expect(execCommand.mock.calls.map((call) => call[1])).toEqual([
+-      ["agent", "inspect", "agent-a", "--json"],
+-      ["agent", "reload", "agent-a", "--json"],
+-    ]);
+-    expect(close).toHaveBeenCalledTimes(1);
++    expect(order).toEqual(["fetch", "refresh"]);
++    expect(agentAccess.refreshAgent).toHaveBeenCalledExactlyOnceWith("agent-a");
++    expect(execCommand).not.toHaveBeenCalled();
++    expect(close).toHaveBeenCalledTimes(2);
+   });
+ 
+   it("does not reload when workspace recovery is unavailable or restoring fails", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
+     const inspectWorkspaceRecovery = vi.fn().mockResolvedValueOnce({ kind: "unavailable", message: "Workspace missing" }).mockResolvedValueOnce({ kind: "recoverable", action: "restore" });
+     const restoreWorkspace = vi.fn(async () => { throw new Error("Restore failed"); });
+     const close = vi.fn(async () => {});
+@@ -416,7 +414,6 @@ describe("Tasks server unarchive RPC", () => {
+   });
+ 
+   it("does not reload when Paseo can unarchive but the worktree is missing", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
+     const inspectWorkspaceRecovery = vi.fn(async () => ({ kind: "recoverable" as const, action: "unarchive" as const }));
+     const restoreWorkspace = vi.fn(async () => {});
+     const close = vi.fn(async () => {});
+@@ -432,7 +429,6 @@ describe("Tasks server unarchive RPC", () => {
+   });
+ 
+   it("does not restore or reload an archiving workspace", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
+     const connect = vi.fn(async () => null);
+     const paseo = { agents: { ref: () => ({ refresh: async () => ({ agent: { cwd: tempRoot, workspaceId: "workspace-a" } }) }) }, workspaces: { ref: () => ({ refresh: async () => ({ archivingAt: "2026-10-31T00:00:00Z" }) }) } } as unknown as PaseoApi;
+     const handlers = await registerHandlers({ available: () => true, connect });
+@@ -442,22 +438,21 @@ describe("Tasks server unarchive RPC", () => {
+   });
+ 
+   it("reloads an archived agent, the way Paseo's own Unarchive does", async () => {
+-    const cli = await executable(tempRoot);
+-    process.env.PASEO_CLI = cli;
++    const cli = await useHostCli();
+     execCommand.mockImplementation(async (_cli: string, args: string[]) =>
+-      args[1] === "inspect" ? { stdout: JSON.stringify({ Id: "agent-a", Archived: true }), stderr: "" } : { stdout: "{}", stderr: "" });
++      args.at(-3) === "inspect" ? { stdout: JSON.stringify({ Id: "agent-a", Archived: true }), stderr: "" } : { stdout: "{}", stderr: "" });
+     const handlers = await registerHandlers();
+ 
+     await expect(invoke(handlers, "tasks.unarchive", { agentId: "agent-a" })).resolves.toEqual({ ok: true, error: null });
+-    expect(execCommand.mock.calls.map((call) => call[1])).toEqual([
+-      ["agent", "inspect", "agent-a", "--json"],
+-      ["agent", "reload", "agent-a", "--json"],
++    expect(execCommand.mock.calls).toEqual([
++      hostCliCall(cli, "agent", "inspect", "agent-a", "--json"),
++      hostCliCall(cli, "agent", "reload", "agent-a", "--json"),
+     ]);
+     expect(execCommand.mock.calls[1]?.[2]).toEqual({ timeout: 60_000, env: process.env });
+   });
+ 
+   it("leaves an agent that is not archived alone: a reload would interrupt it", async () => {
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    await useHostCli();
+     execCommand.mockResolvedValue({ stdout: JSON.stringify({ Id: "agent-a", Archived: false }), stderr: "" });
+     const handlers = await registerHandlers();
+ 
+@@ -469,7 +464,7 @@ describe("Tasks server unarchive RPC", () => {
+     let handlers = await registerHandlers();
+     await expect(invoke(handlers, "tasks.unarchive", { agentId: "agent-a" })).resolves.toEqual({ ok: false, error: "Paseo CLI is unavailable." });
+ 
+-    process.env.PASEO_CLI = await executable(tempRoot);
++    await useHostCli();
+     handlers = await registerHandlers();
+     await expect(invoke(handlers, "tasks.unarchive", { agentId: "bad/id" })).resolves.toEqual({ ok: false, error: "Invalid agent ID." });
+ 
+@@ -571,7 +566,7 @@ describe("Tasks server read RPC", () => {
+     const { host, clearAgentAttention, close } = fakeHost(async () => {});
+     const handlers = await registerHandlers(host);
+ 
+-    await expect(invoke(handlers, "tasks.capabilities", {})).resolves.toEqual({ stop: false, read: true });
++    await expect(invoke(handlers, "tasks.capabilities", {})).resolves.toEqual({ stop: true, read: true });
+     await expect(invoke(handlers, "tasks.read", { agentIds: ["agent-a", "agent-b"] })).resolves.toEqual({ ok: true, error: null });
+     expect(clearAgentAttention).toHaveBeenCalledWith(["agent-a", "agent-b"]);
+     expect(close).toHaveBeenCalledTimes(1);

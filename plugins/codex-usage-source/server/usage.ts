@@ -307,8 +307,9 @@ function spendBalanceIdentity(
  * time stays on the `individual_limit` window.
  */
 function individualLimitBalance(
-  limit: z.infer<typeof spendControlSchema>["individual_limit"],
+  control: z.infer<typeof spendControlSchema> | null | undefined,
 ): UsageBalance | null {
+  const limit = control?.individual_limit;
   const spend = spendBalanceIdentity(limit?.unit);
   if (!limit || !spend) return null;
   const { used, limit: cap } = limit;
@@ -321,11 +322,13 @@ function individualLimitBalance(
     used,
     remaining,
     limit: cap,
-    tone: toneFromUsedPct(usedPctOf(used, cap)),
+    tone: control?.reached ? "danger" : toneFromUsedPct(usedPctOf(used, cap)),
   };
 }
 
-function spendingAllowance(control: z.infer<typeof spendControlSchema> | null | undefined): UsageWindow[] {
+function spendingAllowance(
+  control: z.infer<typeof spendControlSchema> | null | undefined,
+): UsageWindow[] {
   const allowance = control?.individual_limit;
   if (!allowance) return [];
   const usedPct =
@@ -348,6 +351,25 @@ function spendingAllowance(control: z.infer<typeof spendControlSchema> | null | 
           },
         ];
   return windows;
+}
+
+function usageBalances(usage: z.infer<typeof responseSchema>): UsageBalance[] {
+  const balance = usage.credits?.balance;
+  const spendBalance = individualLimitBalance(usage.spend_control);
+  return [
+    ...(balance == null
+      ? []
+      : [
+          {
+            id: "credits",
+            label: "Credits",
+            remaining: balance,
+            unit: "credits" as const,
+            tone: balanceToneFromRemaining(balance),
+          },
+        ]),
+    ...(spendBalance ? [spendBalance] : []),
+  ];
 }
 
 export async function fetchUsage(
@@ -400,28 +422,11 @@ export async function fetchUsage(
     }),
     ...spending,
   ];
-  const balance = usage.credits?.balance;
-  const spendBalance = individualLimitBalance(usage.spend_control?.individual_limit);
   return {
     status: "available",
     planLabel: usage.plan_type === "ent26" ? "Enterprise" : usage.plan_type,
     windows,
-    balances: [
-      ...(balance == null
-        ? []
-        : [
-            {
-              id: "credits",
-              label: "Credits",
-              remaining: balance,
-              unit: "credits" as const,
-              tone: balanceToneFromRemaining(balance),
-            },
-          ]),
-      ...(spendBalance
-        ? [{ ...spendBalance, ...(usage.spend_control?.reached ? { tone: "danger" as const } : {}) }]
-        : []),
-    ],
+    balances: usageBalances(usage),
     details: usage.spend_control?.reached
       ? [
           {

@@ -462,11 +462,9 @@ export function createWorkspaceProvisioningService(deps: {
     const existing = await findWorkspaceForDirectory(normalizedCwd);
     if (!existing) return createWorkspaceForDirectory(normalizedCwd);
     // Opening a directory explicitly recovers an archived workspace at that path.
-    if (existing.archivedAt) return ensureWorkspaceRecordUnarchived(existing);
-    const project = await projectRegistry.get(existing.projectId);
-    if (!project || project.archivedAt) return refreshWorkspaceRecord(existing);
-    void refreshWorkspaceRecord(existing).catch(() => undefined);
-    return existing;
+    return existing.archivedAt
+      ? ensureWorkspaceRecordUnarchived(existing)
+      : refreshWorkspaceRecord(existing);
   }
 
   /** A fresh workspace at `cwd`, in the project of the workspace already there when one exists. */

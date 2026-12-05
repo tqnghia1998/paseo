@@ -284,6 +284,11 @@ export async function dispatchComposerAgentMessage(
   );
   try {
     const imagePayload = await prepareImagePayload(input, wirePayload.images);
+    const messagePayload = {
+      messageId: clientMessageId,
+      ...(imagePayload.images ? { images: imagePayload.images } : {}),
+      attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
+    };
     if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
       const result = await input.client.switchAgentProvider(input.agentId, {
         provider: input.stagedProviderSwitch.provider,
@@ -292,9 +297,7 @@ export async function dispatchComposerAgentMessage(
         thinkingOptionId: input.stagedProviderSwitch.thinkingOptionId,
         providerOptions: input.stagedProviderSwitch.providerOptions,
         text: input.text,
-        messageId: clientMessageId,
-        ...(imagePayload.images ? { images: imagePayload.images } : {}),
-        attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
+        ...messagePayload,
       });
       if (isQueuedDeliveryResult(result)) {
         input.submission.reject(input.agentId, clientMessageId);
@@ -306,10 +309,8 @@ export async function dispatchComposerAgentMessage(
       return;
     }
     const result = await input.client.sendAgentMessage(input.agentId, input.text, {
-      messageId: clientMessageId,
+      ...messagePayload,
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
-      ...(imagePayload.images ? { images: imagePayload.images } : {}),
-      attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
     });
     if (isQueuedDeliveryResult(result)) {
       input.submission.reject(input.agentId, clientMessageId);

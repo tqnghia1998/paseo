@@ -728,6 +728,7 @@ function approvalHarness(initial?: Record<string, Record<string, "approved" | "d
         openSurface() {},
         composers: () => [],
         async playAudio() {},
+        insertComposerText: () => undefined,
         workspaceLayout: () => {
           throw new Error("Layouts are not used here");
         },

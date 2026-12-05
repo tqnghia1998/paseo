@@ -12,14 +12,15 @@ it("keeps the normal composer controls available in the Chief frame", () => {
   );
 });
 
-it("keeps every client call that changes a session's model, mode or features inside the controls", () => {
-  // Model, mode, thinking and features use the ordinary session setters.
-  for (const [file, call] of [
-    ["../../composer/agent-controls/index.tsx", "client.setAgentModel("],
-    ["../../composer/agent-controls/index.tsx", "client.setAgentOptions("],
-    ["../../composer/agent-controls/index.tsx", ".setAgentThinkingOption("],
-    ["../../composer/agent-controls/mode-control.tsx", "setAgentMode("],
+it("uses the shared session mutations for the Chief model, mode, thinking and feature controls", () => {
+  const mutations = readFileSync(resolve(__dirname, "../../composer/agent-mutations.ts"), "utf8");
+  for (const [file, name] of [
+    ["../../composer/agent-controls/index.tsx", "Model"],
+    ["../../composer/agent-controls/index.tsx", "Options"],
+    ["../../composer/agent-controls/index.tsx", "ThinkingOption"],
+    ["../../composer/agent-controls/mode-control.tsx", "Mode"],
   ] as const) {
-    expect(readFileSync(resolve(__dirname, file), "utf8")).toContain(call);
+    expect(readFileSync(resolve(__dirname, file), "utf8")).toContain(`setLiveAgent${name}(`);
+    expect(mutations).toContain(`client.setAgent${name}(`);
   }
 });

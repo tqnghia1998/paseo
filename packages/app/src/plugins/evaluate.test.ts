@@ -1043,6 +1043,7 @@ describe("evaluatePluginClientBundle", () => {
             host: { id: "test-host", label: "Test host" },
             layout: { compact: false, platform: "web" },
             params: {},
+            openScreen: () => undefined,
           }),
         );
         expect(markup).toBe("<span>Plugin reply</span>");
