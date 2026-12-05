@@ -41,7 +41,7 @@ export interface V2Connection {
   releaseStopsServer(): boolean;
   bindSession(sessionId: string, cwd: string): Promise<void>;
   unbindSession(sessionId: string, cwd: string): Promise<void>;
-  refreshLocation(cwd: string, signal?: AbortSignal): Promise<void>;
+  refreshLocation(cwd: string, signal?: AbortSignal, scope?: "providers"): Promise<void>;
   readonly exited: Promise<Error>;
 }
 interface Generation {
@@ -51,7 +51,7 @@ interface Generation {
   exited: Promise<Error>;
   bindSession(sessionId: string, cwd: string): Promise<void>;
   unbindSession(sessionId: string, cwd: string): Promise<void>;
-  refreshLocation(cwd: string, signal?: AbortSignal): Promise<void>;
+  refreshLocation(cwd: string, signal?: AbortSignal, scope?: "providers"): Promise<void>;
 }
 export interface V2RuntimeOptions {
   logger: Logger;

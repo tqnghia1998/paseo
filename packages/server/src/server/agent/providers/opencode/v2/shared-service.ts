@@ -28,7 +28,7 @@ export interface SharedService {
   stop(): Promise<void>;
   bindSession(sessionId: string, cwd: string): Promise<void>;
   unbindSession(sessionId: string, cwd: string): Promise<void>;
-  refreshLocation(cwd: string, signal?: AbortSignal): Promise<void>;
+  refreshLocation(cwd: string, signal?: AbortSignal, scope?: "providers"): Promise<void>;
 }
 
 export async function connectSharedService(
@@ -207,12 +207,12 @@ export function bridgeBindings(
           { signal: AbortSignal.timeout(2_000) },
         );
     },
-    refreshLocation: async (cwd, signal) => {
+    refreshLocation: async (cwd, signal, scope) => {
       if (!bridge) return;
       const location = { directory: cwd };
       await awaitPaseoPlugin({ client, location, signal });
       await client.rpc.call(
-        { location, rpcID: "paseo.bridge", method: "refresh", input: {} },
+        { location, rpcID: "paseo.bridge", method: "refresh", input: scope ? { scope } : {} },
         { signal },
       );
     },

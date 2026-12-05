@@ -1668,7 +1668,9 @@ export class OpenCodeAgentClient implements AgentClient {
     let acquisition: OpenCodeServerAcquisition | undefined;
     try {
       await runProviderRefreshActivity(context, "server.acquire", async () => {
-        acquisition = options.force
+        const freshServer =
+          options.force || (options.scope === "global" && options.refreshCredentials);
+        acquisition = freshServer
           ? await this.serverManager.acquireNew(context?.signal)
           : await this.serverManager.acquireCurrent(context?.signal);
       });

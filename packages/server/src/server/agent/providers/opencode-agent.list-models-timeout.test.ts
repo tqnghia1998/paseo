@@ -1,3 +1,4 @@
+import type { FetchCatalogOptions } from "../agent-sdk-types.js";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../../test-utils/test-logger.js";
@@ -96,7 +97,10 @@ test("the catalog deadline aborts app.agents and releases the server", async () 
   expect(runtime.acquisitions).toEqual([{ kind: "current", releaseCount: 1 }]);
 });
 
-test("uses a new server for explicit catalog refresh", async () => {
+test.each<FetchCatalogOptions>([
+  { scope: "workspace", cwd: "/tmp/opencode-models", force: true },
+  { scope: "global", force: false, refreshCredentials: true },
+])("uses a new server for a requested refresh (%o)", async (options) => {
   const runtime = new TestOpenCodeHarness();
   const openCodeClient = new TestOpenCodeClient();
   openCodeClient.providerListResponse = {
@@ -112,7 +116,7 @@ test("uses a new server for explicit catalog refresh", async () => {
     createClient: runtime.createClient,
   });
 
-  await client.fetchCatalog({ scope: "workspace", cwd: "/tmp/opencode-models", force: true });
+  await client.fetchCatalog(options);
 
   expect(runtime.acquisitions).toEqual([{ kind: "new", releaseCount: 1 }]);
 });

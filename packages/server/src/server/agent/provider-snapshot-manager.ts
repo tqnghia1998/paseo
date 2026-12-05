@@ -173,10 +173,10 @@ export interface ProviderBackgroundRefreshOptions {
 }
 
 /**
- * Why a catalogue is probed although it may hold a result. A background refresh joins discovery
- * in flight and publishes only a changed catalogue; a failure keeps a ready one.
+ * Why a catalogue is probed although it may hold a result. Live and background refreshes
+ * keep a ready catalogue on failure. Live refresh also requests updated credentials.
  */
-type RefreshReason = "manual" | "background";
+type RefreshReason = "manual" | "live" | "background";
 
 interface ProviderSnapshotRefreshOptions {
   cwd: string;
@@ -246,12 +246,14 @@ export interface AgentManagerProviderState {
   retiredProviders?: readonly AgentProvider[];
 }
 
-/** A manual refresh forces the provider and publishes failures; a background one never weakens it. */
+/** Keep explicitly requested refreshes ahead of scheduled discovery. */
 function strongerRefresh(
   first: RefreshReason | undefined,
   second: RefreshReason | undefined,
 ): RefreshReason | undefined {
-  return first === "manual" || second === "manual" ? "manual" : (first ?? second);
+  if (first === "manual" || second === "manual") return "manual";
+  if (first === "live" || second === "live") return "live";
+  return first ?? second;
 }
 
 interface ProviderLoadOptions {
@@ -260,10 +262,8 @@ interface ProviderLoadOptions {
   catalogScope: ProviderCatalogScope;
   refresh?: RefreshReason;
   retryError?: boolean;
-  inPlace?: boolean;
 }
 interface CatalogBinding {
-  inPlace?: boolean;
   key?: string;
   failure?: ProviderSnapshotRecord;
   /** Refresh intent survives reads that supersede an unfinished key lookup. */
@@ -415,22 +415,12 @@ export class ProviderSnapshotManager {
 
   /** Refresh the catalog without asking providers to replace an active server. */
   async refreshLiveSettingsSnapshot(): Promise<void> {
-    const antigravity: AgentProvider[] = [];
-    const remaining: AgentProvider[] = [];
-    for (const provider of this.getProviderIds()) {
-      const base = this.generation.definitions[provider]?.derivedFromProviderId ?? provider;
-      (base === "antigravity" ? antigravity : remaining).push(provider);
-    }
-    await Promise.all([
-      this.refreshAllTargets(antigravity, "manual", true),
-      this.refreshAllTargets(remaining, "background", true),
-    ]);
+    await this.refreshAllTargets(this.getProviderIds(), "live");
   }
 
   private async refreshAllTargets(
     providers: AgentProvider[],
     reason: RefreshReason,
-    inPlace = false,
   ): Promise<void> {
     if (providers.length === 0) return;
     const target = createGlobalSnapshotTarget();
@@ -438,7 +428,7 @@ export class ProviderSnapshotManager {
     this.getOrCreateTarget(homeCwd);
     // Refresh the global target first so passive workspace warmUps in flight cannot steal a
     // premature stale marker on a shared provider key and spawn a duplicate probe.
-    await this.refreshProviders(target, providers, reason, inPlace);
+    await this.refreshProviders(target, providers, reason);
     const refreshedGlobalKeys = new Map<AgentProvider, string | undefined>();
     const globalTarget = this.targets.get(homeCwd);
     for (const provider of providers) {
@@ -459,7 +449,7 @@ export class ProviderSnapshotManager {
     // catalogue above, while target-scoped providers discover again in their own context.
     const cwds = await this.pruneMissingWorkspaceTargets();
     await Promise.all(
-      cwds.map((cwd) => this.warmUp(createWorkspaceSnapshotTarget(cwd), providers, { inPlace })),
+      cwds.map((cwd) => this.warmUp(createWorkspaceSnapshotTarget(cwd), providers)),
     );
   }
 
@@ -1314,7 +1304,7 @@ export class ProviderSnapshotManager {
   private async warmUp(
     target: ProviderSnapshotTarget,
     providers?: AgentProvider[],
-    options: { retryError?: boolean; inPlace?: boolean } = {},
+    options: { retryError?: boolean } = {},
   ): Promise<void> {
     const providersToRefresh = providers ?? this.getProviderIds();
 
@@ -1323,7 +1313,6 @@ export class ProviderSnapshotManager {
       catalogScope: target.catalogScope,
       providers: providersToRefresh,
       retryError: options.retryError,
-      inPlace: options.inPlace,
     });
   }
 
@@ -1331,7 +1320,6 @@ export class ProviderSnapshotManager {
     target: ProviderSnapshotTarget,
     providers: AgentProvider[],
     reason: RefreshReason,
-    inPlace = false,
   ): Promise<void> {
     this.refreshSchedule?.recordRefresh(providers);
     await this.loadProviders({
@@ -1339,7 +1327,6 @@ export class ProviderSnapshotManager {
       catalogScope: target.catalogScope,
       providers,
       refresh: reason,
-      inPlace,
     });
   }
 
@@ -1359,11 +1346,8 @@ export class ProviderSnapshotManager {
     if (this.destroyed || !this.generation.definitions[options.provider]) return Promise.resolve();
     const { bindings } = this.getOrCreateTarget(options.snapshotCwd);
     const previous = bindings.get(options.provider);
-    if (previous?.refresh && previous.inPlace && !options.refresh) return previous.promise;
-    if (options.inPlace && previous?.refresh === "manual" && options.refresh !== "manual")
-      return previous.promise;
+    if (previous?.refresh === "live" && options.refresh !== "manual") return previous.promise;
     const binding: CatalogBinding = {
-      inPlace: options.inPlace,
       key: previous?.key,
       failure: previous?.failure,
       refresh: strongerRefresh(options.refresh, previous?.refresh),
@@ -1390,12 +1374,12 @@ export class ProviderSnapshotManager {
     const currentBinding = () => this.targets.get(snapshotCwd)?.bindings.get(provider);
     const client = this.ensureClient(provider, definition);
     // Only a requested refresh asks the provider to bypass its own caches or rotate servers.
-    const catalogOptions = createFetchCatalogOptions(options);
+    const lookupOptions = createFetchCatalogOptions(options);
     let key: string;
     try {
       const sharedKey = client.getCatalogCacheKey
         ? await withTimeout(
-            client.getCatalogCacheKey(catalogOptions),
+            client.getCatalogCacheKey(lookupOptions),
             this.refreshTimeoutMs,
             `Timed out resolving ${provider} catalogue key`,
           )
@@ -1434,11 +1418,11 @@ export class ProviderSnapshotManager {
       catalogs.set(provider, catalog);
     }
     this.publishTargets([snapshotCwd]);
-    if (refresh !== "manual" && catalog.load) return catalog.load;
+    if (refresh !== "manual" && refresh !== "live" && catalog.load) return catalog.load;
     const retryError = options.retryError && catalog.result?.entry.status === "error";
     if (!refresh && catalog.result && !catalog.stale && !retryError) return;
     const effectiveRefresh = strongerRefresh(refresh, catalog.stale);
-    const background = effectiveRefresh === "background";
+    const catalogOptions = createFetchCatalogOptions(options, effectiveRefresh);
     catalog.stale = undefined;
 
     const current = catalog;
@@ -1466,8 +1450,10 @@ export class ProviderSnapshotManager {
               const isGlobal =
                 catalogOptions.scope === "global" ||
                 boundTargets.includes(resolveProviderSnapshotTarget().snapshotCwd);
+              const keepLastCatalog =
+                effectiveRefresh === "background" || effectiveRefresh === "live";
               if (
-                background &&
+                keepLastCatalog &&
                 current.result &&
                 keepsPublishedResult({ published: current.result, next: result, incomplete })
               ) {
@@ -1480,7 +1466,7 @@ export class ProviderSnapshotManager {
                       incomplete,
                       error: entry.error,
                     },
-                    "Background provider refresh failed; keeping the last catalogue",
+                    "Provider refresh failed; keeping the last catalogue",
                   );
                 }
                 if (
@@ -1857,17 +1843,17 @@ function canonicalizeForCacheKey(value: unknown): unknown {
   return value;
 }
 
-function createFetchCatalogOptions({
-  catalogScope,
-  refresh,
-  inPlace,
-}: ProviderLoadOptions): FetchCatalogOptions {
-  const force = refresh === "manual" && !inPlace;
-  if (catalogScope.scope === "workspace") {
-    return { scope: "workspace", cwd: catalogScope.cwd, force };
-  }
-  const refreshCredentials = refresh === "manual" && inPlace;
-  return { scope: "global", force, ...(refreshCredentials ? { refreshCredentials } : {}) };
+function createFetchCatalogOptions(
+  { catalogScope, refresh }: ProviderLoadOptions,
+  effectiveRefresh?: RefreshReason,
+): FetchCatalogOptions {
+  const options = {
+    force: refresh === "manual",
+    ...(effectiveRefresh === "live" ? { refreshCredentials: true } : {}),
+  };
+  return catalogScope.scope === "global"
+    ? { ...options, scope: "global" }
+    : { ...options, scope: "workspace", cwd: catalogScope.cwd };
 }
 
 export function isGlobalProviderSnapshotKey(cwd: string): boolean {
@@ -1894,9 +1880,8 @@ function identifyEntry(entry: ProviderSnapshotEntry): ProviderSnapshotRecord {
 }
 
 /**
- * A background result replaces neither unchanged content nor a ready catalogue with a result that
- * is not ready or is incomplete. Providers report a failed startup probe as unavailable, so it
- * counts as transient too.
+ * Live and background discovery keep unchanged content and retain a ready catalogue when a
+ * probe fails or returns an incomplete result.
  */
 function keepsPublishedResult(options: {
   published: ProviderSnapshotRecord;
