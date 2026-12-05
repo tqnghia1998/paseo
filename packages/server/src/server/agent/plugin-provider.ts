@@ -402,8 +402,17 @@ class ProviderRuntime {
   async catalog(
     cwd?: string,
     signal?: AbortSignal,
+    refreshCredentials?: boolean,
   ): Promise<Extract<ProviderEvent, { type: "catalog" }>["catalog"]> {
-    const event = await this.complete({ type: "catalog", requestId: randomUUID(), cwd }, signal);
+    const event = await this.complete(
+      {
+        type: "catalog",
+        requestId: randomUUID(),
+        cwd,
+        ...(refreshCredentials ? { refreshCredentials } : {}),
+      },
+      signal,
+    );
     if (event.type !== "catalog") throw new Error("Provider returned an invalid catalog response");
     return event.catalog;
   }
@@ -1274,6 +1283,7 @@ class PluginAgentClient implements AgentClient {
     const catalog = await this.runtime.catalog(
       options.scope === "workspace" ? options.cwd : undefined,
       context?.signal,
+      options.refreshCredentials,
     );
     return {
       models: catalog.models.map((model) =>

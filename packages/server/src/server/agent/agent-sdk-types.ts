@@ -932,7 +932,11 @@ export interface AgentSession {
   } | null;
 }
 
-export type FetchCatalogOptions = { providerOptions?: ProviderOptions } & (
+export type FetchCatalogOptions = {
+  providerOptions?: ProviderOptions;
+  /** Use fresh credentials for discovery and future sessions without interrupting active ones. */
+  refreshCredentials?: boolean;
+} & (
   | {
       scope: "global";
       force: boolean;
