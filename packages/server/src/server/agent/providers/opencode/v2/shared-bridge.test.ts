@@ -70,7 +70,7 @@ test("a shared plugin binds Paseo sessions without involving unrelated sessions"
     const hooks: Array<(input: TestContext) => Promise<void>> = [];
     const refreshed: string[] = [];
     let structured = false;
-    let rpc: Record<string, (input: Binding) => Promise<unknown>> = {};
+    let rpc: Record<string, (input: Binding & { scope?: "providers" }) => Promise<unknown>> = {};
     const context = {
       options: {},
       location: { directory: home },
@@ -125,6 +125,9 @@ test("a shared plugin binds Paseo sessions without involving unrelated sessions"
     await rpc.bind({ sessionID: "paseo", ...plugin.options });
     await rpc.refresh({ sessionID: "paseo", ...plugin.options });
     expect(refreshed).toEqual(["provider", "model", "agent", "command", "skill"]);
+    refreshed.length = 0;
+    await rpc.refresh({ sessionID: "paseo", ...plugin.options, scope: "providers" });
+    expect(refreshed).toEqual(["provider", "model"]);
     await expect(
       rpc.bind({ sessionID: "paseo", ...plugin.options, token: "another-daemon" }),
     ).resolves.toEqual({ error: "OpenCode session is already bound to another Paseo bridge" });

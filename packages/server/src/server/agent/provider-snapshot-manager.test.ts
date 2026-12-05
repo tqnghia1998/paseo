@@ -163,41 +163,36 @@ async function runTestCatalogActivities(
 }
 
 describe("ProviderSnapshotManager public surface", () => {
-  test("live refresh updates model data without forcing OpenCode and requests fresh Antigravity credentials", async () => {
+  test("live refresh rediscovers every harness and requests fresh credentials without forcing restarts", async () => {
     const [cwd] = createWorkspaceDirectories(1, "live-refresh");
-    let codexModel = "old";
-    const fetchCodex = vi.fn(async (_options: FetchCatalogOptions) => ({
-      models: [{ provider: "codex", id: codexModel, label: codexModel }],
-      modes: [],
-    }));
-    const fetchOpenCode = vi.fn(async (_options: FetchCatalogOptions) => ({
-      models: [],
-      modes: [],
-    }));
+    let model = "old";
+    const builtins = ["codex", "opencode", "pi", "claude"];
+    const extraClients: Record<string, AgentClient> = {};
+    for (const provider of builtins) {
+      const fetchCatalog = vi.fn(async (_options: FetchCatalogOptions) => ({
+        models: [{ provider, id: model, label: model }],
+        modes: [],
+      }));
+      extraClients[provider] = createExtraClient(provider, {
+        isAvailable: async () => true,
+        fetchCatalog,
+      });
+    }
     const catalogRequests: Array<{ cwd?: string; refreshCredentials?: boolean }> = [];
     const manager = new ProviderSnapshotManager({
       logger: createTestLogger(),
       providerOverrides: Object.fromEntries(
-        BUILTIN_PROVIDER_IDS.filter((id) => id !== "codex" && id !== "opencode").map((id) => [
+        BUILTIN_PROVIDER_IDS.filter((id) => !builtins.includes(id)).map((id) => [
           id,
           { enabled: false },
         ]),
       ),
-      extraClients: {
-        codex: createExtraClient("codex", {
-          isAvailable: async () => true,
-          fetchCatalog: fetchCodex,
-        }),
-        opencode: createExtraClient("opencode", {
-          isAvailable: async () => true,
-          fetchCatalog: fetchOpenCode,
-        }),
-      },
+      extraClients,
     });
     manager.replacePluginProviders([
       {
-        id: "antigravity",
-        label: "Antigravity",
+        id: "third-party-harness",
+        label: "Third Party Harness",
         async connect() {
           let listener: ((event: ProviderEvent) => void) | undefined;
           return {
@@ -212,7 +207,7 @@ describe("ProviderSnapshotManager public surface", () => {
               listener?.({
                 type: "catalog",
                 requestId: input.requestId,
-                catalog: { models: [], modes: [] },
+                catalog: { models: [{ id: model, label: model }], modes: [] },
               });
             },
             onEvent(next) {
@@ -227,21 +222,29 @@ describe("ProviderSnapshotManager public surface", () => {
       },
     ]);
     try {
-      await manager.warmUpSnapshotForCwd({ cwd, providers: ["codex", "opencode", "antigravity"] });
-      codexModel = "new";
+      const providers = [...builtins, "third-party-harness"];
+      await manager.warmUpSnapshotForCwd({ cwd, providers });
+      model = "new";
       catalogRequests.length = 0;
-      fetchOpenCode.mockClear();
+      for (const client of Object.values(extraClients)) vi.mocked(client.fetchCatalog).mockClear();
 
       await manager.refreshLiveSettingsSnapshot();
 
-      expect(
-        manager.getSnapshot(cwd).records.find(({ entry }) => entry.provider === "codex")?.entry
-          .models,
-      ).toMatchObject([{ id: "new" }]);
-      expect(fetchOpenCode).toHaveBeenCalled();
-      expect(fetchOpenCode.mock.calls.every(([options]) => !options.force)).toBe(true);
-      expect(catalogRequests.filter((request) => request.refreshCredentials)).toEqual([
+      const records = manager.getSnapshot(cwd).records;
+      for (const provider of providers) {
+        expect(
+          records.find(({ entry }) => entry.provider === provider)?.entry.models,
+        ).toMatchObject([{ id: "new" }]);
+      }
+      for (const client of Object.values(extraClients)) {
+        expect(client.fetchCatalog).toHaveBeenCalledWith(
+          { scope: "global", force: false, refreshCredentials: true },
+          expect.anything(),
+        );
+      }
+      expect(catalogRequests).toEqual([
         { cwd: undefined, refreshCredentials: true },
+        { cwd, refreshCredentials: true },
       ]);
     } finally {
       await manager.shutdown();
