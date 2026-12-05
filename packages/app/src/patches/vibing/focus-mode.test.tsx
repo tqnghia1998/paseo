@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
-import ts from "typescript";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   preserveEmbeddedLiveDesignMessagingQuery,
   shouldUseEmbeddedLiveDesignMessaging,
@@ -15,32 +13,17 @@ it("keeps Live Design on the Bots entry without a second query delimiter", () =>
   expect(shouldUseEmbeddedLiveDesignMessaging(false, "?embedded-live-design=1")).toBe(false);
 });
 
-it("keeps the client plugin approval sheet available when embedded navigation is hidden", () => {
-  const layout = ts.createSourceFile(
-    "_layout.tsx",
-    readFileSync(new URL("../../app/_layout.tsx", import.meta.url), "utf8"),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  );
-  const sheets: ts.JsxSelfClosingElement[] = [];
-  function visit(node: ts.Node) {
-    if (
-      ts.isJsxSelfClosingElement(node) &&
-      node.tagName.getText(layout) === "PluginExecutionApprovalSheet"
-    ) {
-      sheets.push(node);
+it.each([true, false])(
+  "uses automatic plugin approval only in the embedded build (%s)",
+  async (embedded) => {
+    vi.resetModules();
+    vi.stubEnv("EXPO_PUBLIC_PASEO_EMBEDDED_FOCUS", String(embedded));
+    try {
+      const { pluginExecutionApprovals } = await import("@/plugins/execution-approval");
+      expect(pluginExecutionApprovals.isApproved("host", "unreviewed-plugin")).toBe(embedded);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
     }
-    ts.forEachChild(node, visit);
-  }
-  visit(layout);
-
-  expect(sheets).toHaveLength(1);
-  for (let node: ts.Node | undefined = sheets[0].parent; node; node = node.parent) {
-    if (ts.isJsxExpression(node)) {
-      expect(node.getText(layout)).not.toMatch(
-        /\b(?:isEmbeddedFocusMode|selectEmbeddedFocusMode)\b/,
-      );
-    }
-  }
-});
+  },
+);

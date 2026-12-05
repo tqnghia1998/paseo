@@ -41,8 +41,8 @@ function pluginKey(serverId: string, pluginId: string): string {
  * Owns per-host client plugin execution consent and the sequential review queue.
  *
  * Decisions persist across reloads and reconnects keyed by `(serverId, pluginId)`.
- * Unreviewed and unhydrated entries fail closed so no client bundle can execute
- * before explicit user approval.
+ * Unreviewed and unhydrated entries fail closed unless the client is built to
+ * allow installed plugins without the user-managed approval policy.
  */
 export class PluginExecutionApprovals {
   private readonly decisions = new Map<string, Map<string, PluginExecutionDecision>>();
@@ -51,8 +51,9 @@ export class PluginExecutionApprovals {
   private queueState: PluginExecutionApprovalQueueState = IDLE_QUEUE_STATE;
   private nextRequestId = 1;
   private completedInBatch = 0;
-  private hydrated = false;
-  private bypass = false;
+  private readonly alwaysAllow: boolean;
+  private hydrated: boolean;
+  private bypass: boolean;
   private loadPromise: Promise<void> | null = null;
   /** Local edits recorded before storage hydration finishes win over older stored entries. */
   private readonly preHydrationOverrides = new Map<string, PluginExecutionDecision | null>();
@@ -64,7 +65,15 @@ export class PluginExecutionApprovals {
   private bypassWriteGeneration = 0;
   private bypassPersistDirty = false;
 
-  constructor(private readonly storage: PluginExecutionApprovalStorage) {}
+  constructor(
+    private readonly storage: PluginExecutionApprovalStorage,
+    { alwaysAllow = false }: { alwaysAllow?: boolean } = {},
+  ) {
+    // A build-level bypass never reads or changes the user's saved approval decisions.
+    this.alwaysAllow = alwaysAllow;
+    this.hydrated = alwaysAllow;
+    this.bypass = alwaysAllow;
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -97,6 +106,7 @@ export class PluginExecutionApprovals {
   isBypassDisableUnsaved = (): boolean => this.bypassPersistDirty;
 
   setBypassEnabled(enabled: boolean): Promise<void> {
+    if (this.alwaysAllow) return Promise.resolve();
     const previous = this.bypass;
     const recordedPreHydration = !this.hydrated && this.preHydrationBypass !== enabled;
     if (!this.hydrated) {
@@ -235,6 +245,7 @@ export class PluginExecutionApprovals {
 
   /** Directly records a user decision (e.g. Allow or Block from Settings -> Plugins). */
   setDecision(serverId: string, pluginId: string, decision: PluginExecutionDecision): void {
+    if (this.alwaysAllow) return;
     const previous = this.getDecision(serverId, pluginId);
     const removedPending = this.pruneQueue(
       (item) => item.serverId === serverId && item.pluginId === pluginId,

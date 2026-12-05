@@ -366,7 +366,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
           </DropdownMenu>
         </View>
         {isNative ? null : <ShowSetupAgainRow />}
-        <PluginExecutionBypassRow />
+        {!isEmbeddedFocusMode && <PluginExecutionBypassRow />}
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
       </SettingsCard>
     </SettingsSection>

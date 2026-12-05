@@ -156,17 +156,9 @@ import { PluginCatalogSync } from "@/plugins";
 import { NotificationOpenRouter } from "@/notification-open/react";
 import { ensureOsNotificationPermission } from "@/utils/os-notifications";
 import { EmbeddedAgentActivityBridge } from "@/patches/vibing/agent-activity";
-import {
-  isEmbeddedChiefView,
-  isEmbeddedFocusMode,
-  isEmbeddedMockPickerView,
-  selectEmbeddedFocusMode,
-} from "@/patches/vibing/focus-mode";
+import { isEmbeddedFocusMode, selectEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 
 polyfillCrypto();
-
-// Bots and Tasks need a way to approve the client plugins that render them.
-const showPluginExecutionApproval = !isEmbeddedChiefView && !isEmbeddedMockPickerView;
 
 export interface HostRuntimeBootstrapState {
   splashError: string | null;
@@ -587,14 +579,13 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
         <CommandCenter />
-        {selectEmbeddedFocusMode(
-          null,
+        {!isEmbeddedFocusMode && (
           <>
             <WorkspaceSwitcherHud />
             <ExternalProtocolPromptSheet />
-          </>,
+            <PluginExecutionApprovalSheet />
+          </>
         )}
-        {showPluginExecutionApproval && <PluginExecutionApprovalSheet />}
         <ProviderSettingsHost />
         <KeyboardShortcutsDialog />
         <AppDiagnosticHost />
