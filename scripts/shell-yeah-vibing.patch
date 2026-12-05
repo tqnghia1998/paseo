@@ -1,15 +1,52 @@
 diff --git a/shell-yeah/client/run-window.tsx b/shell-yeah/client/run-window.tsx
-index 705d513..6aa6aaa 100644
+index 705d513..10550e8 100644
 --- a/shell-yeah/client/run-window.tsx
 +++ b/shell-yeah/client/run-window.tsx
 @@ -1,6 +1,6 @@
  import { useAgent, useRpc, type PluginButtonContentProps } from "@getpaseo/plugin/client";
- import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+-import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 -import React, { useEffect, useMemo, useRef, useState } from "react";
++import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 +import { useEffect, useMemo, useRef, useState } from "react";
  import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
  import { LIMITS } from "../shared/limits.ts";
  import { start, suggest } from "../shared/rpc.ts";
+@@ -9,9 +9,9 @@ import { capitalize } from "../shared/view.ts";
+ import { isLight, makePalette, withAlpha, type ThemeColors } from "./palette.ts";
+ import { Button, Spinner, codeSurface, mono } from "./ui.tsx";
+ 
+-// Paseo caps a pop-up at 420 px and pads it by 12 on each side; on a desktop the window
+-// takes all of it, so a long command has room. The box grows to 10 rows, then scrolls.
+-const WINDOW_CONTENT_WIDTH = 396;
++// The host caps the raw popover at 420 px. Include the content inset in that width.
++const WINDOW_WIDTH = 420;
++const WINDOW_INSET = 12;
+ const MAX_BOX_ROWS = 10;
+ // A monospace character's width, as a share of the font size (SF Mono, Menlo).
+ const MONO_ADVANCE = 0.602;
+@@ -81,7 +81,12 @@ function AgentRunWindow({ agentId, colors, compact, close }: { agentId: string;
+   const columns = boxWidth > 0 ? Math.max(10, Math.floor(boxWidth / (type.fontSize * MONO_ADVANCE))) : Infinity;
+   const lines = Math.min(MAX_BOX_ROWS, wrappedLines(text, columns));
+   return (
+-    <View style={{ gap: 16, width: compact ? undefined : WINDOW_CONTENT_WIDTH }}>
++    <ScrollView
++      testID="shell-yeah-run-window"
++      style={{ flexShrink: 1, maxWidth: "100%", width: compact ? undefined : WINDOW_WIDTH }}
++      contentContainerStyle={{ gap: 16, padding: WINDOW_INSET }}
++      keyboardShouldPersistTaps="handled"
++    >
+       <View style={{ gap: 8 }}>
+         <View
+           style={{
+@@ -154,7 +159,7 @@ function AgentRunWindow({ agentId, colors, compact, close }: { agentId: string;
+           }}
+         />
+       </View>
+-    </View>
++    </ScrollView>
+   );
+ }
+ 
 diff --git a/shell-yeah/server/runs.test.ts b/shell-yeah/server/runs.test.ts
 index 23d6fc4..4d2ce8d 100644
 --- a/shell-yeah/server/runs.test.ts

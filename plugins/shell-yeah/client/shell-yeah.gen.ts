@@ -2152,11 +2152,12 @@ function Enter({
 
 // client/run-window.tsx
 import { useAgent as useAgent2, useRpc as useRpc2 } from "@getpaseo/plugin/client";
-import { Icon as Icon4, TextInput as TextInput3, useToast as useToast2 } from "@getpaseo/plugin/client/ui";
+import { Icon as Icon4, ScrollView as ScrollView2, TextInput as TextInput3, useToast as useToast2 } from "@getpaseo/plugin/client/ui";
 import { useEffect as useEffect5, useMemo as useMemo2, useRef as useRef4, useState as useState5 } from "react";
 import { Pressable as Pressable4, Text as Text5, View as View5 } from "react-native";
 import { jsx as jsx5, jsxs as jsxs5 } from "react/jsx-runtime";
-var WINDOW_CONTENT_WIDTH = 396;
+var WINDOW_WIDTH = 420;
+var WINDOW_INSET = 12;
 var MAX_BOX_ROWS = 10;
 var MONO_ADVANCE = 0.602;
 function RunWindow(props) {
@@ -2210,89 +2211,98 @@ function AgentRunWindow({ agentId: agentId2, colors, compact, close }) {
   const type = compact ? { fontSize: 16, lineHeight: 22 } : { fontSize: 12, lineHeight: 18 };
   const columns = boxWidth > 0 ? Math.max(10, Math.floor(boxWidth / (type.fontSize * MONO_ADVANCE))) : Infinity;
   const lines = Math.min(MAX_BOX_ROWS, wrappedLines(text, columns));
-  return /* @__PURE__ */ jsxs5(View5, { style: { gap: 16, width: compact ? void 0 : WINDOW_CONTENT_WIDTH }, children: [
-    /* @__PURE__ */ jsxs5(View5, { style: { gap: 8 }, children: [
-      /* @__PURE__ */ jsx5(
-        View5,
-        {
-          style: {
-            borderRadius: 6,
-            backgroundColor: palette.well,
-            borderWidth: 1,
-            borderColor: focused ? colors.accent : withAlpha(colors.border, 0.6),
-            paddingHorizontal: 10,
-            paddingVertical: compact ? 8 : 7
-          },
-          ...codeSurface(),
-          children: /* @__PURE__ */ jsx5(
-            TextInput3,
+  return /* @__PURE__ */ jsxs5(
+    ScrollView2,
+    {
+      testID: "shell-yeah-run-window",
+      style: { flexShrink: 1, maxWidth: "100%", width: compact ? void 0 : WINDOW_WIDTH },
+      contentContainerStyle: { gap: 16, padding: WINDOW_INSET },
+      keyboardShouldPersistTaps: "handled",
+      children: [
+        /* @__PURE__ */ jsxs5(View5, { style: { gap: 8 }, children: [
+          /* @__PURE__ */ jsx5(
+            View5,
             {
-              ref: box,
-              onLayout: (event) => setBoxWidth(event.nativeEvent.layout.width),
-              value: text,
-              onChangeText: setText,
-              onFocus: () => setFocused(true),
-              onBlur: () => setFocused(false),
-              onKeyPress: (event) => {
-                const key = event.nativeEvent;
-                if (key.key === "Enter" && !key.shiftKey) {
-                  event.preventDefault();
-                  void run(text);
-                }
+              style: {
+                borderRadius: 6,
+                backgroundColor: palette.well,
+                borderWidth: 1,
+                borderColor: focused ? colors.accent : withAlpha(colors.border, 0.6),
+                paddingHorizontal: 10,
+                paddingVertical: compact ? 8 : 7
               },
-              multiline: true,
-              autoCapitalize: "none",
-              autoCorrect: false,
-              autoComplete: "off",
-              spellCheck: false,
-              maxLength: LIMITS.commandChars,
-              placeholder: "Paste or type a command",
-              placeholderTextColor: colors.foregroundMuted,
-              accessibilityLabel: "Command to run",
-              style: { height: lines * type.lineHeight, padding: 0, fontFamily: mono(), ...type, color: colors.foreground, outlineWidth: 0 }
+              ...codeSurface(),
+              children: /* @__PURE__ */ jsx5(
+                TextInput3,
+                {
+                  ref: box,
+                  onLayout: (event) => setBoxWidth(event.nativeEvent.layout.width),
+                  value: text,
+                  onChangeText: setText,
+                  onFocus: () => setFocused(true),
+                  onBlur: () => setFocused(false),
+                  onKeyPress: (event) => {
+                    const key = event.nativeEvent;
+                    if (key.key === "Enter" && !key.shiftKey) {
+                      event.preventDefault();
+                      void run(text);
+                    }
+                  },
+                  multiline: true,
+                  autoCapitalize: "none",
+                  autoCorrect: false,
+                  autoComplete: "off",
+                  spellCheck: false,
+                  maxLength: LIMITS.commandChars,
+                  placeholder: "Paste or type a command",
+                  placeholderTextColor: colors.foregroundMuted,
+                  accessibilityLabel: "Command to run",
+                  style: { height: lines * type.lineHeight, padding: 0, fontFamily: mono(), ...type, color: colors.foreground, outlineWidth: 0 }
+                }
+              )
+            }
+          ),
+          /* @__PURE__ */ jsxs5(View5, { style: { flexDirection: "row", alignItems: "center", gap: 8 }, children: [
+            /* @__PURE__ */ jsxs5(View5, { style: { flexDirection: "row", alignItems: "center", gap: 4, flex: 1, minWidth: 0 }, children: [
+              /* @__PURE__ */ jsx5(Icon4, { name: "Folder", size: 12, color: colors.foregroundMuted }),
+              /* @__PURE__ */ jsx5(Text5, { numberOfLines: 1, style: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, flexShrink: 1 }, children: cwd ? `Runs in ${basename(cwd)}` : "Finding the agent's folder\u2026" })
+            ] }),
+            /* @__PURE__ */ jsx5(
+              Button,
+              {
+                icon: "Play",
+                label: "Run",
+                tone: "primary",
+                onPress: () => void run(text),
+                busy: running === text.trim() && running !== null,
+                disabled: !text.trim() || !cwd,
+                compact,
+                colors,
+                accessibilityLabel: "Run this command"
+              }
+            )
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxs5(View5, { style: { gap: 4 }, children: [
+          /* @__PURE__ */ jsx5(Text5, { style: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "500" }, children: "From the agent's last reply" }),
+          /* @__PURE__ */ jsx5(
+            Suggestions,
+            {
+              listing,
+              colors,
+              compact,
+              running,
+              onRun: (command) => void run(command),
+              onEdit: (command) => {
+                setText(command);
+                box.current?.focus();
+              }
             }
           )
-        }
-      ),
-      /* @__PURE__ */ jsxs5(View5, { style: { flexDirection: "row", alignItems: "center", gap: 8 }, children: [
-        /* @__PURE__ */ jsxs5(View5, { style: { flexDirection: "row", alignItems: "center", gap: 4, flex: 1, minWidth: 0 }, children: [
-          /* @__PURE__ */ jsx5(Icon4, { name: "Folder", size: 12, color: colors.foregroundMuted }),
-          /* @__PURE__ */ jsx5(Text5, { numberOfLines: 1, style: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, flexShrink: 1 }, children: cwd ? `Runs in ${basename(cwd)}` : "Finding the agent's folder\u2026" })
-        ] }),
-        /* @__PURE__ */ jsx5(
-          Button,
-          {
-            icon: "Play",
-            label: "Run",
-            tone: "primary",
-            onPress: () => void run(text),
-            busy: running === text.trim() && running !== null,
-            disabled: !text.trim() || !cwd,
-            compact,
-            colors,
-            accessibilityLabel: "Run this command"
-          }
-        )
-      ] })
-    ] }),
-    /* @__PURE__ */ jsxs5(View5, { style: { gap: 4 }, children: [
-      /* @__PURE__ */ jsx5(Text5, { style: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "500" }, children: "From the agent's last reply" }),
-      /* @__PURE__ */ jsx5(
-        Suggestions,
-        {
-          listing,
-          colors,
-          compact,
-          running,
-          onRun: (command) => void run(command),
-          onEdit: (command) => {
-            setText(command);
-            box.current?.focus();
-          }
-        }
-      )
-    ] })
-  ] });
+        ] })
+      ]
+    }
+  );
 }
 function Suggestions({
   listing,

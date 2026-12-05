@@ -71919,7 +71919,6 @@ import { useToast as useToast17 } from "@getpaseo/plugin/client/ui";
 // client/timeline-level-menu.tsx
 import { View as View141 } from "react-native";
 import { Fragment as Fragment57, jsx as jsx158, jsxs as jsxs115 } from "react/jsx-runtime";
-var HOST_POPOVER_INSET = 12;
 var TOUCH_ROW = 44;
 function TimelineLevelMenu(props) {
   return /* @__PURE__ */ jsx158(TasksTypography, { theme: props.theme, children: /* @__PURE__ */ jsx158(LevelMenu, { ...props }) });
@@ -71979,8 +71978,8 @@ function LevelMenu(props) {
     /* @__PURE__ */ jsx158(View141, { testID: "chat-switch-divider", children: /* @__PURE__ */ jsx158(MenuSeparator, { color: border }) })
   ] }) : null;
   return (
-    // Wide, the host's popover pads its content; the rows keep the plugin menu's own inset instead.
-    /* @__PURE__ */ jsxs115(View141, { testID: "timeline-level-menu", style: compact2 ? void 0 : { margin: -HOST_POPOVER_INSET, paddingVertical: MENU.padV }, children: [
+    // The host provides a raw surface. The menu rows and title already own their horizontal insets.
+    /* @__PURE__ */ jsxs115(View141, { testID: "timeline-level-menu", style: { paddingVertical: MENU.padV }, children: [
       levelRows,
       chatRow,
       settings
