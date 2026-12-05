@@ -281,6 +281,11 @@ agents keep their existing completion and parent-owned recovery contracts.
 
 ## Plugin boundary
 
+Keep the upstream client plugin approval sheet available in embedded Bots (including
+Live Design Agent) and Tasks. Hiding app-wide navigation must not hide this prompt:
+without approval, the client cannot render the plugins that supply those views.
+Chief and the Mock System model picker do not display plugin surfaces and keep the sheet hidden.
+
 Keep `useRevealedText` in the plugin UI exports: vendored Bots and
 Generative UI use the hook for custom Markdown and reasoning renderers. A runtime
 refresh must preserve it for already-installed plugin bundles too.
