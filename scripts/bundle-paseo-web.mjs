@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { execSync } from "node:child_process";
@@ -148,6 +149,15 @@ const __dirname = __dirnameFn(__filename);
     "sherpa-onnx-node",
   ],
 });
+
+// The inlined Photon loader reads its WASM from the flattened daemon's directory.
+const serverRequire = createRequire(path.join(ROOT_DIR, "packages/server/package.json"));
+const photonDirectory = path.dirname(serverRequire.resolve("@silvia-odwyer/photon-node"));
+fs.copyFileSync(
+  path.join(photonDirectory, "photon_rs_bg.wasm"),
+  path.join(DEST_DIR, "photon_rs_bg.wasm"),
+);
+fs.copyFileSync(path.join(photonDirectory, "LICENSE.md"), path.join(DEST_DIR, "photon-LICENSE.md"));
 
 // The upstream worker is self-contained and is copied into each home's private runtime.
 const terminalWorkerDest = path.join(DEST_DIR, "terminal-worker");

@@ -59,6 +59,7 @@ not in the environment inherited by providers, external commands, or terminals.
 - `compiler-worker.js` — Plugin compilation isolate used by daemon and plugin workers
 - `package.json` — Packaged daemon name/version and ESM metadata
 - `server.mjs` — Standalone bundled daemon
+- `photon_rs_bg.wasm` and `photon-LICENSE.md` — Photon image-resizing runtime and license, copied from the daemon's installed `@silvia-odwyer/photon-node` dependency. The decoder loads the WASM beside `server.mjs` when a photo needs resizing.
 - `terminal-worker/` — Upstream's self-contained `terminal-worker.mjs` and `shell-integration/`
 - `worker-process.js` — Local speech worker
 - `web-ui/` — Static web client bundle (raw assets only; `.br`/`.gz` precompressed copies are omitted for loopback serving)
