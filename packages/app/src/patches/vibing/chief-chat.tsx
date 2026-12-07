@@ -19,9 +19,6 @@ const styles = StyleSheet.create({
 const ignoreSelectChat = () => undefined;
 const rejectStart = () => Promise.reject(new Error("Chief cannot start new conversations."));
 
-// Take Escape ahead of the composer (100/200) so hiding Chief leaves its turn running.
-// The keyboard source still gives foreground overlays first refusal.
-
 function ChiefNotice({ text }: { text: string }) {
   return (
     <View style={styles.notice}>
@@ -73,7 +70,7 @@ function ChiefNativeChat({
   active: boolean;
   handshake: ChiefHandshake;
 }) {
-  // Not a document listener: react-native-web's TextInput stops keydown propagation.
+  // The composer declines Escape in Chief so closing the popup leaves its turn running.
   useActionHandler("paseo/agent.interrupt", () => handshake.requestClose(), { enabled: active });
   return (
     <View style={styles.root}>

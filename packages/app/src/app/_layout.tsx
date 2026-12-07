@@ -402,7 +402,6 @@ function ProjectSetupHosts() {
       <HostChooserModal />
       <HostConfirmationSheet />
       <WorkspaceSetupDialog />
-      <PluginShortcuts plugins={pluginRegistry} />
     </>
   );
 }
