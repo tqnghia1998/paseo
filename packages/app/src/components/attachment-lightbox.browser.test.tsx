@@ -147,11 +147,13 @@ describe("AttachmentLightbox opening in the browser", () => {
 
     const renderMessage = (showThumbnail: boolean) =>
       root.render(
-        <SafeAreaProvider>
-          <WindowLayoutProvider>
-            <ImageMessage showThumbnail={showThumbnail} />
-          </WindowLayoutProvider>
-        </SafeAreaProvider>,
+        <CoreRegistriesProvider>
+          <SafeAreaProvider>
+            <WindowLayoutProvider>
+              <ImageMessage showThumbnail={showThumbnail} />
+            </WindowLayoutProvider>
+          </SafeAreaProvider>
+        </CoreRegistriesProvider>,
       );
     await act(async () => renderMessage(true));
     const thumbnail = container.querySelector<HTMLElement>('[data-testid="sent-image-thumbnail"]');
