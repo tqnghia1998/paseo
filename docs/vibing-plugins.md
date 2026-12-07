@@ -14,7 +14,7 @@ is the per-plugin reference and the upgrade procedure.
 | Codex usage (`codex-usage-source`)                | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, in place (`052e4718d`)                |
 | AIS Switch usage (`ais-switch-usage-source`)      | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
 | Space App Vibing theme (`space-app-vibing-theme`) | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
-| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `fc30d41`                      | 1.8.1         | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
+| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `e98d089`                      | 1.8.2         | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
 | Generative UI (`genui`)                           | [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) `cd50b2a`                  | 0.3.3         | Community install          | Yes: `scripts/genui-vibing.patch`          |
 | Shell Yeah (`shell-yeah`)                         | [stevecastaneda/paseo-plugins](https://github.com/stevecastaneda/paseo-plugins) `shell-yeah` `0be1916` | 1.5.0         | Community install          | Cleanup: `scripts/shell-yeah-vibing.patch` |
 | Reply follow-ups (`reply-followups`)              | Fork-owned                                                                                             | —             | Community install          | Fork-owned                                 |
@@ -43,6 +43,8 @@ The pins live in `scripts/vendor-community-plugins.mjs`, which fetches each sour
 patch, inlines reviewed npm dependencies from the public registry, and writes the generated
 bundles, manifest, licenses and an attribution README into `plugins/<id>/`. Never edit those
 generated files by hand.
+
+Better Paseo vendoring builds its syntax-highlighting worker offline and ships the worker’s dependency and grammar notices.
 
 A patch change does nothing until its plugin is regenerated (`node scripts/vendor-community-plugins.mjs
 <id>`) and the host bundle is rebuilt. This matters most for the Bots patch: the daemon's Chief broker

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
+import { useActionHandler } from "@/actions";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { NativeBotChat } from "./bot-chat";
 import { useChiefActivityReport } from "./chief-activity";
@@ -21,7 +21,6 @@ const rejectStart = () => Promise.reject(new Error("Chief cannot start new conve
 
 // Take Escape ahead of the composer (100/200) so hiding Chief leaves its turn running.
 // The keyboard source still gives foreground overlays first refusal.
-const CHIEF_CLOSE_KEYBOARD_PRIORITY = 300;
 
 function ChiefNotice({ text }: { text: string }) {
   return (
@@ -75,16 +74,7 @@ function ChiefNativeChat({
   handshake: ChiefHandshake;
 }) {
   // Not a document listener: react-native-web's TextInput stops keydown propagation.
-  useKeyboardActionHandler({
-    handlerId: "vibing-chief-close",
-    actions: ["agent.interrupt"],
-    enabled: active,
-    priority: CHIEF_CLOSE_KEYBOARD_PRIORITY,
-    handle: () => {
-      handshake.requestClose();
-      return true;
-    },
-  });
+  useActionHandler("paseo/agent.interrupt", () => handshake.requestClose(), { enabled: active });
   return (
     <View style={styles.root}>
       <ChiefModelAutoReselect

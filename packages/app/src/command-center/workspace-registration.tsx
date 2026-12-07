@@ -33,6 +33,8 @@ import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-ac
 import { useToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
+import { useEmbeddedWorkspace } from "@/patches/vibing/workspace-boundary";
 import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-store-hooks";
 import {
   collectAllTabs,
@@ -363,7 +365,22 @@ export function useWorkspaceCommandCenterActions(): void {
   });
 }
 
-export function CommandCenterWorkspaceActions() {
+function StandaloneWorkspaceActions() {
   useWorkspaceCommandCenterActions();
   return null;
+}
+
+function EmbeddedWorkspaceFileSearch() {
+  const bound = useEmbeddedWorkspace();
+  const bindings = useKeybindings();
+  const keys = useMemo(
+    () => displayKeysFor(bindings, "paseo/command-center.files", getDisplayPlatform()) ?? undefined,
+    [bindings],
+  );
+  useWorkspaceFileSearchAction(bound?.serverId ?? null, bound?.workspaceId ?? null, keys);
+  return null;
+}
+
+export function CommandCenterWorkspaceActions() {
+  return isEmbeddedFocusMode ? <EmbeddedWorkspaceFileSearch /> : <StandaloneWorkspaceActions />;
 }

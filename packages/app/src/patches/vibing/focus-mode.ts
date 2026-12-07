@@ -68,21 +68,21 @@ export function selectEmbeddedFocusMode<T>(embedded: T, standard: T): T {
 
 // Bots owns conversation navigation. Keep only global appearance/settings and chat actions.
 export function isEmbeddedShortcutAllowed(action: string): boolean {
-  // Chief navigates nowhere: no command center, settings or theme changes.
-  if (isEmbeddedChiefView || isEmbeddedMockPickerView)
-    return action === "message-input.action" || action === "agent.interrupt";
-  if (isEmbeddedTasksView)
-    return ["theme.cycle", "settings.toggle", "shortcuts.dialog.toggle"].includes(action);
+  if (!isEmbeddedFocusMode) return true;
+  const composerAction =
+    action.startsWith("paseo/message-input.") || action === "paseo/agent.interrupt";
+  // Chief and the Mock picker occupy their own routes.
+  if (isEmbeddedChiefView || isEmbeddedMockPickerView) return composerAction;
+  const appAction = [
+    "paseo/theme.cycle",
+    "paseo/settings.toggle",
+    "paseo/shortcuts-dialog.toggle",
+  ].includes(action);
+  if (isEmbeddedTasksView) return appAction;
   return (
-    !isEmbeddedFocusMode ||
-    [
-      "theme.cycle",
-      "settings.toggle",
-      "command-center.toggle",
-      "command-center.files",
-      "shortcuts.dialog.toggle",
-      "message-input.action",
-      "agent.interrupt",
-    ].includes(action)
+    appAction ||
+    composerAction ||
+    action === "paseo/command-center.toggle" ||
+    action === "paseo/command-center.files"
   );
 }

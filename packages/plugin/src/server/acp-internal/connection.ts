@@ -1748,7 +1748,9 @@ class AcpRuntime {
     const attempt = { turnId, error };
     this.pendingRetirement = attempt;
     try {
-      if (this.transport.shared) {
+      if (this.transport.shared && this.transport.isClosedOrFailed()) {
+        await this.transport.close(options);
+      } else if (this.transport.shared) {
         try {
           await this.requestNativeSessionClose();
         } catch (closeError) {

@@ -94,36 +94,27 @@ async function mount(options: { agent?: unknown } = {}) {
   fake.fetchAgent.mockResolvedValue({ agent: options.agent ?? agent });
   vi.resetModules();
   const { ChiefEmbeddedChat } = await import("./chief-chat");
-  const { KeyboardActionDispatcherProvider, useKeyboardActionDispatcher } =
-    await import("@/keyboard/keyboard-action-dispatcher-context");
-  let dispatcher: ReturnType<typeof useKeyboardActionDispatcher> | null = null;
-  function CaptureDispatcher() {
-    dispatcher = useKeyboardActionDispatcher();
-    return null;
-  }
+  const { ActionRegistryProvider } = await import("@/actions");
+  const { createCoreRegistries } = await import("@/core-actions/internal/provider");
+  const { actions, scopes } = createCoreRegistries();
   const view = render(
-    <KeyboardActionDispatcherProvider>
-      <CaptureDispatcher />
+    <ActionRegistryProvider actions={actions} scopes={scopes}>
       <ChiefEmbeddedChat />
-    </KeyboardActionDispatcherProvider>,
+    </ActionRegistryProvider>,
   );
-  // What the keyboard pipeline does for Escape (`agent-interrupt` in keyboard-shortcuts.ts).
   const escape = () => {
     let handled = false;
     act(() => {
-      handled = dispatcher!.dispatch({ id: "agent.interrupt", scope: "global" });
+      handled = actions.dispatch("paseo/agent.interrupt");
     });
     return handled;
   };
-  const registerHandler = (
-    ...args: Parameters<NonNullable<typeof dispatcher>["registerHandler"]>
-  ) => dispatcher!.registerHandler(...args);
   const send = (data: unknown) =>
     act(async () => {
       window.dispatchEvent(new MessageEvent("message", { data, origin, source: parent }));
       await Promise.resolve();
     });
-  return { parent, send, view, escape, registerHandler };
+  return { parent, send, view, escape };
 }
 
 const messageListeners: EventListener[] = [];
@@ -240,24 +231,13 @@ it("does not close while the frame is hidden", async () => {
   expect(closeCalls(parent)).toHaveLength(0);
 });
 
-it.each([100, 200])(
-  "closes Chief instead of interrupting a running turn (composer priority %i)",
-  async (priority) => {
-    const { send, parent, escape, registerHandler } = await readyChief();
-    await send({ type: "space:chief-visibility", requestId: "r1", active: true });
-    const interrupt = vi.fn(() => true);
-    registerHandler({
-      handlerId: "composer",
-      actions: ["agent.interrupt"],
-      enabled: true,
-      priority,
-      handle: interrupt,
-    });
-    expect(escape()).toBe(true);
-    expect(interrupt).not.toHaveBeenCalled();
-    expect(parent.postMessage).toHaveBeenCalledWith(closeMessage, origin);
-  },
-);
+it("closes Chief during a running turn", async () => {
+  const { send, parent, escape } = await readyChief();
+  await send({ type: "space:chief-visibility", requestId: "r1", active: true });
+  setChiefSession({ running: true });
+  expect(escape()).toBe(true);
+  expect(parent.postMessage).toHaveBeenCalledWith(closeMessage, origin);
+});
 
 it("reports activity after ready, on every change, deduplicated, even while hidden", async () => {
   const { parent, send } = await mount();

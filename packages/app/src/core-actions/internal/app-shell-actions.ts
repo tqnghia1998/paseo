@@ -3,6 +3,7 @@ import { usePathname, useRouter } from "expo-router";
 import { useActionHandler, useActionRegistry } from "@/actions";
 import { getDisplayPlatform, useKeybindings } from "@/keyboard";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
+import { getEmbeddedWorkspace } from "@/patches/vibing/workspace-boundary";
 import { useSettingsCoversWorkspace } from "@/navigation/settings-presentation/covers-workspace";
 import {
   type ActiveWorkspaceSelection,
@@ -54,6 +55,7 @@ export function useAppShellActions({
       back: () => router.back(),
     },
     selectedWorkspace: () => jumpedWorkspaceRef.current ?? activeWorkspaceSelection,
+    hasEmbeddedWorkspace: () => getEmbeddedWorkspace() !== null,
     navigateToWorkspace: (target) => {
       jumpedWorkspaceRef.current = target;
       navigateToWorkspace(target);

@@ -9,7 +9,7 @@ import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import { isWeb } from "@/constants/platform";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
+import { useActionHandler } from "@/actions";
 import {
   MockPickerConfigSchema,
   parseMockPickerAddress,
@@ -206,20 +206,7 @@ export function MockPicker() {
         address.parentOrigin,
       );
   }, [address]);
-  useKeyboardActionHandler({
-    handlerId: "vibing-mock-picker-close",
-    actions: ["agent.interrupt"],
-    priority: 0,
-    enabled: Boolean(address),
-    handle: () => {
-      if (!isWeb || !address) return false;
-      window.parent.postMessage(
-        { type: "paseo:mock-picker-close", requestId: address.requestId },
-        address.parentOrigin,
-      );
-      return true;
-    },
-  });
+  useActionHandler("paseo/agent.interrupt", done, { enabled: Boolean(address) });
   if (!isWeb || !address) return <Text>Model picker unavailable.</Text>;
   if (!config) return <View style={styles.root} />;
   return <MockPickerControls config={config} change={change} done={done} />;

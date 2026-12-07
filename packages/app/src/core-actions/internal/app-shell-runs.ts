@@ -46,6 +46,7 @@ export interface AppShell {
   };
   /** The workspace navigation last selected, which can be ahead of the route. */
   selectedWorkspace(): SidebarShortcutWorkspaceTarget | null;
+  hasEmbeddedWorkspace?(): boolean;
   navigateToWorkspace(target: SidebarShortcutWorkspaceTarget): void;
   /** Returns whether there was a workspace to go back to. */
   navigateToLastWorkspace(): boolean;
@@ -107,7 +108,10 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
       store.setCommandCenterOpen(!store.commandCenterOpen);
     },
     "paseo/command-center.files": () => {
-      if (!parseHostWorkspaceRouteFromPathname(shell.pathname())) {
+      if (
+        !shell.hasEmbeddedWorkspace?.() &&
+        !parseHostWorkspaceRouteFromPathname(shell.pathname())
+      ) {
         return shell.dispatch("paseo/workspace.project.pick") ? undefined : DECLINED;
       }
       useKeyboardShortcutsStore

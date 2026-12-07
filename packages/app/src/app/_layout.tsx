@@ -395,7 +395,6 @@ function resolveChromeEnabled(override: boolean | undefined, hasDaemons: boolean
 
 // Embedded workspaces are bound to one worktree: no first-run setup, no adding projects or hosts.
 function ProjectSetupHosts() {
-  useActiveWorktreeNewAction();
   useGlobalNewWorkspaceAction();
   return (
     <>
@@ -403,6 +402,7 @@ function ProjectSetupHosts() {
       <HostChooserModal />
       <HostConfirmationSheet />
       <WorkspaceSetupDialog />
+      <PluginShortcuts plugins={pluginRegistry} />
     </>
   );
 }
@@ -540,7 +540,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const surface = (
     <View style={layoutStyles.surfaceFill}>
       {workspaceChrome}
-      <AddHostFlowHost />
+      {selectEmbeddedFocusMode(null, <AddHostFlowHost />)}
       <HostRefusalSheetHost />
       <WorkspaceArchiveShortcutHandler />
       <AppearanceStyleBoundary>
@@ -595,7 +595,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       {/* Setup changes the theme while it is open, so it stays out of the remount above. Its
           colors are CSS variables and themed props, which update in place, and setup changes no
           font size. */}
-      {!isEmbeddedFocusMode && <OnboardingHost />}
+      {selectEmbeddedFocusMode(null, <OnboardingHost />)}
     </View>
   );
 

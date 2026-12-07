@@ -1,13 +1,13 @@
 diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
-index 8a682ae1..3730ecaf 100644
+index 7ca84d33..54900161 100644
 --- a/client/components/markdown/render/local-link.tsx
 +++ b/client/components/markdown/render/local-link.tsx
 @@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
  import { useRpc } from "@getpaseo/plugin/client";
  import { useToast } from "@getpaseo/plugin/client/ui";
  import { isHtmlPath, revealPathRpc } from "../../../../shared/file-rpc";
--import { fileOpenError } from "../../../i18n/file-open-error";
-+import { fileOpenError, tryOpenInEmbeddedHost } from "../../../i18n/file-open-error";
+-import { copyOpenerFallback, fileOpenError } from "../../../i18n/file-open-error";
++import { copyOpenerFallback, fileOpenError, tryOpenInEmbeddedHost } from "../../../i18n/file-open-error";
  import { ProseSpan } from "../../../ui/prose-text";
  import { resolveLocalLink } from "./local-path";
  import { PathContext } from "../../../ui/path-text";
@@ -20,18 +20,18 @@ index 8a682ae1..3730ecaf 100644
              .then((result) => {
                if (result.errorKind === "missing") return copyLabel();
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index 702d0455..68d64147 100644
+index 7701c70c..483723dc 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
-@@ -22,6 +22,7 @@ import { TYPE } from "../ui/tokens/typography";
- import { getEnhancerPreferences, useEnhancerPreferences } from "../preferences";
- import { resolveLanguage } from "../i18n/settings-strings";
+@@ -28,6 +28,7 @@ import { resolveLanguage } from "../i18n/settings-strings";
  import { NoComposerContext } from "../ui/chat-composer";
+ import { useInputCapabilities } from "../ui/use-input-capabilities";
+ import { KEY_OWNER } from "../ui/key-owner";
 +import { tryOpenInEmbeddedHost } from "../i18n/file-open-error";
  
  export { isMarkdownPath, previewsAsText };
  
-@@ -169,12 +170,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -292,12 +293,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    if (knownPath !== undefined && !textPreviewPath(knownPath, cwd)) return null;
    return (target, onMissing, onUnreadable) => {
      if (sidebar && /\.xcresult[\\/]?$/i.test(target)) {
@@ -47,12 +47,12 @@ index 702d0455..68d64147 100644
      if (sidebar) {
        const path = resolveLocalLink(absolutePath, cwd);
 diff --git a/client/i18n/file-open-error.ts b/client/i18n/file-open-error.ts
-index 50a42d10..c4db84fb 100644
+index cedb81c0..0c6e82bf 100644
 --- a/client/i18n/file-open-error.ts
 +++ b/client/i18n/file-open-error.ts
-@@ -5,6 +5,41 @@ import { MISSING_PREFIX, type FileOpenErrorKind } from "../../shared/file-rpc";
- 
- type RevealResult = { error: string | null; errorKind?: FileOpenErrorKind; errorApp?: FileOpenApp; errorCode?: "system_opener_unavailable" };
+@@ -47,6 +47,41 @@ export function copyOpenerFallback(
+   return true;
+ }
  
 +export function tryOpenInEmbeddedHost(
 +  cwd: string,
@@ -91,8 +91,8 @@ index 50a42d10..c4db84fb 100644
 +
  /**
   * A path press: opens or reveals the path on the host with the current file
-  * open setting, and shows any failure in a toast.
-@@ -16,7 +51,9 @@ export function revealWithSetting(
+  * open setting, and shows any failure in a toast. A host with no system
+@@ -59,7 +94,9 @@ export function revealWithSetting(
    path: string,
    onMissing?: () => void,
  ): void {
@@ -102,20 +102,7 @@ index 50a42d10..c4db84fb 100644
 +  void revealPath({ cwd, path, expectedApp })
      .then((result) => {
        if (result.errorKind === "missing" && onMissing) return onMissing();
-       if (result.error) toast.error(fileOpenError(result));
-diff --git a/client/preferences.ts b/client/preferences.ts
-index 1c476453..c2a71260 100644
---- a/client/preferences.ts
-+++ b/client/preferences.ts
-@@ -254,7 +254,7 @@ export const DEFAULT_PREFERENCES: Readonly<EnhancerPreferences> = {
-   enhancedUserBubble: false,
-   selectionActions: true,
-   assistantMarkdown: true,
--  liveUiReplies: false,
-+  liveUiReplies: true,
-   passThroughTools: "",
-   googleFavicons: false,
-   linkTitles: true,
+       if (result.error && !copyOpenerFallback(result, cwd, path, toast)) toast.error(fileOpenError(result));
 diff --git a/client/tasks/board/board-screen.tsx b/client/tasks/board/board-screen.tsx
 index 87c25951..adf09457 100644
 --- a/client/tasks/board/board-screen.tsx
@@ -151,7 +138,7 @@ index 87c25951..adf09457 100644
      <TasksTypography theme={props.theme}>
        <View {...pluginRoot} style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
 diff --git a/client/tasks/board/desktop-board.tsx b/client/tasks/board/desktop-board.tsx
-index 0a784b5c..e5af8910 100644
+index cfb11ccf..1b652282 100644
 --- a/client/tasks/board/desktop-board.tsx
 +++ b/client/tasks/board/desktop-board.tsx
 @@ -24,7 +24,7 @@ import { buildFilterOptions } from "./filter-options";
@@ -160,10 +147,10 @@ index 0a784b5c..e5af8910 100644
  import { menuChrome } from "../../ui/menu/menu-model";
 -import { DetailsSidebar } from "./details-sidebar";
 +import { DetailsSidebar, type TasksSidebarBotChatSlotProps } from "./details-sidebar";
+ import { SidebarFileBleed } from "../../details/file-preview";
  import { BoardTips } from "../cards/card-hints";
  import { LaneMotionLayer, LaneMotionProvider, scrollNode, useLaneCovered, useLaneMotion, useLaneTarget } from "./lane-motion";
- import { laneChurn } from "./lane-motion-plan";
-@@ -42,6 +42,7 @@ import {
+@@ -43,6 +43,7 @@ import {
    sheetHeight,
    sidebarMode,
    sidebarWidth,
@@ -171,7 +158,7 @@ index 0a784b5c..e5af8910 100644
    writeSidebarPreference,
    type SheetDetent,
    type SidebarMode,
-@@ -80,6 +81,11 @@ function isTyping(active: HTMLElement | null): boolean {
+@@ -83,6 +84,11 @@ function isTyping(active: HTMLElement | null): boolean {
    return !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
  }
  
@@ -183,7 +170,7 @@ index 0a784b5c..e5af8910 100644
  /** The band an overlay scrollbar (macOS's, the board row's thin one) covers at a scroller's edge. */
  const OVERLAY_SCROLLBAR = 16;
  
-@@ -112,7 +118,7 @@ function claimKeys(rootRef: RefObject<View | null>, clearFocus: () => void, acti
+@@ -115,7 +121,7 @@ function claimKeys(rootRef: RefObject<View | null>, clearFocus: () => void, acti
        if (typeof document === "undefined") return;
        const root = rootRef.current as unknown as HTMLElement | null;
        const target = event.target as HTMLElement | null;
@@ -192,7 +179,7 @@ index 0a784b5c..e5af8910 100644
        const active = document.activeElement as HTMLElement | null;
        if (active && root.contains(active)) return;
        focusTaskBoard(root);
-@@ -146,6 +152,7 @@ export function DesktopBoard(props: {
+@@ -149,6 +155,7 @@ export function DesktopBoard(props: {
    board: BoardController;
    rootRef: RefObject<View | null>;
    handlers: RefObject<BoardLayoutHandlers | null>;
@@ -200,7 +187,7 @@ index 0a784b5c..e5af8910 100644
  }) {
    const { screen, rootRef } = props;
    const [filtersOpen, setFiltersOpen] = useState(false);
-@@ -281,9 +288,13 @@ export function DesktopBoard(props: {
+@@ -284,9 +291,13 @@ export function DesktopBoard(props: {
    // The lanes read it from here: a new room once the sheet is in, out or at another height drew every lane again (50-95 ms on an Android foldable).
    const [laneRoom] = useState(createLaneRoom);
    useLayoutEffect(() => laneRoom.set(sheetRoom), [laneRoom, sheetRoom]);
@@ -215,7 +202,7 @@ index 0a784b5c..e5af8910 100644
    const lanesWidth = Math.max(0, boardWidth - (inline ? panelWidth + SIDEBAR.gap : 0));
    const laneSizing = touch ? "stable" : "fit";
    const laneWidth = boardLaneLayout(boardWidth, laneOrder, collapsed, board.laneWidth, lanesWidth, laneSizing).laneWidth;
-@@ -332,9 +343,9 @@ export function DesktopBoard(props: {
+@@ -335,9 +346,9 @@ export function DesktopBoard(props: {
      if (selectedGone) dispatch({ type: "clear" });
    }, [selectedGone]);
  
@@ -228,7 +215,7 @@ index 0a784b5c..e5af8910 100644
    const sheetMode = mode === "sheet";
    const sheetModeRef = useRef(sheetMode);
    sheetModeRef.current = sheetMode;
-@@ -354,8 +365,8 @@ export function DesktopBoard(props: {
+@@ -357,8 +368,8 @@ export function DesktopBoard(props: {
    // not the sidebar's (`boardLaneLayout`).
    const dragViewRef = useRef<(width: number) => string>(() => "");
    dragViewRef.current = (width: number) => {
@@ -239,7 +226,7 @@ index 0a784b5c..e5af8910 100644
      const lanes = boardLaneLayout(boardWidth, archivedSwitch.drawn, collapsedState, board.laneWidth, viewport, laneSizing);
      return `${lanes.scroll}${lanesInView(laneOrder, collapsed, lanes.laneWidth, rowScrollX.current, viewport)}`;
    };
-@@ -375,8 +386,8 @@ export function DesktopBoard(props: {
+@@ -378,8 +389,8 @@ export function DesktopBoard(props: {
      floatingView.current = view;
      setFloatingDragWidth(width);
    }, []);
@@ -250,7 +237,7 @@ index 0a784b5c..e5af8910 100644
    // The view the board last drew for the dragged width.
    const dragView = useRef<string | null>(null);
    // `drawn`: the column already took the width on the page. The board then
-@@ -394,25 +405,33 @@ export function DesktopBoard(props: {
+@@ -397,25 +408,33 @@ export function DesktopBoard(props: {
    }, []);
    const highlightedLane = board.highlighted ? findCard(lanes, board.highlighted)?.lane ?? null : null;
  
@@ -297,7 +284,7 @@ index 0a784b5c..e5af8910 100644
  
    // A stat in the sidebar: its lane opens if folded, scrolls into view if it
    // is not all in view (beside the inline sidebar, or out from under a
-@@ -457,25 +476,45 @@ export function DesktopBoard(props: {
+@@ -460,25 +479,45 @@ export function DesktopBoard(props: {
    };
  
    // A click, tap or keyboard preview puts a card in the sidebar.
@@ -349,7 +336,7 @@ index 0a784b5c..e5af8910 100644
    const callbacks = useMemo<CardCallbacks>(() => ({ ...board.callbacks, onSelect: showCard }), [board.callbacks, showCard]);
  
    // A click or tap on the lanes that no card, button or list takes: the lanes'
-@@ -521,7 +560,7 @@ export function DesktopBoard(props: {
+@@ -524,7 +563,7 @@ export function DesktopBoard(props: {
        const active = document.activeElement as HTMLElement | null;
        if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
        if (active && active !== document.body && root && !root.contains(active)) return;
@@ -358,7 +345,7 @@ index 0a784b5c..e5af8910 100644
        const now = latest.current;
        const domCardId = focusedTaskCardId(root);
        const keyFocus = domCardId ? findCard(now.board.lanes, domCardId) : now.focus;
-@@ -652,6 +691,7 @@ export function DesktopBoard(props: {
+@@ -655,6 +694,7 @@ export function DesktopBoard(props: {
        const root = rootRef.current as unknown as HTMLElement | null;
        if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
        const active = document.activeElement as HTMLElement | null;
@@ -366,7 +353,7 @@ index 0a784b5c..e5af8910 100644
        const inBoard = !!active && !!root && root.contains(active);
        const disarmed = latest.current.board.stop.cancelAll();
        if (inBoard && latest.current.searchExpanded) {
-@@ -676,7 +716,6 @@ export function DesktopBoard(props: {
+@@ -679,7 +719,6 @@ export function DesktopBoard(props: {
    }, [board.visible, rootRef, showCard, scale]);
  
    const breathing = useBreathing(!tasks.ready && board.visible);
@@ -374,7 +361,7 @@ index 0a784b5c..e5af8910 100644
    // Native: after a switch that adds or hides cards in every lane (subtasks),
    // a lane out of the row's view shows its cards as they were for a moment,
    // so only the cards on screen mount in the switch's frame. A lane wanted in
-@@ -728,6 +767,7 @@ export function DesktopBoard(props: {
+@@ -731,6 +770,7 @@ export function DesktopBoard(props: {
        tabs={!inSheet || touch}
        sheetToggle={inSheet ? sheetToggle : undefined}
        onSheetClose={inSheet ? closeSheet : undefined}
@@ -382,7 +369,7 @@ index 0a784b5c..e5af8910 100644
      />
    );
    const activeCardId = focus ? `task-card-${lanes[focus.lane].cards[focus.index]!.id}` : undefined;
-@@ -857,7 +897,7 @@ export function DesktopBoard(props: {
+@@ -860,7 +900,7 @@ export function DesktopBoard(props: {
            {unfilteredEmpty ? <BoardEmpty board={board} theme={theme} /> : null}
          </View>
          {mode === "inline" && !floating ? (
@@ -391,7 +378,7 @@ index 0a784b5c..e5af8910 100644
              {sidebar}
            </SidebarColumn>
          ) : null}
-@@ -878,7 +918,7 @@ export function DesktopBoard(props: {
+@@ -881,7 +921,7 @@ export function DesktopBoard(props: {
              {sidebar}
            </BoardSheet>
          ) : !touch ? (
@@ -400,7 +387,7 @@ index 0a784b5c..e5af8910 100644
              {sidebar}
            </SidebarColumn>
          ) : floating ? (
-@@ -1062,6 +1102,8 @@ function SidebarColumn(props: {
+@@ -1065,6 +1105,8 @@ function SidebarColumn(props: {
    open: boolean;
    floating?: boolean;
    width: number;
@@ -409,7 +396,7 @@ index 0a784b5c..e5af8910 100644
    theme: PluginTheme;
    label: string;
    fit(width: number): number;
-@@ -1147,7 +1189,7 @@ function SidebarColumn(props: {
+@@ -1150,7 +1192,7 @@ function SidebarColumn(props: {
      const at = Date.now();
      if (at - lastDown.current < 350) {
        lastDown.current = 0;
@@ -418,7 +405,7 @@ index 0a784b5c..e5af8910 100644
        return;
      }
      lastDown.current = at;
-@@ -1170,7 +1212,7 @@ function SidebarColumn(props: {
+@@ -1173,7 +1215,7 @@ function SidebarColumn(props: {
      let frame = 0;
      let pointerY = event.nativeEvent.clientY;
      const move = (moved: PointerEvent) => {
@@ -427,7 +414,7 @@ index 0a784b5c..e5af8910 100644
        if (moved.pageX !== x0) setResizing(handle, true);
        pointerY = moved.clientY;
        if (!frame) {
-@@ -1213,7 +1255,7 @@ function SidebarColumn(props: {
+@@ -1216,7 +1258,7 @@ function SidebarColumn(props: {
        accessible
        accessibilityRole="adjustable"
        accessibilityLabel={props.label}
@@ -437,7 +424,7 @@ index 0a784b5c..e5af8910 100644
        onAccessibilityAction={(event) => {
          const action = event.nativeEvent.actionName;
 diff --git a/client/tasks/board/details-sidebar.tsx b/client/tasks/board/details-sidebar.tsx
-index 5883d128..50ba2a1a 100644
+index 5883d128..eac01593 100644
 --- a/client/tasks/board/details-sidebar.tsx
 +++ b/client/tasks/board/details-sidebar.tsx
 @@ -16,7 +16,7 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
@@ -481,7 +468,7 @@ index 5883d128..50ba2a1a 100644
  
 -  const showStats = props.stats !== false;
 +  const BotChatSlot = props.sidebarBotChat;
-+  const chatAgentId = card && BotChatSlot ? (card.subagent === "provider" ? (card.parent?.id ?? null) : card.id) : null;
++  const chatAgentId = card && BotChatSlot ? (card.subagent ? (card.parent?.id ?? null) : card.id) : null;
 +  const showStats = props.stats !== false && !chatAgentId;
    // The counts' summary and the groups read the same options: built once here, and only while one of them is shown.
    const optionsShown = showStats || card === undefined;
@@ -669,7 +656,7 @@ index 5883d128..50ba2a1a 100644
 +            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
 +              {botTag ? (
 +                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0, maxWidth: "50%" }}>
-+                  <TagMark size={11} color={botTag.color} hole={tokens.card.background} />
++                  <TagMark size={11} color={botTag.color ?? tokens.foregroundMuted} hole={tokens.card.background} />
 +                  <Text numberOfLines={1} style={{ fontSize: F.sm, color: tokens.foregroundMuted }}>
 +                    {botTag.name}
 +                  </Text>
@@ -1870,7 +1857,7 @@ index a87419e3..94cbcc45 100644
      setSessionTokensLoader(null);
      setSubagentTimelineLoader(null);
 diff --git a/client/tasks/data/index.ts b/client/tasks/data/index.ts
-index 130fbfd8..7d50cd79 100644
+index 1a901f67..04bc8452 100644
 --- a/client/tasks/data/index.ts
 +++ b/client/tasks/data/index.ts
 @@ -16,7 +16,7 @@ import type {
@@ -1969,7 +1956,7 @@ index 130fbfd8..7d50cd79 100644
    const modelCatalogs = new Map<string, PaseoProviderModelsResult>();
    const modelRequests = new Set<string>();
    const baseCards = new Map<string, TaskCard>();
-@@ -1647,13 +1691,18 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -1658,13 +1702,18 @@ function createStore(api: PaseoApi): TaskStore {
  
    /** An agent is background when it was created so or its workspace is. */
    function isBackground(card: TaskCard): boolean {
@@ -1990,7 +1977,7 @@ index 130fbfd8..7d50cd79 100644
      if (!isBackground(card)) return false;
      // A dispatch's requester label does not establish a Paseo parent link.
      return parentByChild.has(card.id) || labels?.["paseo-bots.session-role"] !== "dispatched-worker";
-@@ -1881,7 +1930,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -1892,7 +1941,7 @@ function createStore(api: PaseoApi): TaskStore {
      const projectId = workspace?.projectId ?? project?.projectId ?? null;
      const catalog = modelCatalogs.get(agent.provider);
      const icon = projectId ? projectIcons.get(projectId) : undefined;
@@ -1999,7 +1986,7 @@ index 130fbfd8..7d50cd79 100644
      const oldBase = baseCards.get(agent.id);
      if (!shallowCardEqual(oldBase, base)) baseCards.set(agent.id, base);
      else if (!oldBase) baseCards.set(agent.id, base);
-@@ -3190,7 +3239,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3201,7 +3250,7 @@ function createStore(api: PaseoApi): TaskStore {
            const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
            const project = projectFor(entry, workspace, projects);
            const projectId = workspace?.projectId ?? project?.projectId ?? null;
@@ -2008,7 +1995,7 @@ index 130fbfd8..7d50cd79 100644
            baseCards.set(id, base);
            refreshFinalCard(id);
            for (const child of childrenByParent.get(id) ?? []) refreshFinalCard(child);
-@@ -3353,7 +3402,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3364,7 +3413,7 @@ function createStore(api: PaseoApi): TaskStore {
      for (const [id, entry] of entries) {
        if (entry.agent.workspaceId !== workspace.id) continue;
        const project = projects.get(workspace.projectId);
@@ -2017,7 +2004,7 @@ index 130fbfd8..7d50cd79 100644
        baseCards.set(id, base);
        if (refreshWithKin(id)) changed = true;
      }
-@@ -3408,7 +3457,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3419,7 +3468,7 @@ function createStore(api: PaseoApi): TaskStore {
          if (!entry.agent.workspaceId || next.has(entry.agent.workspaceId)) continue;
          if (removedIds.has(entry.agent.workspaceId)) {
            const project = projectFor(entry, undefined, projects);
@@ -2026,7 +2013,7 @@ index 130fbfd8..7d50cd79 100644
          }
          refreshWithKin(id);
        }
-@@ -3493,7 +3542,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3504,7 +3553,7 @@ function createStore(api: PaseoApi): TaskStore {
            workspaceStamps.set(envelope.payload.id, ++recordClock);
            for (const [id, entry] of entries) {
              if (entry.agent.workspaceId !== envelope.payload.id) continue;
@@ -2035,7 +2022,7 @@ index 130fbfd8..7d50cd79 100644
              baseCards.set(id, base);
              refreshWithKin(id);
            }
-@@ -3536,12 +3585,36 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3547,12 +3596,36 @@ function createStore(api: PaseoApi): TaskStore {
        const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
        const project = projectFor(entry, workspace, projects);
        const projectId = workspace?.projectId ?? project?.projectId ?? null;
@@ -2073,7 +2060,7 @@ index 130fbfd8..7d50cd79 100644
    async function startLabelSubscription(run: Run) {
      const labelApi = api.workspaces as unknown as OptionalLabelsApi;
      if (typeof labelApi.listLabels !== "function") {
-@@ -3622,7 +3695,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3633,7 +3706,7 @@ function createStore(api: PaseoApi): TaskStore {
        const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
        const projectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
        if (projectId !== project.projectId) continue;
@@ -2082,7 +2069,7 @@ index 130fbfd8..7d50cd79 100644
        refreshFinalCard(id);
        for (const childId of childrenByParent.get(id) ?? []) refreshFinalCard(childId);
      }
-@@ -3640,7 +3713,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3651,7 +3724,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const matchesProject = workspace?.projectId === payload.projectId || Boolean(removed?.projectKey && entry.placement?.projectKey === removed.projectKey);
          if (!matchesProject) continue;
@@ -2091,7 +2078,7 @@ index 130fbfd8..7d50cd79 100644
          refreshFinalCard(id);
        }
        notify();
-@@ -3701,7 +3774,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3712,7 +3785,7 @@ function createStore(api: PaseoApi): TaskStore {
        if (entry.agent.workspaceId !== workspaceId) continue;
        const workspace = workspaces.get(workspaceId);
        const project = workspace ? projects.get(workspace.projectId) : undefined;
@@ -2100,7 +2087,7 @@ index 130fbfd8..7d50cd79 100644
        refreshFinalCard(id);
        for (const childId of linkedChildrenOf(id)) refreshFinalCard(childId);
      }
-@@ -3716,6 +3789,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3727,6 +3800,7 @@ function createStore(api: PaseoApi): TaskStore {
      sourceMembers.set(STATUS_KEY, new Set());
      void openAgentSubscription(STATUS_KEY, activeOptions(STATUS_FILTER), run);
      void startWorkspaceSubscription({ generation, tier: "workspaces", tierRun: ++workspaceRun });
@@ -2108,7 +2095,7 @@ index 130fbfd8..7d50cd79 100644
      scheduleSubagents(0);
    }
  
-@@ -3729,6 +3803,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -3740,6 +3814,7 @@ function createStore(api: PaseoApi): TaskStore {
    function startBoard() {
      const run: Run = { generation, tier: "board", tierRun: ++boardRun };
      void startLabelSubscription(run);
@@ -2116,7 +2103,7 @@ index 130fbfd8..7d50cd79 100644
      void startProjects(run);
      void startProviders(run);
      for (const entry of entries.values()) {
-@@ -4038,7 +4113,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4049,7 +4124,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2125,7 +2112,7 @@ index 130fbfd8..7d50cd79 100644
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -4066,7 +4141,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4077,7 +4152,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2134,7 +2121,7 @@ index 130fbfd8..7d50cd79 100644
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -4109,6 +4184,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4120,6 +4195,7 @@ function createStore(api: PaseoApi): TaskStore {
      workspaceStamps.clear();
      projects.clear();
      colorNames.clear();
@@ -2142,7 +2129,7 @@ index 130fbfd8..7d50cd79 100644
      modelCatalogs.clear();
      modelRequests.clear();
      projectIcons.clear();
-@@ -4253,8 +4329,14 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4264,8 +4340,14 @@ function createStore(api: PaseoApi): TaskStore {
      });
      // Every enabled provider, then any other a card was run with (one disabled since).
      const providersById = new Map<string, string>(enabledProviders);
@@ -2159,7 +2146,7 @@ index 130fbfd8..7d50cd79 100644
      for (const { id } of workspaceOptions) {
        for (const name of workspaces.get(id)?.labels ?? []) if (!labelsByName.has(name)) labelsByName.set(name, { name, color: fallbackLabelColor(name) });
      }
-@@ -4591,7 +4673,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4602,7 +4684,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const entryProjectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
          if (entryProjectId !== projectId) continue;
@@ -2178,6 +2165,30 @@ index a16750b6..ab8e17ce 100644
  const KEY = /^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown|Space|Enter|Backspace|Delete|Backquote|BracketLeft|BracketRight|Comma|Period|Slash|Semicolon|Quote|Backslash|Minus|Equal)$/;
  
  type ShortcutInput = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+diff --git a/client/timeline-level-menu.tsx b/client/timeline-level-menu.tsx
+index 0f253599..7060cf16 100644
+--- a/client/timeline-level-menu.tsx
++++ b/client/timeline-level-menu.tsx
+@@ -10,8 +10,6 @@ import { MENU, menuChrome, type MenuItem } from "./ui/menu/menu-model";
+ import { TaskText as Text, TasksTypography, HOST_FONT as F, taskControlHeight, useTasksFontScale } from "./tasks/typography";
+ import { TIMELINE_LEVEL_ICONS, TIMELINE_LEVELS, timelineLevelStrings } from "./timeline-level-control";
+ 
+-/** The space the host's popover puts around its content. */
+-const HOST_POPOVER_INSET = 12;
+ /** A finger's row on phones. */
+ const TOUCH_ROW = 44;
+ 
+@@ -53,8 +51,8 @@ function LevelMenu(props: PluginButtonContentProps & { select(level: TimelineLev
+   const title = compact ? null : <MenuGroupTitle title={text.title} theme={theme} />;
+   const levelRows = preferences.chatEnabled ? <>{title}{levels}<View testID="chat-switch-divider"><MenuSeparator color={border} /></View></> : null;
+   return (
+-    // Wide, the host's popover pads its content; the rows keep the plugin menu's own inset instead.
+-    <View testID="timeline-level-menu" style={compact ? undefined : { margin: -HOST_POPOVER_INSET, paddingVertical: MENU.padV }}>
++    // The host provides a raw surface. The menu rows and title already own their horizontal insets.
++    <View testID="timeline-level-menu" style={{ paddingVertical: MENU.padV }}>
+       {levelRows}
+       {chatRow}
+       {settings}
 diff --git a/client/tools/transform.ts b/client/tools/transform.ts
 index c35e6bdf..dba95419 100644
 --- a/client/tools/transform.ts
@@ -2328,7 +2339,7 @@ index c35e6bdf..dba95419 100644
    if (leavesToolToOtherPlugins(input.item, preferences.passThroughTools)) return undefined;
    if (!showToolAtLevel(input.item, preferences.timelineLevel, standardFoldActive(preferences))) return { items: [] };
 diff --git a/server/tasks/provider-subagents.ts b/server/tasks/provider-subagents.ts
-index 8a25de67..927efb2e 100644
+index ddd09cba..baf77465 100644
 --- a/server/tasks/provider-subagents.ts
 +++ b/server/tasks/provider-subagents.ts
 @@ -45,6 +45,8 @@ export interface SeedDaemon {
@@ -2340,7 +2351,7 @@ index 8a25de67..927efb2e 100644
    updateAgent(agentId: string, updates: { name: string }): Promise<void>;
    inspectWorkspaceRecovery?(workspaceId: string): Promise<{ kind: "recoverable"; action: "unarchive" | "restore" } | { kind: "unavailable"; message: string }>;
    restoreWorkspace?(workspaceId: string): Promise<void>;
-@@ -186,8 +188,14 @@ export type SubagentRegistry = ReturnType<typeof createSubagentRegistry>;
+@@ -193,8 +195,14 @@ export type SubagentRegistry = ReturnType<typeof createSubagentRegistry>;
  
  const HOST_MODULES = ["@getpaseo/client/internal/daemon-client", "@getpaseo/server/daemon-control", "ws"] as const;
  
@@ -2355,7 +2366,7 @@ index 8a25de67..927efb2e 100644
    const entry = process.argv[1];
    if (!entry) return false;
    try {
-@@ -207,6 +215,8 @@ export function hasHostDaemon(): boolean {
+@@ -214,6 +222,8 @@ export function hasHostDaemon(): boolean {
   * `PASEO_HOME`, as the CLI finds them. Null where any of it is missing.
   */
  export async function connectHostDaemon(clientId = "cid_better_paseo_tasks"): Promise<HostDaemon | null> {
@@ -2365,7 +2376,7 @@ index 8a25de67..927efb2e 100644
    if (!entry) return null;
    try {
 diff --git a/server/tasks/register.ts b/server/tasks/register.ts
-index 53f05621..330a33a2 100644
+index 32d086b8..6cf9e5b0 100644
 --- a/server/tasks/register.ts
 +++ b/server/tasks/register.ts
 @@ -1,7 +1,7 @@
@@ -2560,7 +2571,7 @@ index 53f05621..330a33a2 100644
  /** The daemon's label definitions; null when it cannot be reached, has no labels API or does not answer in time. */
  async function readLabels(host: HostDaemonAccess): Promise<Array<{ name: string; color: string }> | null> {
    const daemon = await host.connect();
-@@ -405,7 +488,8 @@ export function registerTasksServer(
+@@ -465,7 +548,8 @@ export function registerTasksServer(
        await daemon.close();
      }
    });
@@ -2570,8 +2581,8 @@ index 53f05621..330a33a2 100644
    server.handle(tasksAvailabilityRpc, (input, { paseo }) => availability(paseo, input.agentIds, input.roundId));
    server.handle(conversationSearchRpc, (input, { paseo }) => searchConversationPage(paseo, host, input));
    // A new turn means a new prompt: the agent is no longer "stopped manually", nor read.
-@@ -439,7 +523,7 @@ export function registerTasksServer(
-   server.handle(tasksSubagentsRpc, async ({ since }, context) => subagents.read(context?.paseo, since));
+@@ -509,7 +593,7 @@ export function registerTasksServer(
+   });
    server.handle(tasksSubagentTimelineRpc, (input) => readSubagentTimeline(host, input));
    server.handle(tasksChunkRpc, ({ id }) => ({ code: TASKS_CHUNK?.id === id ? TASKS_CHUNK.code : null }));
 -  server.handle(tasksCapabilitiesRpc, async () => ({ stop: (await resolveCli()) !== null, read: host.available() }));
@@ -2579,7 +2590,7 @@ index 53f05621..330a33a2 100644
    server.handle(tasksReadRpc, async ({ agentIds }) => {
      const result = await markRead(host, agentIds);
      if (result.ok) {
-@@ -469,6 +553,7 @@ export function registerTasksServer(
+@@ -539,6 +623,7 @@ export function registerTasksServer(
      unreads: (await unreads.list()).map(({ agentId, stoppedAt }) => ({ agentId, unreadAt: stoppedAt })),
    }));
    server.handle(tasksLabelsRpc, async () => ({ labels: await readLabels(host) }));
@@ -2587,7 +2598,7 @@ index 53f05621..330a33a2 100644
    server.handle(tasksRenameRpc, async ({ agentId, title }, { paseo }) => {
      const issue = await taskUpdateIssue(await paseo.agents.ref(agentId).refresh(), paseo);
      if (issue) return { ok: false, error: taskIssueError(issue) };
-@@ -479,16 +564,16 @@ export function registerTasksServer(
+@@ -549,16 +634,16 @@ export function registerTasksServer(
      reads: (await reads.list()).map(({ agentId, stoppedAt }) => ({ agentId, readAt: stoppedAt })),
    }));
    server.handle(tasksStopRpc, async ({ agentIds }, { paseo }) => {
@@ -2607,7 +2618,7 @@ index 53f05621..330a33a2 100644
        if (result.ok) await stops.mark(agentId);
        results.push({ agentId, ...result });
      }
-@@ -496,8 +581,8 @@ export function registerTasksServer(
+@@ -566,8 +651,8 @@ export function registerTasksServer(
      return { results };
    });
    server.handle(tasksUnarchiveRpc, async ({ agentId }, { paseo }) => {
@@ -2618,14 +2629,15 @@ index 53f05621..330a33a2 100644
      if (!AGENT_ID_PATTERN.test(agentId)) return { ok: false, error: "Invalid agent ID." };
      const readState = async () => taskUpdateState(await paseo.agents.ref(agentId).refresh(), paseo);
      const { issue, archivedWorkspaceId } = await readState();
-@@ -530,6 +615,6 @@ export function registerTasksServer(
+@@ -600,7 +685,7 @@ export function registerTasksServer(
          if (!current || current.issue) return { ok: false, error: recoveryError };
        }
      }
 -    return await unarchiveAgent(cli, agentId);
 +    return await unarchiveAgent(host, cli, agentId);
    });
- }
+   return () => {
+     disposed = true;
 diff --git a/server/update-check.ts b/server/update-check.ts
 index 293d9b09..61b06dd8 100644
 --- a/server/update-check.ts
@@ -2652,19 +2664,6 @@ index 293d9b09..61b06dd8 100644
        const revision = sha.parse(current.currentRevision);
        let notes: Notes = { status: "unavailable" };
        let versions: Versions = { status: "unavailable" };
-diff --git a/shared/preferences-settings.ts b/shared/preferences-settings.ts
-index ec6de61e..82786e11 100644
---- a/shared/preferences-settings.ts
-+++ b/shared/preferences-settings.ts
-@@ -163,7 +163,7 @@ export const preferencesSchema = z.preprocess((raw) => migrateHoverDelay(migrate
-   enhancedUserBubble: flag(false),
-   selectionActions: flag(true),
-   assistantMarkdown: flag(true),
--  liveUiReplies: flag(false),
-+  liveUiReplies: flag(true),
-   passThroughTools: z.string().trim().max(PASS_THROUGH_TOOLS_MAX_LENGTH).catch(""),
-   googleFavicons: flag(false),
-   linkTitles: flag(true),
 diff --git a/shared/tasks-rpc.ts b/shared/tasks-rpc.ts
 index 56de9567..8bf69e6f 100644
 --- a/shared/tasks-rpc.ts
@@ -2694,32 +2693,55 @@ index 56de9567..8bf69e6f 100644
  /**
   * Projects' icons as Paseo's sidebar draws them: the uploaded image, or the
   * one the daemon found in the repository. `PaseoApi` has no icon call on
-diff --git a/test/unit/preferences.test.ts b/test/unit/preferences.test.ts
-index 95fab46a..ebc91975 100644
---- a/test/unit/preferences.test.ts
-+++ b/test/unit/preferences.test.ts
-@@ -34,11 +34,11 @@ const V1 = {
- };
+diff --git a/test/unit/tasks-cards-web.test.ts b/test/unit/tasks-cards-web.test.ts
+index bfcfa8d4..b2cf0786 100644
+--- a/test/unit/tasks-cards-web.test.ts
++++ b/test/unit/tasks-cards-web.test.ts
+@@ -906,7 +906,7 @@ describe("TaskCardView right-click menu", () => {
+       unarchive: state === "archived" ? vi.fn() : undefined,
+       openParent: state === "child" ? vi.fn() : undefined,
+       revealParent: state === "child" ? vi.fn() : undefined,
+-      filters: { state: { agent: false, project: true, workspace: false }, select: vi.fn() },
++      filters: { state: { agent: false, project: true, workspace: false, label: null }, select: vi.fn() },
+     };
+     const sections = cardMenuSections(props("sample-running").card, cardStrings("en"), actions);
+     const verify = (sections: MenuSection[]) => {
+diff --git a/test/unit/tasks-cards.test.ts b/test/unit/tasks-cards.test.ts
+index 464d5203..f911e453 100644
+--- a/test/unit/tasks-cards.test.ts
++++ b/test/unit/tasks-cards.test.ts
+@@ -418,7 +418,7 @@ describe("unavailable task operations", () => {
  
- describe("preferences v2 defaults", () => {
--  it("keeps interactive reply handoff off until explicitly enabled", () => {
--    expect(DEFAULT_PREFERENCES.liveUiReplies).toBe(false);
--    expect(parsePreferences({}).liveUiReplies).toBe(false);
--    expect(parsePreferences({ liveUiReplies: "true" }).liveUiReplies).toBe(false);
--    expect(storedPart(parsePreferences({ liveUiReplies: true })).liveUiReplies).toBe(true);
-+  it("enables interactive reply handoff by default and preserves an explicit opt-out", () => {
-+    expect(DEFAULT_PREFERENCES.liveUiReplies).toBe(true);
-+    expect(parsePreferences({}).liveUiReplies).toBe(true);
-+    expect(parsePreferences({ liveUiReplies: "false" }).liveUiReplies).toBe(true);
-+    expect(storedPart(parsePreferences({ liveUiReplies: false })).liveUiReplies).toBe(false);
-   });
-   it.each(["zinc", "midnight", "claude", "ghostty", "pureBlack"] as const)("preserves the %s accent", (accent) => {
-     expect(parsePreferences({ accent }).accent).toBe(accent);
+   it("hides writes the task cannot take from the menu and drops the groups they empty", () => {
+     const card = { ...sampleCards(NOW)[0]!, availability: unavailableTask({ code: "directory_missing", detail: "/removed/worktree" }) };
+-    const all = { copy() {}, children: 0, open() {}, rename() {}, autoTitle() {}, archive() {}, unarchive() {}, read() {}, filters: { state: { agent: false, workspace: false, project: false }, select() {} } };
++    const all = { copy() {}, children: 0, open() {}, rename() {}, autoTitle() {}, archive() {}, unarchive() {}, read() {}, filters: { state: { agent: false, workspace: false, project: false, label: null }, select() {} } };
+     const keys = (sections: ReturnType<typeof cardMenuSections>) => sections.flatMap((section) => section.items.map((item) => item.key));
+     const stop = vi.fn();
+     const withStop = cardMenuSections(card, cardStrings("en"), { ...all, stop });
+@@ -2887,7 +2887,7 @@ describe("TaskCardView actions", () => {
+     const sections = cardMenuSections(card, cardStrings("zh"), {
+       copy: () => {},
+       children: 0,
+-      filters: { state: { agent: true, workspace: false, project: false }, select },
++      filters: { state: { agent: true, workspace: false, project: false, label: null }, select },
+     });
+     const filter = sections.find((section) => section.key === "filter")!.items[0]!;
+     expect(filter).toMatchObject({ label: "筛选", icon: "Filter" });
+@@ -2901,7 +2901,7 @@ describe("TaskCardView actions", () => {
+     rows[2]!.onSelect!();
+     expect(select).toHaveBeenCalledWith("workspace");
+     // A row whose value the card lacks is left out.
+-    const noProject = cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0, filters: { state: { agent: false, workspace: false, project: null }, select } });
++    const noProject = cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0, filters: { state: { agent: false, workspace: false, project: null, label: null }, select } });
+     expect(noProject.find((section) => section.key === "filter")!.items[0]!.submenu![0]!.items.map((item) => item.key)).toEqual(["filter-agent", "filter-workspace"]);
+     // Without the board's filters (a static preview), no Filter group.
+     expect(cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0 }).some((section) => section.key === "filter")).toBe(false);
 diff --git a/test/unit/tasks-data.test.ts b/test/unit/tasks-data.test.ts
-index f192bf4a..08a1066f 100644
+index 626299f4..61ee826a 100644
 --- a/test/unit/tasks-data.test.ts
 +++ b/test/unit/tasks-data.test.ts
-@@ -4363,7 +4363,10 @@ describe("Tasks data store", () => {
+@@ -4637,7 +4637,10 @@ describe("Tasks data store", () => {
      const oldMounted = await mountTasks(oldHost, "24h", false);
      try {
        // No label definitions: Linear's Bug red.
@@ -2731,7 +2753,7 @@ index f192bf4a..08a1066f 100644
        expect(oldMounted.current.byId.get("a")?.openTab).toBe(true);
        oldMounted.current.requestProjectIcon("project-id");
        expect(oldHost.calls.some((call) => call.method === "projects.icon")).toBe(false);
-@@ -4381,7 +4384,10 @@ describe("Tasks data store", () => {
+@@ -4655,7 +4658,10 @@ describe("Tasks data store", () => {
      });
      const freshMounted = await mountTasks(freshHost, "24h", false);
      try {
@@ -2743,7 +2765,7 @@ index f192bf4a..08a1066f 100644
        await act(async () => {
          freshMounted.current.requestProjectIcon("project-id");
          freshMounted.current.requestProjectIcon("project-id");
-@@ -4413,7 +4419,11 @@ describe("Tasks data store", () => {
+@@ -4687,7 +4693,11 @@ describe("Tasks data store", () => {
      });
      const mounted = await mountTasks(host, "24h", false);
      try {
@@ -2756,7 +2778,7 @@ index f192bf4a..08a1066f 100644
      } finally {
        mounted.unmount();
      }
-@@ -4429,6 +4439,7 @@ describe("Tasks data store", () => {
+@@ -4703,6 +4713,7 @@ describe("Tasks data store", () => {
        try {
          expect(loader).toHaveBeenCalledTimes(1);
          expect(mounted.current.byId.get("a")?.labels).toEqual([
@@ -2764,192 +2786,48 @@ index f192bf4a..08a1066f 100644
            { name: "bug", color: "#d87da3" },
            { name: "infra", color: "#6cae96" },
            { name: "unlisted", color: fallbackLabelColor("unlisted") },
-diff --git a/test/unit/tasks-settings-page.test.ts b/test/unit/tasks-settings-page.test.ts
-index bce985f2..df3ce691 100644
---- a/test/unit/tasks-settings-page.test.ts
-+++ b/test/unit/tasks-settings-page.test.ts
-@@ -201,7 +201,7 @@ it("records, cancels, clears and restores the device shortcut without saving hos
-     act(() => r!.unmount());
-     r = undefined;
-     press("KeyJ", { metaKey: true });
--    expect(deviceTasksStore().snapshot().values?.openShortcut).toBe("Mod+Shift+KeyY");
-+    expect(deviceTasksStore().snapshot().values?.openShortcut).toBe("Mod+KeyB");
-   } finally {
-     act(() => r?.unmount());
-     vi.unstubAllGlobals();
-diff --git a/test/unit/tasks-sidebar-model.test.ts b/test/unit/tasks-sidebar-model.test.ts
-index 3879d61b..3defc538 100644
---- a/test/unit/tasks-sidebar-model.test.ts
-+++ b/test/unit/tasks-sidebar-model.test.ts
-@@ -15,6 +15,7 @@ import {
-   selectionReducer,
-   sidebarMode,
-   sidebarWidth,
-+  uncoverLaneScrollX,
-   writeSidebarPreference,
-   type SidebarSelection,
-   sheetHeight,
-@@ -122,6 +123,23 @@ describe("sidebar width", () => {
-     expect(sidebarWidth(820, 380, "floating")).toBe(380);
-     expect(sidebarWidth(360, 380, "floating")).toBe(336);
-   });
-+
-+  it("gives the Bot Chat sidebar a wider 680 px default up to 1100 px while leaving one full lane visible", () => {
-+    expect(SIDEBAR.chatWidth).toBe(680);
-+    expect(sidebarWidth(1240, SIDEBAR.chatWidth, "inline", undefined, true)).toBe(680);
-+    expect(sidebarWidth(1600, 1200, "inline", undefined, true)).toBe(SIDEBAR.chatMax);
-+    expect(sidebarWidth(1050, SIDEBAR.chatWidth, "inline", undefined, true)).toBe(1050 - SIDEBAR.gap - SIDEBAR.chatLanesMin);
-+    expect(sidebarWidth(920, SIDEBAR.chatWidth, "floating", undefined, true)).toBe(920 - SIDEBAR.chatLanesMin);
-+  });
-+
-+  it("computes the minimal horizontal scroll target so a selected card is never overlapped by the sidebar", () => {
-+    // Lane 4 (996..1316) overlapped on the right when visible width shrinks to 548 px:
-+    expect(uncoverLaneScrollX({ laneLeft: 996, laneRight: 1316, edge: 12, visibleWidth: 548, scrollX: 0 })).toBe(780);
-+    // Already completely visible inside [scrollX, scrollX + visibleWidth]:
-+    expect(uncoverLaneScrollX({ laneLeft: 996, laneRight: 1316, edge: 12, visibleWidth: 548, scrollX: 780 })).toBeNull();
-+    // Clipped on the left (scrollX = 500 > laneLeft - 12 = 328): scrolls left minimally to 328, not 104.
-+    expect(uncoverLaneScrollX({ laneLeft: 340, laneRight: 660, edge: 12, visibleWidth: 568, scrollX: 500 })).toBe(328);
-+  });
- });
- 
- describe("sidebar selection", () => {
-diff --git a/test/unit/tasks-sidebar-tips.test.tsx b/test/unit/tasks-sidebar-tips.test.tsx
-index 25cdc767..3c4e0aba 100644
---- a/test/unit/tasks-sidebar-tips.test.tsx
-+++ b/test/unit/tasks-sidebar-tips.test.tsx
-@@ -184,6 +184,90 @@ describe("sidebar action tips", () => {
-     expect(setParams).toHaveBeenCalledOnce();
-     expect(setParams.mock.calls[0]![0]({ ...EMPTY_PARAMS, query: "test", hideSubtasks: true })).toEqual({ ...EMPTY_PARAMS, hideSubtasks: false });
-   });
-+  it("switches cleanly between the overview sidebar and the interactive Bot Chat sidebar without hook order errors", async () => {
-+    const card = previewSampleCards(NOW).find((item) => item.id === "sample-running")!;
-+    const lanes = Object.fromEntries(LANE_ORDER.map((id) => [id, { id, cards: id === card.lane ? [card] : [] }]));
-+    const dispatch = vi.fn();
-+    const onOpen = vi.fn();
-+    const FakeBotChat = ({ agentId }: { agentId: string }) => React.createElement("BotChatSlot", { testID: `bot-chat-${agentId}` });
-+    const board = {
-+      hostId: "local",
-+      paseo: {},
-+      visible: true,
-+      language: "en",
-+      strings: BOARD_STRINGS.en,
-+      params: EMPTY_PARAMS,
-+      defaults: { doneWindow: "7d", hideSubtasks: true },
-+      laneOrder: LANE_ORDER,
-+      lanes,
-+      showEmptyGroups: true,
-+      tasks: { ready: true, lanes, workspaces: [], providers: [], labels: [{ name: "Codex", color: "#a5876b" }] },
-+      cardById: (id: string) => (id === card.id ? card : undefined),
-+      setParams: () => {},
-+      callbacks: { onOpen },
-+      stop: { phase: () => "idle" },
-+      read: { available: false },
-+      unarchive: { available: false },
-+      archive: { pending: () => false },
-+      buttonsFor: () => [],
-+    } as unknown as BoardController;
-+
-+    const root = await render(
-+      <DetailsSidebar
-+        board={board}
-+        theme={THEME}
-+        selection={{ id: null, tab: "messages", back: [] }}
-+        dispatch={dispatch}
-+        onLane={() => {}}
-+        onReveal={() => {}}
-+        touch={false}
-+        sidebarBotChat={FakeBotChat}
-+      />,
-+    );
-+    expect(host(root, "sidebar-stats")).toBeTruthy();
-+    expect(host(root, "sidebar-group-tabs")).toBeTruthy();
-+    expect(root.findAll((node) => typeof node.type === "string" && node.props.testID === "sidebar-bot-chat")).toHaveLength(0);
-+
-+    await act(async () => {
-+      renderer!.update(
-+        <DetailsSidebar
-+          board={board}
-+          theme={THEME}
-+          selection={{ id: card.id, tab: "messages", back: [] }}
-+          dispatch={dispatch}
-+          onLane={() => {}}
-+          onReveal={() => {}}
-+          touch={false}
-+          sidebarBotChat={FakeBotChat}
-+        />,
-+      );
-+    });
-+    expect(host(root, "sidebar-bot-chat")).toBeTruthy();
-+    expect(host(root, `bot-chat-${card.id}`)).toBeTruthy();
-+    expect(root.findAll((node) => typeof node.type === "string" && node.props.testID === "sidebar-stats")).toHaveLength(0);
-+
-+    await act(async () => host(root, "sidebar-bot-chat-open-workspace").props.onPress());
-+    expect(onOpen).toHaveBeenCalledWith(card.id);
-+    await act(async () => host(root, "sidebar-bot-chat-close").props.onPress());
-+    expect(dispatch).toHaveBeenCalledWith({ type: "clear" });
-+
-+    await act(async () => {
-+      renderer!.update(
-+        <DetailsSidebar
-+          board={board}
-+          theme={THEME}
-+          selection={{ id: null, tab: "messages", back: [] }}
-+          dispatch={dispatch}
-+          onLane={() => {}}
-+          onReveal={() => {}}
-+          touch={false}
-+          sidebarBotChat={FakeBotChat}
-+        />,
-+      );
-+    });
-+    expect(host(root, "sidebar-stats")).toBeTruthy();
-+    expect(host(root, "sidebar-group-tabs")).toBeTruthy();
-+  });
-   it("restarts the countdown if a hovered undo button is unmounted", async () => {
-     vi.useFakeTimers();
-     const child = details("en").card.children[0]!;
-@@ -318,7 +402,7 @@ describe("sidebar action tips", () => {
-     expect(rows()[3]!.props.style.height).toBe(touch ? 44 : 36);
-     await act(async () => rows()[0]!.props.onPress());
-     expect(board.setParams).toHaveBeenCalledOnce();
--    await act(async () => host(root, "sidebar-group-tab-FolderGit2").props.onPress());
-+    await act(async () => host(root, "sidebar-group-tab-GitBranch").props.onPress());
-     expectLines(rows()[0]!, "Main", "Payments");
-     expectLines(rows()[1]!, "Website", "Website");
-     await act(async () => rows()[0]!.props.onPress());
-@@ -351,10 +435,10 @@ describe("sidebar action tips", () => {
-     await act(async () => input().props.onBlur());
-     expect(host(root, "sidebar-groups-search").props.style.borderColor).toBe(THEME.colors.border);
-     for (const [icon, query, label] of [
--      ["Bot", "  CODEX ", "Codex 0"],
-+      ["Bot", "FIX bug", "Bug fix 0"],
-+      ["GitBranch", "payments main", "Main Payments 0"],
-       ["FolderKanban", "PAY", "Payments 0"],
--      ["FolderGit2", "payments main", "Main Payments 0"],
--      ["Tag", "FIX bug", "Bug fix 0"],
-+      ["Cpu", "  CODEX ", "Codex 0"],
-     ]) {
-       await act(async () => host(root, `sidebar-group-tab-${icon}`).props.onPress());
-       expect(input().props.value).toBe("");
-@@ -370,7 +454,7 @@ describe("sidebar action tips", () => {
-       await act(async () => input().props.onChangeText(query));
-     }
-     await act(async () => host(root, "sidebar-group-tab-Bot").props.onPress());
--    expect(input().props.value).toBe("  CODEX ");
-+    expect(input().props.value).toBe("FIX bug");
-     await act(async () => rows()[0]!.props.onPress());
-     expect(board.setParams).toHaveBeenCalledOnce();
-   });
-@@ -478,6 +562,7 @@ describe("sidebar action tips", () => {
-     expect(iconSizes()).toEqual([14, 14, 14, 14]);
-     await act(async () => tabsAt(30));
-     expect(iconSizes()).toEqual([18, 18, 18, 18]);
-+    await act(async () => host(root, "sidebar-group-tab-Cpu").props.onPress());
-     const filter = root.find((node) => typeof node.type === "string" && node.props.accessibilityRole === "checkbox");
-     expect(tip(filter)).toBe("Claude");
-     const controlHover = detailColors(taskTokens(THEME)).rowHover;
+diff --git a/test/unit/tasks-rename.test.tsx b/test/unit/tasks-rename.test.tsx
+index 14cd333a..4caa167e 100644
+--- a/test/unit/tasks-rename.test.tsx
++++ b/test/unit/tasks-rename.test.tsx
+@@ -436,7 +436,7 @@ describe("task card rename entry", () => {
+     (globalThis as { __rnMockOS?: string }).__rnMockOS = "web";
+     onClose.mockClear();
+     await act(async () => {
+-      tree = TestRenderer.create(<CardContextMenu point={{ x: 20, y: 30 }} shortcut={key} card={card} strings={cardStrings("en")} actions={{ children: 2, stop: vi.fn(), filters: { state: { agent: false, workspace: false, project: false }, select: vi.fn() } }} theme={theme} onClose={onClose} />);
++      tree = TestRenderer.create(<CardContextMenu point={{ x: 20, y: 30 }} shortcut={key} card={card} strings={cardStrings("en")} actions={{ children: 2, stop: vi.fn(), filters: { state: { agent: false, workspace: false, project: false, label: null }, select: vi.fn() } }} theme={theme} onClose={onClose} />);
+     });
+     expect(onClose).not.toHaveBeenCalled();
+     expect(tree.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityLabel === cardStrings("en")[row]).length).toBeGreaterThan(0);
+@@ -499,7 +499,7 @@ describe("task card rename entry", () => {
+     vi.spyOn(Dimensions, "get").mockReturnValue({ width: 744, height: 720, scale: 2, fontScale: 1 });
+     const bounds = { current: { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 150, 744, 300) } } as unknown as React.RefObject<import("react-native").View>;
+     await act(async () => {
+-      tree = TestRenderer.create(<MenuBoundsContext.Provider value={bounds}><CardContextMenu point={{ x: 400, y: 300 }} card={card} strings={cardStrings("en")} actions={{ children: 2, stop: vi.fn(), filters: { state: { agent: false, workspace: false, project: false }, select: vi.fn() } }} theme={theme} onClose={onClose} /></MenuBoundsContext.Provider>, {
++      tree = TestRenderer.create(<MenuBoundsContext.Provider value={bounds}><CardContextMenu point={{ x: 400, y: 300 }} card={card} strings={cardStrings("en")} actions={{ children: 2, stop: vi.fn(), filters: { state: { agent: false, workspace: false, project: false, label: null }, select: vi.fn() } }} theme={theme} onClose={onClose} /></MenuBoundsContext.Provider>, {
+         createNodeMock: (element) => (element.props as { testID?: string }).testID === "task-card-menu-stage" ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 744, 720) } : null,
+       });
+     });
+@@ -517,7 +517,7 @@ describe("task card rename entry", () => {
+     const bounds = { current: { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(280, 60, 1096, real - 60) } } as unknown as React.RefObject<import("react-native").View>;
+     let stage: { width: number; height: number } = { width: real === 720 ? 1376 : 1032, height: first };
+     await act(async () => {
+-      tree = TestRenderer.create(<MenuBoundsContext.Provider value={bounds}><CardContextMenu point={{ x: 900, y: real - 470 }} card={card} strings={cardStrings("en")} actions={{ children: 2, stop: vi.fn(), filters: { state: { agent: false, workspace: false, project: false }, select: vi.fn() } }} theme={theme} onClose={onClose} /></MenuBoundsContext.Provider>, {
++      tree = TestRenderer.create(<MenuBoundsContext.Provider value={bounds}><CardContextMenu point={{ x: 900, y: real - 470 }} card={card} strings={cardStrings("en")} actions={{ children: 2, stop: vi.fn(), filters: { state: { agent: false, workspace: false, project: false, label: null }, select: vi.fn() } }} theme={theme} onClose={onClose} /></MenuBoundsContext.Provider>, {
+         createNodeMock: (element) => (element.props as { testID?: string }).testID === "task-card-menu-stage" ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, stage.width, stage.height) } : null,
+       });
+     });
+@@ -546,7 +546,7 @@ describe("task card rename entry", () => {
+     const stop = vi.fn();
+     const select = vi.fn();
+     await act(async () => {
+-      tree = TestRenderer.create(<CardContextMenu point={{ x: x + 20, y: y + 40 }} card={card} strings={cardStrings("en")} actions={{ children: 2, stop, filters: { state: { agent: false, workspace: false, project: false }, select } }} theme={theme} onClose={onClose} />, {
++      tree = TestRenderer.create(<CardContextMenu point={{ x: x + 20, y: y + 40 }} card={card} strings={cardStrings("en")} actions={{ children: 2, stop, filters: { state: { agent: false, workspace: false, project: false, label: null }, select } }} theme={theme} onClose={onClose} />, {
+         createNodeMock: (element) => (element.props as { testID?: string }).testID === "task-card-menu-stage"
+           ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(20, 40, width, height) }
+           : null,
 diff --git a/test/unit/tasks-server.test.ts b/test/unit/tasks-server.test.ts
-index 3c82b923..69316a5c 100644
+index 57af9854..9ef7fe3b 100644
 --- a/test/unit/tasks-server.test.ts
 +++ b/test/unit/tasks-server.test.ts
 @@ -1,7 +1,7 @@
@@ -3351,35 +3229,195 @@ index 3c82b923..69316a5c 100644
      await expect(invoke(handlers, "tasks.read", { agentIds: ["agent-a", "agent-b"] })).resolves.toEqual({ ok: true, error: null });
      expect(clearAgentAttention).toHaveBeenCalledWith(["agent-a", "agent-b"]);
      expect(close).toHaveBeenCalledTimes(1);
-diff --git a/client/timeline-level-menu.tsx b/client/timeline-level-menu.tsx
-index 0f253599..7060cf16 100644
---- a/client/timeline-level-menu.tsx
-+++ b/client/timeline-level-menu.tsx
-@@ -10,8 +10,6 @@ import { MENU, menuChrome, type MenuItem } from "./ui/menu/menu-model";
- import { TaskText as Text, TasksTypography, HOST_FONT as F, taskControlHeight, useTasksFontScale } from "./tasks/typography";
- import { TIMELINE_LEVEL_ICONS, TIMELINE_LEVELS, timelineLevelStrings } from "./timeline-level-control";
+diff --git a/test/unit/tasks-settings-page.test.ts b/test/unit/tasks-settings-page.test.ts
+index aee5cd77..9d230fae 100644
+--- a/test/unit/tasks-settings-page.test.ts
++++ b/test/unit/tasks-settings-page.test.ts
+@@ -201,7 +201,7 @@ it("records, cancels, clears and restores the device shortcut without saving hos
+     act(() => r!.unmount());
+     r = undefined;
+     press("KeyJ", { metaKey: true });
+-    expect(deviceTasksStore().snapshot().values?.openShortcut).toBe("Mod+Shift+KeyY");
++    expect(deviceTasksStore().snapshot().values?.openShortcut).toBe("Mod+KeyB");
+   } finally {
+     act(() => r?.unmount());
+     vi.unstubAllGlobals();
+diff --git a/test/unit/tasks-sidebar-model.test.ts b/test/unit/tasks-sidebar-model.test.ts
+index 3879d61b..3defc538 100644
+--- a/test/unit/tasks-sidebar-model.test.ts
++++ b/test/unit/tasks-sidebar-model.test.ts
+@@ -15,6 +15,7 @@ import {
+   selectionReducer,
+   sidebarMode,
+   sidebarWidth,
++  uncoverLaneScrollX,
+   writeSidebarPreference,
+   type SidebarSelection,
+   sheetHeight,
+@@ -122,6 +123,23 @@ describe("sidebar width", () => {
+     expect(sidebarWidth(820, 380, "floating")).toBe(380);
+     expect(sidebarWidth(360, 380, "floating")).toBe(336);
+   });
++
++  it("gives the Bot Chat sidebar a wider 680 px default up to 1100 px while leaving one full lane visible", () => {
++    expect(SIDEBAR.chatWidth).toBe(680);
++    expect(sidebarWidth(1240, SIDEBAR.chatWidth, "inline", undefined, true)).toBe(680);
++    expect(sidebarWidth(1600, 1200, "inline", undefined, true)).toBe(SIDEBAR.chatMax);
++    expect(sidebarWidth(1050, SIDEBAR.chatWidth, "inline", undefined, true)).toBe(1050 - SIDEBAR.gap - SIDEBAR.chatLanesMin);
++    expect(sidebarWidth(920, SIDEBAR.chatWidth, "floating", undefined, true)).toBe(920 - SIDEBAR.chatLanesMin);
++  });
++
++  it("computes the minimal horizontal scroll target so a selected card is never overlapped by the sidebar", () => {
++    // Lane 4 (996..1316) overlapped on the right when visible width shrinks to 548 px:
++    expect(uncoverLaneScrollX({ laneLeft: 996, laneRight: 1316, edge: 12, visibleWidth: 548, scrollX: 0 })).toBe(780);
++    // Already completely visible inside [scrollX, scrollX + visibleWidth]:
++    expect(uncoverLaneScrollX({ laneLeft: 996, laneRight: 1316, edge: 12, visibleWidth: 548, scrollX: 780 })).toBeNull();
++    // Clipped on the left (scrollX = 500 > laneLeft - 12 = 328): scrolls left minimally to 328, not 104.
++    expect(uncoverLaneScrollX({ laneLeft: 340, laneRight: 660, edge: 12, visibleWidth: 568, scrollX: 500 })).toBe(328);
++  });
+ });
  
--/** The space the host's popover puts around its content. */
--const HOST_POPOVER_INSET = 12;
- /** A finger's row on phones. */
- const TOUCH_ROW = 44;
- 
-@@ -53,8 +51,8 @@ function LevelMenu(props: PluginButtonContentProps & { select(level: TimelineLev
-   const title = compact ? null : <MenuGroupTitle title={text.title} theme={theme} />;
-   const levelRows = preferences.chatEnabled ? <>{title}{levels}<View testID="chat-switch-divider"><MenuSeparator color={border} /></View></> : null;
-   return (
--    // Wide, the host's popover pads its content; the rows keep the plugin menu's own inset instead.
--    <View testID="timeline-level-menu" style={compact ? undefined : { margin: -HOST_POPOVER_INSET, paddingVertical: MENU.padV }}>
-+    // The host provides a raw surface. The menu rows and title already own their horizontal insets.
-+    <View testID="timeline-level-menu" style={{ paddingVertical: MENU.padV }}>
-       {levelRows}
-       {chatRow}
-       {settings}
+ describe("sidebar selection", () => {
+diff --git a/test/unit/tasks-sidebar-tips.test.tsx b/test/unit/tasks-sidebar-tips.test.tsx
+index 25cdc767..3c4e0aba 100644
+--- a/test/unit/tasks-sidebar-tips.test.tsx
++++ b/test/unit/tasks-sidebar-tips.test.tsx
+@@ -184,6 +184,90 @@ describe("sidebar action tips", () => {
+     expect(setParams).toHaveBeenCalledOnce();
+     expect(setParams.mock.calls[0]![0]({ ...EMPTY_PARAMS, query: "test", hideSubtasks: true })).toEqual({ ...EMPTY_PARAMS, hideSubtasks: false });
+   });
++  it("switches cleanly between the overview sidebar and the interactive Bot Chat sidebar without hook order errors", async () => {
++    const card = previewSampleCards(NOW).find((item) => item.id === "sample-running")!;
++    const lanes = Object.fromEntries(LANE_ORDER.map((id) => [id, { id, cards: id === card.lane ? [card] : [] }]));
++    const dispatch = vi.fn();
++    const onOpen = vi.fn();
++    const FakeBotChat = ({ agentId }: { agentId: string }) => React.createElement("BotChatSlot", { testID: `bot-chat-${agentId}` });
++    const board = {
++      hostId: "local",
++      paseo: {},
++      visible: true,
++      language: "en",
++      strings: BOARD_STRINGS.en,
++      params: EMPTY_PARAMS,
++      defaults: { doneWindow: "7d", hideSubtasks: true },
++      laneOrder: LANE_ORDER,
++      lanes,
++      showEmptyGroups: true,
++      tasks: { ready: true, lanes, workspaces: [], providers: [], labels: [{ name: "Codex", color: "#a5876b" }] },
++      cardById: (id: string) => (id === card.id ? card : undefined),
++      setParams: () => {},
++      callbacks: { onOpen },
++      stop: { phase: () => "idle" },
++      read: { available: false },
++      unarchive: { available: false },
++      archive: { pending: () => false },
++      buttonsFor: () => [],
++    } as unknown as BoardController;
++
++    const root = await render(
++      <DetailsSidebar
++        board={board}
++        theme={THEME}
++        selection={{ id: null, tab: "messages", back: [] }}
++        dispatch={dispatch}
++        onLane={() => {}}
++        onReveal={() => {}}
++        touch={false}
++        sidebarBotChat={FakeBotChat}
++      />,
++    );
++    expect(host(root, "sidebar-stats")).toBeTruthy();
++    expect(host(root, "sidebar-group-tabs")).toBeTruthy();
++    expect(root.findAll((node) => typeof node.type === "string" && node.props.testID === "sidebar-bot-chat")).toHaveLength(0);
++
++    await act(async () => {
++      renderer!.update(
++        <DetailsSidebar
++          board={board}
++          theme={THEME}
++          selection={{ id: card.id, tab: "messages", back: [] }}
++          dispatch={dispatch}
++          onLane={() => {}}
++          onReveal={() => {}}
++          touch={false}
++          sidebarBotChat={FakeBotChat}
++        />,
++      );
++    });
++    expect(host(root, "sidebar-bot-chat")).toBeTruthy();
++    expect(host(root, `bot-chat-${card.id}`)).toBeTruthy();
++    expect(root.findAll((node) => typeof node.type === "string" && node.props.testID === "sidebar-stats")).toHaveLength(0);
++
++    await act(async () => host(root, "sidebar-bot-chat-open-workspace").props.onPress());
++    expect(onOpen).toHaveBeenCalledWith(card.id);
++    await act(async () => host(root, "sidebar-bot-chat-close").props.onPress());
++    expect(dispatch).toHaveBeenCalledWith({ type: "clear" });
++
++    await act(async () => {
++      renderer!.update(
++        <DetailsSidebar
++          board={board}
++          theme={THEME}
++          selection={{ id: null, tab: "messages", back: [] }}
++          dispatch={dispatch}
++          onLane={() => {}}
++          onReveal={() => {}}
++          touch={false}
++          sidebarBotChat={FakeBotChat}
++        />,
++      );
++    });
++    expect(host(root, "sidebar-stats")).toBeTruthy();
++    expect(host(root, "sidebar-group-tabs")).toBeTruthy();
++  });
+   it("restarts the countdown if a hovered undo button is unmounted", async () => {
+     vi.useFakeTimers();
+     const child = details("en").card.children[0]!;
+@@ -318,7 +402,7 @@ describe("sidebar action tips", () => {
+     expect(rows()[3]!.props.style.height).toBe(touch ? 44 : 36);
+     await act(async () => rows()[0]!.props.onPress());
+     expect(board.setParams).toHaveBeenCalledOnce();
+-    await act(async () => host(root, "sidebar-group-tab-FolderGit2").props.onPress());
++    await act(async () => host(root, "sidebar-group-tab-GitBranch").props.onPress());
+     expectLines(rows()[0]!, "Main", "Payments");
+     expectLines(rows()[1]!, "Website", "Website");
+     await act(async () => rows()[0]!.props.onPress());
+@@ -351,10 +435,10 @@ describe("sidebar action tips", () => {
+     await act(async () => input().props.onBlur());
+     expect(host(root, "sidebar-groups-search").props.style.borderColor).toBe(THEME.colors.border);
+     for (const [icon, query, label] of [
+-      ["Bot", "  CODEX ", "Codex 0"],
++      ["Bot", "FIX bug", "Bug fix 0"],
++      ["GitBranch", "payments main", "Main Payments 0"],
+       ["FolderKanban", "PAY", "Payments 0"],
+-      ["FolderGit2", "payments main", "Main Payments 0"],
+-      ["Tag", "FIX bug", "Bug fix 0"],
++      ["Cpu", "  CODEX ", "Codex 0"],
+     ]) {
+       await act(async () => host(root, `sidebar-group-tab-${icon}`).props.onPress());
+       expect(input().props.value).toBe("");
+@@ -370,7 +454,7 @@ describe("sidebar action tips", () => {
+       await act(async () => input().props.onChangeText(query));
+     }
+     await act(async () => host(root, "sidebar-group-tab-Bot").props.onPress());
+-    expect(input().props.value).toBe("  CODEX ");
++    expect(input().props.value).toBe("FIX bug");
+     await act(async () => rows()[0]!.props.onPress());
+     expect(board.setParams).toHaveBeenCalledOnce();
+   });
+@@ -478,6 +562,7 @@ describe("sidebar action tips", () => {
+     expect(iconSizes()).toEqual([14, 14, 14, 14]);
+     await act(async () => tabsAt(30));
+     expect(iconSizes()).toEqual([18, 18, 18, 18]);
++    await act(async () => host(root, "sidebar-group-tab-Cpu").props.onPress());
+     const filter = root.find((node) => typeof node.type === "string" && node.props.accessibilityRole === "checkbox");
+     expect(tip(filter)).toBe("Claude");
+     const controlHover = detailColors(taskTokens(THEME)).rowHover;
 diff --git a/test/unit/timeline-level-control.test.ts b/test/unit/timeline-level-control.test.ts
-index e05e0290..96e3ffe1 100644
+index 899697ff..6691dfcc 100644
 --- a/test/unit/timeline-level-control.test.ts
 +++ b/test/unit/timeline-level-control.test.ts
-@@ -160,8 +160,8 @@ describe("timeline level pill", () => {
+@@ -165,8 +165,8 @@ describe("timeline level pill", () => {
      expect(toggleStyle.height).toBeGreaterThanOrEqual(compact ? 44 : MENU.rowHeight);
      expect(toggleStyle.borderRadius).toBe(MENU.rowRadius);
      const menu = renderer.root.findAll((node) => String(node.type) === "View" && node.props.testID === "timeline-level-menu")[0]!;

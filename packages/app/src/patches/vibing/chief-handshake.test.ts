@@ -85,13 +85,17 @@ describe("chief frame detection", () => {
     for (const path of ["/h/local", "/settings", "/h/local/workspace/w", "/h/local/agent/a"]) {
       expect(chief.boundary.isEmbeddedRouteAllowed(path)).toBe(false);
     }
-    expect(chief.focus.isEmbeddedShortcutAllowed("message-input.action")).toBe(true);
-    expect(chief.focus.isEmbeddedShortcutAllowed("agent.interrupt")).toBe(true);
-    for (const action of ["command-center.toggle", "settings.toggle", "theme.cycle"]) {
+    expect(chief.focus.isEmbeddedShortcutAllowed("paseo/message-input.model-toggle")).toBe(true);
+    expect(chief.focus.isEmbeddedShortcutAllowed("paseo/agent.interrupt")).toBe(true);
+    for (const action of [
+      "paseo/command-center.toggle",
+      "paseo/settings.toggle",
+      "paseo/theme.cycle",
+    ]) {
       expect(chief.focus.isEmbeddedShortcutAllowed(action)).toBe(false);
     }
     const ordinary = await frame({ search: "" });
-    expect(ordinary.focus.isEmbeddedShortcutAllowed("command-center.toggle")).toBe(true);
+    expect(ordinary.focus.isEmbeddedShortcutAllowed("paseo/command-center.toggle")).toBe(true);
     expect(ordinary.boundary.isEmbeddedRouteAllowed("/h/local")).toBe(true);
   });
 });
