@@ -2694,9 +2694,120 @@ index 56de9567..8bf69e6f 100644
   * Projects' icons as Paseo's sidebar draws them: the uploaded image, or the
   * one the daemon found in the repository. `PaseoApi` has no icon call on
 diff --git a/test/unit/tasks-cards-web.test.ts b/test/unit/tasks-cards-web.test.ts
-index bfcfa8d4..b2cf0786 100644
+index bfcfa8d4..78d0a040 100644
 --- a/test/unit/tasks-cards-web.test.ts
 +++ b/test/unit/tasks-cards-web.test.ts
+@@ -507,7 +507,7 @@ describe("TaskCardView on web", () => {
+     expect(controls()).toHaveLength(0);
+     await act(async () => hovers.get(`task-card-${card.id}`)!.enter());
+     expect(controls()).toHaveLength(1);
+-    const stop = renderer.root.find((node) => typeof node.type === "string" && node.props.accessibilityLabel === "停止子任务");
++    const stop = renderer.root.find((node) => typeof node.type === "string" && node.props.accessibilityLabel === "停止子代理");
+     await act(async () => stop.props.onPress());
+     expect(onStop).toHaveBeenLastCalledWith(card, { withChildren: true });
+     await act(async () => renderer.update(element("confirming")));
+@@ -588,30 +588,30 @@ describe("TaskCardView on web", () => {
+     const running = await render(React.createElement(TaskCardView, props("sample-child-1", { onOpen, onStop: () => {} })));
+     const label = (root: ReactTestInstance, text: string) =>
+       root.findAll((node) => typeof node.type === "string" && node.props.accessibilityLabel === text)[0];
+-    expect(label(running.root, "打开")).toBeUndefined();
++    expect(label(running.root, "打开对话")).toBeUndefined();
+     await act(async () => hovers.get("task-card-sample-child-1")!.enter());
+     const overlay = running.root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-stop-overlay");
+     const order = overlay.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel);
+-    expect(order).toEqual(["停止", "打开父任务", "打开"]);
+-    await act(async () => label(running.root, "打开")!.props.onPress());
++    expect(order).toEqual(["停止", "打开父对话", "打开对话"]);
++    await act(async () => label(running.root, "打开对话")!.props.onPress());
+     expect(onOpen).toHaveBeenCalledWith("sample-child-1");
+-    await act(async () => label(running.root, "打开父任务")!.props.onPress());
++    await act(async () => label(running.root, "打开父对话")!.props.onPress());
+     expect(onOpen).toHaveBeenLastCalledWith("sample-running");
+     await act(async () => running.unmount());
+
+     const done = await render(React.createElement(TaskCardView, props("sample-done", { onOpen })));
+     await act(async () => hovers.get("task-card-sample-done")!.enter());
+     const alone = done.root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-open-overlay");
+-    expect(alone.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel)).toEqual(["打开"]);
++    expect(alone.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel)).toEqual(["打开对话"]);
+     await act(async () => done.unmount());
+   });
+
+   // Every request kind takes a tool permission's section: a real ExitPlanMode,
+   // a mode change and an unknown request too, each divider saying what it waits for.
+   it.each([
+-    { kind: "plan", divider: "待确认", answers: ["拒绝", "实施"], controls: ["停止", "打开"] },
+-    { kind: "plan-resume", divider: "待确认", answers: ["拒绝", "实施", "Implement with Bypass"], controls: ["停止", "打开"] },
+-    { kind: "mode", divider: "待授权", answers: ["允许", "拒绝"], controls: ["停止", "打开"] },
++    { kind: "plan", divider: "待确认", answers: ["拒绝", "实施"], controls: ["停止", "打开对话"] },
++    { kind: "plan-resume", divider: "待确认", answers: ["拒绝", "实施", "Implement with Bypass"], controls: ["停止", "打开对话"] },
++    { kind: "mode", divider: "待授权", answers: ["允许", "拒绝"], controls: ["停止", "打开对话"] },
+     // "去回答" opens the tab itself, so no Open beside Stop.
+     { kind: "other", divider: "待回答", answers: ["去回答"], controls: ["停止"] },
+   ] as const)("lays a $kind request out as a tool permission's section on the desktop", async ({ kind, divider, answers: labels, controls: controlLabels }) => {
+@@ -662,7 +662,7 @@ describe("TaskCardView on web", () => {
+     const request = host("task-card-permission")[0]!;
+     // Shown without hover, before the request; nothing floats over the footer.
+     expect(nodes.indexOf(controls)).toBeLessThan(nodes.indexOf(request));
+-    expect(controls.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel)).toEqual(["停止", "打开"]);
++    expect(controls.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel)).toEqual(["停止", "打开对话"]);
+     const divider = request.find((node) => typeof node.type === "string" && node.props.testID === "task-card-question-divider");
+     expect(texts(divider)).toEqual(["待授权", "·", "4m"]);
+     const answers = request.find((node) => typeof node.type === "string" && node.props.testID === "task-card-answer-actions");
+@@ -687,7 +687,7 @@ describe("TaskCardView on web", () => {
+     await act(async () => hovers.get("task-card-sample-done")!.enter());
+     const overlay = renderer.root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-archive-overlay");
+     const buttons = overlay.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button");
+-    expect(buttons.map((node) => node.props.accessibilityLabel)).toEqual(["归档", "打开"]);
++    expect(buttons.map((node) => node.props.accessibilityLabel)).toEqual(["归档", "打开对话"]);
+     await act(async () => buttons[0]!.props.onPress());
+     expect(onArchive).toHaveBeenCalledWith("sample-done");
+     expect(onOpen).not.toHaveBeenCalled();
+@@ -707,7 +707,7 @@ describe("TaskCardView on web", () => {
+     await act(async () => hovers.get("task-card-sample-done")!.enter());
+     const unreadOverlay = marked.root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-archive-overlay");
+     const unreadButtons = unreadOverlay.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button");
+-    expect(unreadButtons.map((node) => node.props.accessibilityLabel)).toEqual(["保持未读", "归档", "打开"]);
++    expect(unreadButtons.map((node) => node.props.accessibilityLabel)).toEqual(["保持未读", "归档", "打开对话"]);
+     await act(async () => unreadButtons[0]!.props.onPress());
+     expect(onUnread).toHaveBeenCalledWith(expect.objectContaining({ id: "sample-done" }));
+     await act(async () => marked.unmount());
+@@ -738,7 +738,7 @@ describe("TaskCardView on web", () => {
+     await act(async () => hovers.get(`task-card-${card.id}`)!.enter());
+     const overlay = renderer.root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-read-overlay");
+     const buttons = overlay.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button");
+-    expect(buttons.map((node) => node.props.accessibilityLabel)).toEqual(["标为已读", "归档", "打开"]);
++    expect(buttons.map((node) => node.props.accessibilityLabel)).toEqual(["标为已读", "归档", "打开对话"]);
+     await act(async () => buttons[1]!.props.onPress());
+     expect(onArchive).toHaveBeenCalledWith(card.id);
+     expect(onRead).not.toHaveBeenCalled();
+@@ -788,7 +788,7 @@ describe("TaskCardView on web", () => {
+     await act(async () =>
+       root.find((node) => typeof node.type === "string" && node.props.accessibilityLabel === "停止选项").props.onPress(),
+     );
+-    expect(texts(root)).toContain("连同子任务一起停止");
++    expect(texts(root)).toContain("连同子代理一起停止");
+
+     await act(async () =>
+       root.find((node) => typeof node.type === "string" && node.props.accessibilityState?.expanded === false).props.onPress(),
+@@ -796,7 +796,7 @@ describe("TaskCardView on web", () => {
+     const jump = () =>
+       root
+         .find((node) => typeof node.type === "string" && node.props.accessibilityLabel === "Measure the sidebar ring 运行中")
+-        .find((node) => typeof node.type === "string" && node.props.accessibilityLabel === "在工作区中打开");
++        .find((node) => typeof node.type === "string" && node.props.accessibilityLabel === "在特性分支中打开");
+     expect(jump().props.disabled).toBe(true);
+     const row = () => root.find((node) => typeof node.type === "string" && node.props.testID === "subtask-sample-child-1");
+     const backdrop = row().props.style.backgroundColor;
+@@ -810,7 +810,7 @@ describe("TaskCardView on web", () => {
+     jump().props.onPress();
+     expect(onOpen).toHaveBeenCalledWith("sample-child-1");
+     // The menu is still open: the card never lost its hover.
+-    expect(texts(root)).toContain("连同子任务一起停止");
++    expect(texts(root)).toContain("连同子代理一起停止");
+     await act(async () => renderer.unmount());
+   });
+
 @@ -906,7 +906,7 @@ describe("TaskCardView right-click menu", () => {
        unarchive: state === "archived" ? vi.fn() : undefined,
        openParent: state === "child" ? vi.fn() : undefined,
@@ -2706,8 +2817,67 @@ index bfcfa8d4..b2cf0786 100644
      };
      const sections = cardMenuSections(props("sample-running").card, cardStrings("en"), actions);
      const verify = (sections: MenuSection[]) => {
+@@ -950,7 +950,7 @@ describe("TaskCardView right-click menu", () => {
+     const renderer = await render(React.createElement(TaskCardView, props("sample-running", { compact: true })));
+     const surface = () => renderer.root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-sample-running");
+     await act(async () => surface().props.onLongPress());
+-    expect(rows(renderer.root)).toContain("复制会话 ID");
++    expect(rows(renderer.root)).toContain("复制对话 ID");
+     expect(renderer.root.findAll((node) => (node.type as unknown) === "Modal")).toHaveLength(1);
+     await act(async () => renderer.unmount());
+     const desktop = await render(React.createElement(TaskCardView, props("sample-running")));
+@@ -964,17 +964,17 @@ describe("TaskCardView right-click menu", () => {
+     const root = renderer.root;
+     expect(root.findAll((node) => node.props.testID === "task-card-menu")).toHaveLength(0);
+     await act(async () => contextMenus.get("task-card-sample-running")!({ x: 40, y: 60 }, null));
+-    expect(rows(root)).toEqual(["打开", "修改标题", "复制会话 ID", "复制标题", "复制工作区名称", "复制项目名称", "停止"]);
++    expect(rows(root)).toEqual(["打开对话", "修改标题", "复制对话 ID", "复制标题", "复制特性分支名称", "复制应用名称", "停止"]);
+
+     copies.length = 0;
+-    await choose(root, "复制会话 ID");
++    await choose(root, "复制对话 ID");
+     expect(copies).toEqual(["sample-running"]);
+     expect(root.findAll((node) => node.props.testID === "task-card-menu")).toHaveLength(0);
+
+     // A parent's Stop opens "only this / with subtasks"; either stops without the confirm step.
+     await act(async () => contextMenus.get("task-card-sample-running")!({ x: 40, y: 60 }, null));
+     await choose(root, "停止");
+-    await choose(root, "连同子任务一起停止");
++    await choose(root, "连同子代理一起停止");
+     expect(onStop).toHaveBeenCalledWith(expect.objectContaining({ id: "sample-running" }), { withChildren: true, dialog: true });
+     await act(async () => renderer.unmount());
+   });
+@@ -993,8 +993,8 @@ describe("TaskCardView right-click menu", () => {
+     expect(colors(row("停止"))).toEqual({ text: danger, icon: danger });
+     expect(colors(row("复制标题")).text).not.toBe(danger);
+     await choose(root, "停止");
+-    expect(colors(row("仅停止此任务"))).toEqual({ text: danger, icon: danger });
+-    expect(colors(row("连同子任务一起停止"))).toEqual({ text: danger, icon: danger });
++    expect(colors(row("仅停止此对话"))).toEqual({ text: danger, icon: danger });
++    expect(colors(row("连同子代理一起停止"))).toEqual({ text: danger, icon: danger });
+     await act(async () => renderer.unmount());
+   });
+
+@@ -1290,7 +1290,7 @@ describe("TaskCardView hover hints", () => {
+       expect(await show("title", { left: 134, top: 80, width: 260, height: 40 })).toBe(props("sample-running").card.title);
+       expect(openDetailsLayer).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ isConnected: true }), "below");
+       expect(await show("timer", { left: 180, top: 230, width: 60, height: 18 })).toBe("本轮已运行：12m 30s");
+-      expect(await show("subtasks", { left: 112, top: 166, width: 80, height: 20 })).toBe("3 个子任务：2 运行中 · 1 已完成");
++      expect(await show("subtasks", { left: 112, top: 166, width: 80, height: 20 })).toBe("3 个子代理：2 运行中 · 1 已完成");
+
+       // Touch has no hover, and leaving the card closes the hint.
+       await act(async () => listeners.get("pointerleave")!({}));
+@@ -1373,7 +1373,7 @@ describe("TaskCardView hover hints", () => {
+       await act(async () => listeners.get("pointerover")!({ pointerType: "mouse", target: mark("action-open-parent", { left: 300, top: 230, width: 28, height: 28 }) }));
+       await act(async () => { vi.advanceTimersByTime(400); });
+       const hint = root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-hint");
+-      expect(texts(hint).join("")).toBe("打开父任务");
++      expect(texts(hint).join("")).toBe("打开父对话");
+
+       await act(async () => row.props.onLayout({ nativeEvent: { layout: { width: 900 } } }));
+       expect(keys()).not.toEqual(expect.arrayContaining(["action-open-parent", "action-open"]));
 diff --git a/test/unit/tasks-cards.test.ts b/test/unit/tasks-cards.test.ts
-index 464d5203..f911e453 100644
+index 464d5203..8776b403 100644
 --- a/test/unit/tasks-cards.test.ts
 +++ b/test/unit/tasks-cards.test.ts
 @@ -418,7 +418,7 @@ describe("unavailable task operations", () => {
@@ -2719,24 +2889,628 @@ index 464d5203..f911e453 100644
      const keys = (sections: ReturnType<typeof cardMenuSections>) => sections.flatMap((section) => section.items.map((item) => item.key));
      const stop = vi.fn();
      const withStop = cardMenuSections(card, cardStrings("en"), { ...all, stop });
-@@ -2887,7 +2887,7 @@ describe("TaskCardView actions", () => {
+@@ -1175,7 +1175,7 @@ describe("TaskCardView rows", () => {
+     const footer = hostByTestId(tree.root, "task-card-footer");
+     // Native shows Open all the time, on its own row under the footer.
+     expect(texts(footer)).toEqual([RUNNING_START, "12m 30s"]);
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开"]);
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开对话"]);
+     expect(icons(hostByTestId(footer, "task-card-started"))).toEqual(["Clock"]);
+     expect(icons(hostByTestId(footer, "task-card-timer"))).toEqual(["Hourglass"]);
+     expect(texts(tree.root).some((text) => text.includes("未提交"))).toBe(false);
+@@ -1227,7 +1227,7 @@ describe("TaskCardView rows", () => {
+     expect(pills(tree.root)).toEqual([
+       ["pill-model", "GPT-5.5 Codex"],
+     ]);
+-    expect(texts(tree.root)).toEqual(["Port the status ring to React Native", "GPT-5.5 Codex", "·", "Medium", RUNNING_START, "12m 30s", "打开"]);
++    expect(texts(tree.root)).toEqual(["Port the status ring to React Native", "GPT-5.5 Codex", "·", "Medium", RUNNING_START, "12m 30s", "打开对话"]);
+     expect(hostByTestId(tree.root, "pill-model").findAll((node) => (node.type as unknown) === "Image")).toHaveLength(0);
+     // No jump arrow on the title row: Open sits on the row under the footer.
+     expect(icons(hostByTestId(tree.root, "task-card-title-row"))).not.toContain("ArrowUpRight");
+@@ -1382,13 +1382,13 @@ describe("TaskCardView rows", () => {
+     expect(flat(separator.props.style).flexShrink).toBe(0);
+     // Non-breaking spaces around the separator: a web text box drops a leading space.
+     expect(String(separator.props.children)).toBe("\u00a0\u203a\u00a0");
+-    byLabel(tree.root, "定位到父任务").props.onPress();
++    byLabel(tree.root, "定位到父对话").props.onPress();
+     expect(onReveal).toHaveBeenCalledWith("sample-running");
+     // The card's long-press menu shows the parent's card too.
+     onReveal.mockClear();
+     await act(async () => hostByTestId(tree.root, "task-card-sample-child-1").props.onLongPress({ nativeEvent: { pageX: 140, pageY: 280 } }));
+     const reveal = hostByTestId(tree.root, "task-card-menu").find(
+-      (node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "显示父任务卡片",
++      (node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "显示父对话卡片",
+     );
+     await act(async () => reveal.props.onPress());
+     expect(onReveal).toHaveBeenCalledWith("sample-running");
+@@ -1396,7 +1396,7 @@ describe("TaskCardView rows", () => {
+     const orphan = { ...sample("sample-child-1"), parent: { id: "gone", title: null, missing: true, archived: true } };
+     await act(async () => tree.update(cardElement(orphan, { onReveal, fields: fields("minimal") })));
+     // Its title unknown: the generic name, and the Archived tag beside it.
+-    expect(texts(hostByTestId(tree.root, "task-card-meta"))).toEqual(["父任务", "已归档"]);
++    expect(texts(hostByTestId(tree.root, "task-card-meta"))).toEqual(["父对话", "已归档"]);
+     expect(icons(hostByTestId(tree.root, "task-card-meta-archived"))).toEqual(["Archive"]);
+     const named = { ...orphan, parent: { ...orphan.parent, title: "多设备连接" } };
+     await act(async () => tree.update(cardElement(named, { onReveal, fields: fields("minimal") })));
+@@ -1404,7 +1404,7 @@ describe("TaskCardView rows", () => {
+     // A parent whose workspace is archived says so instead.
+     const parked = { ...orphan, parent: { id: "parked", title: "整理推送链路", missing: true, archived: false, archivedAs: "workspace" as const } };
+     await act(async () => tree.update(cardElement(parked, { onReveal, fields: fields("minimal") })));
+-    expect(texts(hostByTestId(tree.root, "task-card-meta"))).toEqual(["整理推送链路", "工作区已归档"]);
++    expect(texts(hostByTestId(tree.root, "task-card-meta"))).toEqual(["整理推送链路", "特性分支已归档"]);
+     // On the board in the archived lane: still tagged, the link still reveals it.
+     const inLane = { ...orphan, parent: { id: "lane", title: "多设备连接", missing: false, archived: false, archivedAs: "agent" as const } };
+     await act(async () => tree.update(cardElement(inLane, { onReveal, fields: fields("minimal") })));
+@@ -1422,7 +1422,7 @@ describe("TaskCardView rows", () => {
+       // Restored: on the board, not archived.
+       { parent: { missing: false, archived: false }, zh: "多设备连接", en: "多设备连接" },
+       // Unreadable: no title, archive unknown.
+-      { parent: { title: null, archived: null }, zh: "父任务", en: "Parent task" },
++      { parent: { title: null, archived: null }, zh: "父对话", en: "Parent chat" },
+     ];
+     for (const { parent, zh, en } of cases) {
+       await act(async () => tree.update(cardElement(inferred(parent), { onReveal, fields: fields("minimal") })));
+@@ -1444,11 +1444,11 @@ describe("TaskCardView rows", () => {
+     try {
+       const web = await render(cardElement(inferred({ archivedAs: "agent" }), { onReveal, fields: fields("minimal") }));
+       expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("历史关联根据归档时间推测，可能有误");
+-      expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("父任务：已归档");
++      expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("父对话：已归档");
+       await act(async () => web.update(cardElement(inferred({ archived: false, archivedAs: "workspace" }), { onReveal, fields: fields("minimal") })));
+-      expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("父任务：工作区已归档");
++      expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("父对话：特性分支已归档");
+       await act(async () => web.update(cardElement(inferred({ missing: false, archived: false }), { onReveal, fields: fields("minimal") })));
+-      expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("父任务当前未归档");
++      expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("父对话当前未归档");
+       await act(async () => web.update(cardElement(inferred({ archived: null }), { onReveal, fields: fields("minimal"), language: "en" })));
+       expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("Parent archive status unknown");
+       await act(async () => web.update(cardElement(orphan, { onReveal, fields: fields("minimal"), language: "en" })));
+@@ -1770,8 +1770,8 @@ describe("TaskCardView rows", () => {
+
+   // A mode change, a real ExitPlanMode and an unknown request take a tool permission's section.
+   it.each([
+-    { kind: "mode", divider: "待授权", answers: ["允许", "拒绝"], controls: ["打开"] },
+-    { kind: "plan", divider: "待确认", answers: ["拒绝", "实施"], controls: ["打开"] },
++    { kind: "mode", divider: "待授权", answers: ["允许", "拒绝"], controls: ["打开对话"] },
++    { kind: "plan", divider: "待确认", answers: ["拒绝", "实施"], controls: ["打开对话"] },
+     { kind: "other", divider: "待回答", answers: ["去回答"], controls: [] },
+   ] as const)("draws a $kind request's summary, its answers and the remaining count in its section", async ({ kind, divider, answers, controls }) => {
+     const base = sample("sample-input");
+@@ -1859,7 +1859,7 @@ describe("TaskCardView rows", () => {
+     const request = hostByTestId(tree.root, "task-card-permission");
+     expect(rows(tree.root, card.id)).not.toContain("task-card-footer");
+     expect(rows(tree.root, card.id).indexOf("task-card-control-row")).toBeLessThan(rows(tree.root, card.id).indexOf("task-card-permission"));
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开"]);
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开对话"]);
+     // The divider says it waits for approval, and how long; the request's text loses its icon, as a question's does.
+     expect(texts(hostByTestId(request, "task-card-question-divider"))).toEqual(["待授权", "·", "4m"]);
+     expect(hostByTestId(request, "task-card-answer-row").findAll((node) => node.props.testID === "task-card-footer")).toHaveLength(0);
+@@ -2293,7 +2293,7 @@ describe("TaskCardView actions", () => {
+   it("puts Open under the footer, its arrow after the label, and opens on a press of the card", async () => {
+     const onOpen = vi.fn();
+     const tree = await render(cardElement(sample("sample-done"), { onOpen }));
+-    const open = byLabel(hostByTestId(tree.root, "task-card-control-row"), "打开");
++    const open = byLabel(hostByTestId(tree.root, "task-card-control-row"), "打开对话");
+     expect(icons(open)).toEqual(["ArrowUpRight"]);
+     expect(icons(tree.root).filter((name) => name === "ArrowUpRight")).toHaveLength(1);
+     expect(flat(open.props.style)).toMatchObject({ height: 28, borderRadius: 6 });
+@@ -2302,7 +2302,7 @@ describe("TaskCardView actions", () => {
+     expect(onOpen.mock.calls).toEqual([["sample-done"], ["sample-done"]]);
+
+     await act(async () => tree.update(cardElement(sample("sample-done"), { onOpen: undefined })));
+-    expect(texts(tree.root)).not.toContain("打开");
++    expect(texts(tree.root)).not.toContain("打开对话");
+     expect(hostByTestId(tree.root, "task-card-sample-done").props.onPress).toBeUndefined();
+   });
+
+@@ -2310,11 +2310,11 @@ describe("TaskCardView actions", () => {
+     const onOpen = vi.fn();
+     const archived = { ...sample("sample-done"), lane: "archived" as const, status: "archived" as const, archived: "agent" as const };
+     const tree = await render(cardElement(archived, { onOpen }));
+-    expect(texts(tree.root)).not.toContain("打开");
++    expect(texts(tree.root)).not.toContain("打开对话");
+     expect(hostByTestId(tree.root, "task-card-sample-done").props.onPress).toBeUndefined();
+
+     await act(async () => tree.update(cardElement({ ...archived, archived: "workspace" }, { onOpen })));
+-    byLabel(hostByTestId(tree.root, "task-card-control-row"), "打开").props.onPress();
++    byLabel(hostByTestId(tree.root, "task-card-control-row"), "打开对话").props.onPress();
+     expect(onOpen).toHaveBeenCalledWith("sample-done");
+   });
+
+@@ -2322,7 +2322,7 @@ describe("TaskCardView actions", () => {
+     const onArchive = vi.fn();
+     const done = sample("sample-done");
+     const tree = await render(cardElement(done, { onOpen: vi.fn(), onArchive }));
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["归档", "打开"]);
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["归档", "打开对话"]);
+     expect(icons(hostByTestId(tree.root, "task-card-archive"))).toEqual(["Archive"]);
+     // A yellow outline and label with no fill; Open stays a plain outline.
+     const yellow = taskTokens(LIGHT).card;
+@@ -2338,7 +2338,7 @@ describe("TaskCardView actions", () => {
+     expect(onArchive).toHaveBeenCalledWith("sample-done");
+
+     await act(async () => tree.update(cardElement(done, { compact: true, onOpen: vi.fn(), onArchive })));
+-    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["归档", "打开"]);
++    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["归档", "打开对话"]);
+     expect(flat(hostByTestId(tree.root, "task-card-archive").props.style).flexGrow).toBe(0);
+     expect(flat(hostByTestId(tree.root, "task-card-open-tab").props.style).flexGrow).toBe(1);
+
+@@ -2354,12 +2354,12 @@ describe("TaskCardView actions", () => {
+     for (const id of ["sample-unread", "sample-failed"]) {
+       const review = { ...sample(id), readable: true };
+       const tree = await render(cardElement(review, { onOpen: vi.fn(), onArchive, onRead: vi.fn() }));
+-      expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["标为已读", "归档", "打开"]);
++      expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["标为已读", "归档", "打开对话"]);
+       hostByTestId(tree.root, "task-card-archive").props.onPress();
+       expect(onArchive).toHaveBeenLastCalledWith(id);
+
+       await act(async () => tree.update(cardElement(review, { compact: true, onOpen: vi.fn(), onArchive, onRead: vi.fn() })));
+-      expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["标为已读", "归档", "打开"]);
++      expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["标为已读", "归档", "打开对话"]);
+       await act(async () => tree.unmount());
+     }
+   });
+@@ -2368,7 +2368,7 @@ describe("TaskCardView actions", () => {
+     const onUnread = vi.fn();
+     const done = sample("sample-done");
+     const tree = await render(cardElement(done, { onOpen: vi.fn(), onArchive: vi.fn(), onUnread }));
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["保持未读", "归档", "打开"]);
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["保持未读", "归档", "打开对话"]);
+     expect(hostByTestId(tree.root, "task-card-unread").findAll((node) => typeof node.type === "string" && node.props.testID === "unread-icon")).toHaveLength(1);
+     const lane = taskTokens(LIGHT).status.success;
+     expect(flat(hostByTestId(tree.root, "task-card-unread").props.style)).toMatchObject({ backgroundColor: "transparent", borderColor: lane });
+@@ -2377,7 +2377,7 @@ describe("TaskCardView actions", () => {
+     expect(onUnread).toHaveBeenCalledWith(done);
+
+     await act(async () => tree.update(cardElement(done, { compact: true, onOpen: vi.fn(), onArchive: vi.fn(), onUnread })));
+-    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["保持未读", "归档", "打开"]);
++    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["保持未读", "归档", "打开对话"]);
+     expect(flat(hostByTestId(tree.root, "task-card-unread").props.style).flexGrow).toBe(0);
+
+     await act(async () => tree.update(cardElement(sample("sample-running"), { onUnread })));
+@@ -2423,14 +2423,14 @@ describe("TaskCardView actions", () => {
+     const row = hostByTestId(tree.root, "task-card-control-row");
+     expect(flat(row.props.style)).toMatchObject({ flexDirection: "row", justifyContent: "flex-end" });
+     // A subtask's Open parent sits before Open.
+-    expect(texts(row)).toEqual(["停止", "打开父任务", "打开"]);
++    expect(texts(row)).toEqual(["停止", "打开父对话", "打开对话"]);
+   });
+
+   it("leaves Open out beside a question's Answer, which opens the tab itself", async () => {
+     const card = { ...sample("sample-input"), permission: { requestId: "q", kind: "question" as const, title: "Which database?", summary: null, actions: [], remaining: 0 } };
+     const tree = await render(cardElement(card, { permissionButtons: permissionButtons(card.permission, "zh") }));
+     expect(texts(tree.root)).toContain("去回答");
+-    expect(texts(tree.root)).not.toContain("打开");
++    expect(texts(tree.root)).not.toContain("打开对话");
+   });
+
+   it("keeps Open visible next to the question dialog button without hover", async () => {
+@@ -2440,9 +2440,9 @@ describe("TaskCardView actions", () => {
+     const tree = await render(cardElement(card, { onOpen, permissionButtons: permissionButtons(card.permission, "zh", true) }));
+     const row = hostByTestId(tree.root, "task-card-answer-actions");
+     expect(texts(row)).toContain("查看问题");
+-    expect(texts(row)).not.toContain("打开");
++    expect(texts(row)).not.toContain("打开对话");
+     const controls = hostByTestId(tree.root, "task-card-control-row");
+-    expect(texts(controls)).toContain("打开");
++    expect(texts(controls)).toContain("打开对话");
+     const question = hostByTestId(tree.root, "task-card-permission");
+     // The divider centers the label and wait together between its lines.
+     const divider = hostByTestId(question, "task-card-question-divider");
+@@ -2464,47 +2464,47 @@ describe("TaskCardView actions", () => {
+   it("ends a phone card's action bar with Open, its arrow after the label", async () => {
+     const onOpen = vi.fn();
+     const running = await render(cardElement(sample("sample-running"), { compact: true, onOpen, onStop: () => {} }));
+-    expect(icons(byLabel(running.root, "打开"))).toEqual(["ArrowUpRight"]);
+-    expect(texts(hostByTestId(running.root, "task-card-actions"))).toEqual(["停止", "打开"]);
++    expect(icons(byLabel(running.root, "打开对话"))).toEqual(["ArrowUpRight"]);
++    expect(texts(hostByTestId(running.root, "task-card-actions"))).toEqual(["停止", "打开对话"]);
+     // The details sheet's proportions: Open takes the room, Stop is as wide as its label.
+-    expect(flat(byLabel(running.root, "打开").props.style)).toMatchObject({ flexGrow: 1 });
++    expect(flat(byLabel(running.root, "打开对话").props.style)).toMatchObject({ flexGrow: 1 });
+     expect(flat(hostByTestId(running.root, "task-card-stop").props.style)).toMatchObject({ flexGrow: 0 });
+-    byLabel(running.root, "打开").props.onPress();
++    byLabel(running.root, "打开对话").props.onPress();
+     expect(onOpen).toHaveBeenCalledWith("sample-running");
+     await act(async () => running.unmount());
+
+     // A subtask adds Open parent before Open; the two share the room Stop leaves.
+     const child = await render(cardElement(sample("sample-child-1"), { compact: true, onOpen, onStop: () => {} }));
+-    expect(texts(hostByTestId(child.root, "task-card-actions"))).toEqual(["停止", "打开父任务", "打开"]);
+-    expect(flat(byLabel(child.root, "打开父任务").props.style)).toMatchObject({ flexGrow: 1 });
+-    byLabel(child.root, "打开父任务").props.onPress();
++    expect(texts(hostByTestId(child.root, "task-card-actions"))).toEqual(["停止", "打开父对话", "打开对话"]);
++    expect(flat(byLabel(child.root, "打开父对话").props.style)).toMatchObject({ flexGrow: 1 });
++    byLabel(child.root, "打开父对话").props.onPress();
+     expect(onOpen).toHaveBeenLastCalledWith("sample-running");
+     // An archived parent has no tab Paseo would show: no Open parent.
+     await act(async () => child.update(cardElement({ ...sample("sample-child-1"), parent: { id: "sample-running", title: "Port", missing: true, archived: true } }, { compact: true, onOpen, onStop: () => {} })));
+-    expect(texts(hostByTestId(child.root, "task-card-actions"))).toEqual(["停止", "打开"]);
++    expect(texts(hostByTestId(child.root, "task-card-actions"))).toEqual(["停止", "打开对话"]);
+     await act(async () => child.unmount());
+
+     // A done card has nothing else to do, so Open stands alone.
+     const done = await render(cardElement(sample("sample-done"), { compact: true }));
+-    expect(texts(hostByTestId(done.root, "task-card-actions"))).toEqual(["打开"]);
++    expect(texts(hostByTestId(done.root, "task-card-actions"))).toEqual(["打开对话"]);
+     await act(async () => done.unmount());
+
+     // A mode request's and a plan's answers sit under its divider too: Open keeps its label beside Stop.
+     const input = asKind(sample("sample-input"), "mode");
+     for (const asking of [input, asExitPlan(sample("sample-input"))]) {
+       const allow = await render(cardElement(asking, { compact: true, onOpen, onStop: () => {}, permissionButtons: permissionButtons(asking.permission!, "zh") }));
+-      expect(texts(hostByTestId(allow.root, "task-card-actions"))).toEqual(["停止", "打开"]);
++      expect(texts(hostByTestId(allow.root, "task-card-actions"))).toEqual(["停止", "打开对话"]);
+       expect(texts(hostByTestId(allow.root, "task-card-question-actions"))).toEqual(asking.permission!.kind === "plan" ? ["拒绝", "实施"] : ["允许", "拒绝"]);
+-      expect(flat(byLabel(allow.root, "打开").props.style)).toMatchObject({ flexGrow: 1 });
++      expect(flat(byLabel(allow.root, "打开对话").props.style)).toMatchObject({ flexGrow: 1 });
+       expect(flat(hostByTestId(allow.root, "task-card-stop").props.style)).toMatchObject({ flexGrow: 0 });
+       await act(async () => allow.unmount());
+     }
+     // A tool permission's Allow and Deny sit under its divider, as a question's options do: Open keeps its label beside Stop.
+     const tool = sample("sample-input");
+     const toolCard = await render(cardElement(tool, { compact: true, onOpen, onStop: () => {}, permissionButtons: permissionButtons(tool.permission!, "zh") }));
+-    expect(texts(hostByTestId(toolCard.root, "task-card-actions"))).toEqual(["停止", "打开"]);
++    expect(texts(hostByTestId(toolCard.root, "task-card-actions"))).toEqual(["停止", "打开对话"]);
+     expect(texts(hostByTestId(toolCard.root, "task-card-question-actions"))).toEqual(["允许", "拒绝"]);
+-    expect(flat(byLabel(toolCard.root, "打开").props.style)).toMatchObject({ flexGrow: 1 });
++    expect(flat(byLabel(toolCard.root, "打开对话").props.style)).toMatchObject({ flexGrow: 1 });
+     expect(flat(hostByTestId(toolCard.root, "task-card-stop").props.style)).toMatchObject({ flexGrow: 0 });
+     await act(async () => toolCard.unmount());
+     const question = { ...input, permission: { requestId: "q", kind: "question" as const, title: "Which database?", summary: null, actions: [], remaining: 0 } };
+@@ -2589,7 +2589,7 @@ describe("TaskCardView actions", () => {
+     // A phone puts it in the action bar, at Stop's touch size.
+     const phone = await render(cardElement(card, { onRead, compact: true }));
+     const bar = phone.root.find((node) => node.props.testID === "task-card-actions");
+-    expect(texts(bar)).toEqual(["标为已读", "打开"]);
++    expect(texts(bar)).toEqual(["标为已读", "打开对话"]);
+     expect(flat(byLabel(bar, "标为已读").props.style)).toMatchObject({ flexGrow: 0 });
+     expect(flat(byLabel(bar, "标为已读").props.style)).toMatchObject({ minHeight: 32, borderRadius: 7 });
+   });
+@@ -2609,7 +2609,7 @@ describe("TaskCardView actions", () => {
+     // The parent's menu leads "stop only this" with the same icon.
+     await act(async () => byLabel(tree.root, "停止选项").props.onPress());
+     const [only] = tree.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
+-    expect(texts(only!)).toEqual(["仅停止此任务"]);
++    expect(texts(only!)).toEqual(["仅停止此对话"]);
+     expect(icons(only!)).toEqual(["Power"]);
+     await act(async () => tree.unmount());
+     renderer = null;
+@@ -2643,10 +2643,10 @@ describe("TaskCardView actions", () => {
+     const card = sample("sample-running");
+     const tree = await render(cardElement(card, { onStop }));
+     await act(async () => byLabel(tree.root, "停止选项").props.onPress());
+-    expect(texts(tree.root)).toEqual(expect.arrayContaining(["仅停止此任务", "连同子任务一起停止", "2"]));
++    expect(texts(tree.root)).toEqual(expect.arrayContaining(["仅停止此对话", "连同子代理一起停止", "2"]));
+     await act(async () =>
+       tree.root
+-        .find((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityRole === "menuitem" && texts(node)[0] === "连同子任务一起停止")
++        .find((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityRole === "menuitem" && texts(node)[0] === "连同子代理一起停止")
+         .props.onPress(),
+     );
+     expect(onStop).toHaveBeenCalledWith(card, { withChildren: true });
+@@ -2809,7 +2809,7 @@ describe("TaskCardView actions", () => {
+     byLabel(tree.root, "mac studio run check 运行中").props.onPress();
+     expect(onReveal).toHaveBeenCalledWith("sub-1", base.id);
+     expect(onOpen).not.toHaveBeenCalled();
+-    byLabel(list, "在父任务的 tab 中打开").props.onPress();
++    byLabel(list, "在父对话中打开").props.onPress();
+     expect(onOpen).toHaveBeenCalledWith(base.id);
+   });
+
+@@ -2852,12 +2852,12 @@ describe("TaskCardView actions", () => {
+     expect(onSelect).toHaveBeenCalledWith(card);
+     expect(onOpen).not.toHaveBeenCalled();
+     // A subagent has no tab of its own, so its Open would be its parent's: Open parent alone.
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开父任务"]);
+-    await act(async () => byLabel(tree.root, "打开父任务").props.onPress());
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开父对话"]);
++    await act(async () => byLabel(tree.root, "打开父对话").props.onPress());
+     expect(onOpen).toHaveBeenCalledWith(base.id);
+     // The phone's row too.
+     await act(async () => tree.update(cardElement(card, { onOpen, onSelect, onDetails, onStop, compact: true })));
+-    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["打开父任务"]);
++    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["打开父对话"]);
+     await act(async () => tree.update(cardElement(card, { onOpen, onSelect, onDetails, onStop })));
+     expect(texts(hostByTestId(tree.root, "task-card-meta-parent"))).toEqual([base.title]);
+     // Its id is a tool call's: the menu copies no session ID.
+@@ -2866,7 +2866,7 @@ describe("TaskCardView actions", () => {
+     const items = cardMenuSections(card, cardStrings("zh"), { copy: () => {}, open: () => {}, openParent: () => {}, revealParent: () => {}, children: 0 })[0]!.items;
+     expect(items.map((item) => item.icon)).toEqual(["ArrowUpRight", "CornerLeftUp", "LocateFixed"]);
+     const open = items.map((item) => item.label);
+-    expect(open).toEqual(["打开", "打开父任务", "显示父任务卡片"]);
++    expect(open).toEqual(["打开对话", "打开父对话", "显示父对话卡片"]);
+   });
+
+   it("offers a single children-only menu action instead of an invalid self-stop", () => {
+@@ -2875,7 +2875,7 @@ describe("TaskCardView actions", () => {
+     const sections = cardMenuSections(card, cardStrings("zh"), { copy() {}, stop, children: 2, childrenOnly: true });
+     const items = sections.find((section) => section.key === "actions")!.items;
+     expect(items).toHaveLength(1);
+-    expect(items[0]).toMatchObject({ label: "停止子任务", danger: true });
++    expect(items[0]).toMatchObject({ label: "停止子代理", danger: true });
+     expect(items[0]!.submenu).toBeUndefined();
+     items[0]!.onSelect?.();
+     expect(stop).toHaveBeenCalledWith(true);
+@@ -2887,22 +2887,24 @@ describe("TaskCardView actions", () => {
      const sections = cardMenuSections(card, cardStrings("zh"), {
        copy: () => {},
        children: 0,
 -      filters: { state: { agent: true, workspace: false, project: false }, select },
-+      filters: { state: { agent: true, workspace: false, project: false, label: null }, select },
++      filters: { state: { agent: true, workspace: false, project: false, label: false }, select },
      });
      const filter = sections.find((section) => section.key === "filter")!.items[0]!;
      expect(filter).toMatchObject({ label: "筛选", icon: "Filter" });
-@@ -2901,7 +2901,7 @@ describe("TaskCardView actions", () => {
-     rows[2]!.onSelect!();
-     expect(select).toHaveBeenCalledWith("workspace");
+     const rows = filter.submenu![0]!.items;
+-    // Agent, project, then workspace. A card has no single label, so Labels is not a row.
+     expect(rows.map((item) => [item.label, item.detail, item.checked])).toEqual([
+-      ["只看此 Agent", card.providerLabel, true],
+-      ["只看此项目", card.location.projectName, false],
+-      ["只看此工作区", card.location.workspaceTitle ?? card.location.workspaceName ?? card.location.branch, false],
++      ["只看此机器人", card.labels[0]!.name, false],
++      ["只看此特性分支", card.location.workspaceTitle ?? card.location.workspaceName ?? card.location.branch, false],
++      ["只看此应用", card.location.projectName, false],
++      ["只看此模型服务", card.providerLabel, true],
+     ]);
+-    rows[2]!.onSelect!();
+-    expect(select).toHaveBeenCalledWith("workspace");
++    rows[0]!.onSelect!();
++    expect(select).toHaveBeenLastCalledWith("label");
++    rows[1]!.onSelect!();
++    expect(select).toHaveBeenLastCalledWith("workspace");
      // A row whose value the card lacks is left out.
 -    const noProject = cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0, filters: { state: { agent: false, workspace: false, project: null }, select } });
+-    expect(noProject.find((section) => section.key === "filter")!.items[0]!.submenu![0]!.items.map((item) => item.key)).toEqual(["filter-agent", "filter-workspace"]);
 +    const noProject = cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0, filters: { state: { agent: false, workspace: false, project: null, label: null }, select } });
-     expect(noProject.find((section) => section.key === "filter")!.items[0]!.submenu![0]!.items.map((item) => item.key)).toEqual(["filter-agent", "filter-workspace"]);
++    expect(noProject.find((section) => section.key === "filter")!.items[0]!.submenu![0]!.items.map((item) => item.key)).toEqual(["filter-workspace", "filter-agent"]);
      // Without the board's filters (a static preview), no Filter group.
      expect(cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0 }).some((section) => section.key === "filter")).toBe(false);
+   });
+@@ -2986,7 +2988,7 @@ describe("TaskCardView actions", () => {
+     ]);
+     expect(hostByTestId(groups[0]!, "status-running")).toBeDefined();
+     expect(hostByTestId(groups[1]!, "status-done")).toBeDefined();
+-    expect(pill.props.accessibilityLabel).toBe("3 个子任务：2 运行中 · 1 已完成");
++    expect(pill.props.accessibilityLabel).toBe("3 个子代理：2 运行中 · 1 已完成");
+   });
+ });
+
+@@ -3520,7 +3522,7 @@ describe("TaskDetailCards", () => {
+     const onOpen = vi.fn();
+     const tree = await render(details(sample("sample-running"), { onOpen, sessionTokens: { total: 15_322_587, cached: 14_943_278 } }));
+     const header = hostByTestId(tree.root, "detail-header");
+-    expect(texts(header).slice(0, 11)).toEqual(["运行中", "本轮 12:30", "Port the status ring to React Native", "GPT-5.5 Codex", "Medium", "Bypass", "frontend", "p1", "board", "打开", "已打开"]);
++    expect(texts(header).slice(0, 11)).toEqual(["运行中", "本轮 12:30", "Port the status ring to React Native", "GPT-5.5 Codex", "Medium", "Bypass", "frontend", "p1", "board", "打开对话", "已打开"]);
+     // The turn's block: its clock, the session's tokens so far and the context ring (86% is past the warning line).
+     const turn = hostByTestId(tree.root, "detail-turn");
+     expect(texts(turn)).toEqual(["本轮计时", "12:30", "上一轮 18m", "累计 token", "15.3M", "缓存占 98%", "上下文", "86%", "172k / 200k"]);
+@@ -3661,7 +3663,7 @@ describe("TaskDetailCards", () => {
+     await act(async () => tree.update(details(inferred({}), { onJump, unarchive })));
+     expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联", "取消归档"]);
+     expect(icons(hostByTestId(tree.root, "detail-parent-tag"))).toEqual(["Archive"]);
+-    expect(hostByTestId(tree.root, "detail-parent").props.accessibilityLabel).toBe("父任务: 多设备连接, 历史关联, 父任务：已归档\n历史关联根据归档时间推测，可能有误");
++    expect(hostByTestId(tree.root, "detail-parent").props.accessibilityLabel).toBe("父对话: 多设备连接, 历史关联, 父对话：已归档\n历史关联根据归档时间推测，可能有误");
+     await act(async () => tree.update(details(inferred({ missing: false, archived: false }), { onJump, unarchive })));
+     expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联"]);
+     expect(icons(hostByTestId(tree.root, "detail-parent-tag"))).toEqual(["Info"]);
+@@ -3670,14 +3672,14 @@ describe("TaskDetailCards", () => {
+     await act(async () => tree.update(details(inferred({ archived: false }), { onJump, onOpen: vi.fn(), unarchive })));
+     expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联", "不在看板上"]);
+     await act(async () => tree.update(details(inferred({ title: null, archived: null }), { onJump, unarchive }, "en")));
+-    expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["Parent task", "History"]);
+-    expect(hostByTestId(tree.root, "detail-parent").props.accessibilityLabel).toBe("Parent: Parent task, History, Parent archive status unknown\nThe former relationship is inferred from archive timing and may be incorrect");
++    expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["Parent chat", "History"]);
++    expect(hostByTestId(tree.root, "detail-parent").props.accessibilityLabel).toBe("Parent: Parent chat, History, Parent archive status unknown\nThe former relationship is inferred from archive timing and may be incorrect");
+     const platform = globalThis as { __rnMockOS?: string };
+     const saved = platform.__rnMockOS;
+     platform.__rnMockOS = "web";
+     try {
+       const web = await render(details(inferred({ archivedAs: "workspace", archived: false }), { onJump }));
+-      expect(hostByTestId(web.root, "detail-parent-tag").props.dataSet?.bctip).toContain("父任务：工作区已归档");
++      expect(hostByTestId(web.root, "detail-parent-tag").props.dataSet?.bctip).toContain("父对话：特性分支已归档");
+       await act(async () => web.update(details(inferred({ missing: false, archived: false }), { onJump }, "en")));
+       expect(hostByTestId(web.root, "detail-parent-tag").props.dataSet?.bctip).toContain("Parent is not currently archived");
+     } finally {
+@@ -4592,7 +4594,7 @@ describe("TaskDetailCards", () => {
+     const bar = (card: TaskCard, more: Record<string, unknown> = {}) =>
+       React.createElement(DetailActionBar, { card, theme: LIGHT, language: "zh", strings, onOpen: vi.fn(), ...more });
+     const running = await render(bar(sample("sample-running"), { stop: { phase: "idle", onPress: vi.fn() } }));
+-    expect(texts(hostByTestId(running.root, "detail-action-bar"))).toEqual(["停止", "打开"]);
++    expect(texts(hostByTestId(running.root, "detail-action-bar"))).toEqual(["停止", "打开对话"]);
+     // Open uses the theme's accent outline, while the surface stays unchanged.
+     const look = taskTokens(LIGHT).card;
+     expect(flat(hostByTestId(running.root, "detail-bar-open").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: look.primaryBorder, borderWidth: 0.5 });
+@@ -4602,7 +4604,7 @@ describe("TaskDetailCards", () => {
+     const asking = await render(bar(card, { onPermission: vi.fn(), permissionButtons: permissionButtons(card.permission!, "zh") }));
+     const labels = asking.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel);
+     // Deny, then allow, then the tab shrunk to a square at the right.
+-    expect(labels).toEqual(["拒绝", "允许", "打开"]);
++    expect(labels).toEqual(["拒绝", "允许", "打开对话"]);
+     expect(flat(byLabel(asking.root, "允许").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: look.primaryBorder });
+     expect(flat(byLabel(asking.root, "拒绝").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: taskTokens(LIGHT).danger });
+     await act(async () => asking.unmount());
+@@ -4639,14 +4641,14 @@ describe("TaskDetailCards", () => {
+     // A done task: Archive as wide as its label, then Open taking the rest.
+     const archive = { pending: vi.fn(() => false), press: vi.fn() };
+     const done = await render(bar(sample("sample-done"), { archive }));
+-    expect(texts(hostByTestId(done.root, "detail-action-bar"))).toEqual(["归档", "打开"]);
++    expect(texts(hostByTestId(done.root, "detail-action-bar"))).toEqual(["归档", "打开对话"]);
+     expect(flat(hostByTestId(done.root, "detail-bar-archive").props.style)).toMatchObject({ flexGrow: 0, backgroundColor: taskTokens(LIGHT).card.background, borderColor: taskTokens(LIGHT).card.archiveBorder });
+     await act(async () => hostByTestId(done.root, "detail-bar-archive").props.onPress());
+     expect(archive.press).toHaveBeenCalledWith("sample-done");
+     const markUnread = { pending: vi.fn(() => false), press: vi.fn() };
+     const marked = sample("sample-done");
+     await act(async () => done.update(bar(marked, { archive, markUnread })));
+-    expect(texts(hostByTestId(done.root, "detail-action-bar"))).toEqual(["保持未读", "归档", "打开"]);
++    expect(texts(hostByTestId(done.root, "detail-action-bar"))).toEqual(["保持未读", "归档", "打开对话"]);
+     const columns = done.root.findAll((node) => typeof node.type === "string" && ["detail-bar-unread", "detail-bar-archive", "detail-bar-open"].includes(node.props.testID));
+     expect(columns.map((node) => node.props.testID)).toEqual(["detail-bar-unread", "detail-bar-archive", "detail-bar-open"]);
+     expect(hostByTestId(done.root, "detail-bar-unread").findAll((node) => typeof node.type === "string" && node.props.testID === "unread-icon")).toHaveLength(1);
+@@ -4657,7 +4659,7 @@ describe("TaskDetailCards", () => {
+   it.each(["zh", "en"] as const)("names children-only stops consistently in the details and phone bar in %s", async (language) => {
+     const card = { ...sample("sample-running"), stoppable: false, waitingOnSubtasks: true };
+     const onPress = vi.fn();
+-    const label = language === "zh" ? "停止子任务" : "Stop subtasks";
++    const label = language === "zh" ? "停止子代理" : "Stop subagents";
+     for (const surface of ["header", "bar"] as const) {
+       const element = (phase: StopPhase) => surface === "header"
+         ? details(card, { stop: { phase, onPress } }, language)
+@@ -4698,9 +4700,9 @@ describe("TaskDetailCards", () => {
+   it("leads the desktop header's actions with Open and ends the touch header's with it", async () => {
+     const more = { onOpen: vi.fn(), stop: { phase: "idle", onPress: vi.fn() } };
+     const desk = await render(details(sample("sample-running"), more));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开", "已打开", "停止"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开对话", "已打开", "停止"]);
+     await act(async () => desk.update(details(sample("sample-running"), { ...more, touch: true })));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["停止", "打开", "已打开"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["停止", "打开对话", "已打开"]);
+   });
+
+   it("offers the card's Mark read in the details header and the phone's bar", async () => {
+@@ -4708,7 +4710,7 @@ describe("TaskDetailCards", () => {
+     const unread: TaskCard = { ...sample("sample-unread"), readable: true, openTab: false };
+     const markRead = { pending: vi.fn(() => false), press: vi.fn() };
+     const desk = await render(details(unread, { onOpen: vi.fn(), markRead }));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开", "标为已读"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开对话", "标为已读"]);
+     expect(icons(hostByTestId(desk.root, "detail-read"))).toEqual(["CheckCheck"]);
+     // The unread green, as on the card; a failed card's stays plain.
+     expect(flat(hostByTestId(desk.root, "detail-read").props.style)).toMatchObject({ borderColor: tokens.card.readBorder });
+@@ -4716,7 +4718,7 @@ describe("TaskDetailCards", () => {
+     expect(markRead.press).toHaveBeenCalledWith(unread);
+     const failed: TaskCard = { ...unread, status: "failed" };
+     await act(async () => desk.update(details(failed, { onOpen: vi.fn(), markRead, touch: true })));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["标为已读", "打开"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["标为已读", "打开对话"]);
+     expect(flat(hostByTestId(desk.root, "detail-read").props.style)).toMatchObject({ borderColor: tokens.card.buttonBorder });
+     // Not readable, or nothing to mark it with: no button.
+     await act(async () => desk.update(details({ ...unread, readable: false }, { onOpen: vi.fn(), markRead })));
+@@ -4726,7 +4728,7 @@ describe("TaskDetailCards", () => {
+     const bar = (card: TaskCard, more: Record<string, unknown> = {}) =>
+       React.createElement(DetailActionBar, { card, theme: LIGHT, language: "zh", strings: BOARD_STRINGS.zh.sidebar, onOpen: vi.fn(), markRead, ...more });
+     const phone = await render(bar(unread));
+-    expect(texts(hostByTestId(phone.root, "detail-action-bar"))).toEqual(["标为已读", "打开"]);
++    expect(texts(hostByTestId(phone.root, "detail-action-bar"))).toEqual(["标为已读", "打开对话"]);
+     expect(flat(hostByTestId(phone.root, "detail-bar-read").props.style)).toMatchObject({ flexGrow: 0, borderColor: tokens.card.readBorder });
+     // Working: the same label, dimmed, a spinner where the icon was, no second press.
+     markRead.pending.mockReturnValue(true);
+@@ -4741,16 +4743,16 @@ describe("TaskDetailCards", () => {
+     const child: TaskCard = { ...sample("sample-child-1"), openTab: false };
+     const parentId = child.parent!.id;
+     const desk = await render(details(child, { onOpen }));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开父任务", "打开"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开父对话", "打开对话"]);
+     expect(icons(hostByTestId(desk.root, "detail-open-parent"))).toEqual(["CornerLeftUp"]);
+     await act(async () => hostByTestId(desk.root, "detail-open-parent").props.onPress());
+     expect(onOpen).toHaveBeenLastCalledWith(parentId);
+     await act(async () => desk.update(details(child, { onOpen, touch: true, stop: { phase: "idle", onPress: vi.fn() } })));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["停止", "打开父任务", "打开"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["停止", "打开父对话", "打开对话"]);
+     // A provider subagent's own tab is the parent's: "Open parent" alone, taking the row, as on its card.
+     const subagent: TaskCard = { ...child, subagent: { subtitle: "Explore" } };
+     await act(async () => desk.update(details(subagent, { onOpen })));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开父任务"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开父对话"]);
+     expect(flat(hostByTestId(desk.root, "detail-open-parent").props.style)).toMatchObject({ flexGrow: 1 });
+     // Its parent archived, it has nothing to open.
+     await act(async () => desk.update(details({ ...subagent, parent: { ...child.parent!, archived: true } }, { onOpen })));
+@@ -4758,11 +4760,11 @@ describe("TaskDetailCards", () => {
+     // An archived parent's tab would not stay: no Open parent, as on the card.
+     const archivedParent: TaskCard = { ...child, parent: { ...child.parent!, archived: true } };
+     await act(async () => desk.update(details(archivedParent, { onOpen })));
+-    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开"]);
++    expect(texts(hostByTestId(desk.root, "detail-actions"))).toEqual(["打开对话"]);
+     await act(async () => desk.unmount());
+     renderer = null;
+     const bar = await render(React.createElement(DetailActionBar, { card: subagent, theme: LIGHT, language: "zh", strings: BOARD_STRINGS.zh.sidebar, onOpen }));
+-    expect(texts(hostByTestId(bar.root, "detail-action-bar"))).toEqual(["打开父任务"]);
++    expect(texts(hostByTestId(bar.root, "detail-action-bar"))).toEqual(["打开父对话"]);
+     expect(flat(hostByTestId(bar.root, "detail-bar-open-parent").props.style)).toMatchObject({ borderColor: taskTokens(LIGHT).card.primaryBorder });
+     await act(async () => hostByTestId(bar.root, "detail-bar-open-parent").props.onPress());
+     expect(onOpen).toHaveBeenLastCalledWith(parentId);
+@@ -4880,7 +4882,7 @@ describe("TaskDetailCards", () => {
+   it("shows hints and hover feedback on the detail chips", async () => {
+     const card = { ...sample("sample-input"), labels: [{ name: "linear", color: null }] };
+     const tree = await render(details(card));
+-    for (const [id, tip] of [["detail-model", `模型：${card.providerLabel} Opus 5.5`], ["detail-thinking", "思考强度：High"], ["detail-mode", "模式：Bypass"], ["detail-label-linear", "标签：linear"]] as const) {
++    for (const [id, tip] of [["detail-model", `模型：${card.providerLabel} Opus 5.5`], ["detail-thinking", "思考强度：High"], ["detail-mode", "模式：Bypass"], ["detail-label-linear", "机器人：linear"]] as const) {
+       const chip = hostByTestId(tree.root, id);
+       expect(tree.root.findAll((node) => node.props.testID === id && node.props.tip === tip)).toHaveLength(1);
+       const background = flat(chip.props.style).backgroundColor;
+@@ -4955,7 +4957,7 @@ describe("overlays in the board's menu chrome", () => {
+       // The menu panel's edge is its own half-point colour (`menuChrome().edge`).
+       expect(flat(panel.props.style)).toMatchObject({ ...chromeOf(theme), borderColor: menuChrome(theme).edge });
+       const rows = menu.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
+-      expect(rows.map((row) => texts(row))).toEqual([["仅停止此任务"], ["连同子任务一起停止", "2"]]);
++      expect(rows.map((row) => texts(row))).toEqual([["仅停止此对话"], ["连同子代理一起停止", "2"]]);
+       for (const row of rows) expect(flat(row.props.style)).toMatchObject({ height: 30, borderRadius: 6, marginHorizontal: 4 });
+       // Leading marks: Stop's Power; the parent and child task hierarchy.
+       expect(icons(rows[0]!)).toEqual(["Power"]);
+@@ -4977,7 +4979,7 @@ describe("overlays in the board's menu chrome", () => {
+     await act(async () => byLabel(tree.root, "归档选项").props.onPress());
+     const menu = hostByTestId(tree.root, "task-card-archive-split-menu");
+     const rows = menu.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
+-    expect(rows.map((row) => texts(row))).toEqual([["仅归档当前卡片"], ["同时归档所有子任务", "3"]]);
++    expect(rows.map((row) => texts(row))).toEqual([["仅归档当前卡片"], ["同时归档所有子代理", "3"]]);
+     await act(async () => rows[1]!.props.onPress());
+     expect(onArchive).toHaveBeenLastCalledWith(card.id, "tree");
+   });
+@@ -5304,8 +5306,8 @@ describe("formatters", () => {
+
+   it("summarises subtasks", () => {
+     const children = sample("sample-running").children;
+-    expect(subtaskSummary(children, "zh")).toBe("3 个子任务：2 运行中 · 1 已完成");
+-    expect(subtaskSummary(children, "en")).toBe("3 subtasks: 2 running · 1 done");
++    expect(subtaskSummary(children, "zh")).toBe("3 个子代理：2 运行中 · 1 已完成");
++    expect(subtaskSummary(children, "en")).toBe("3 subagents: 2 running · 1 done");
+   });
+
+   it("derives the prototype's tokens from the host colours", () => {
+@@ -5422,16 +5424,16 @@ describe("responsive task actions", () => {
+         label.props.onLayout({ nativeEvent: { layout: { width: texts(label).join("").includes("父") ? 120 : 50 } } });
+       }
+     });
+-    expect(icons(byLabel(tree.root, "打开父任务"))).toEqual(["CornerLeftUp"]);
+-    expect(texts(byLabel(tree.root, "打开父任务"))).toEqual([]);
++    expect(icons(byLabel(tree.root, "打开父对话"))).toEqual(["CornerLeftUp"]);
++    expect(texts(byLabel(tree.root, "打开父对话"))).toEqual([]);
+     expect(texts(byLabel(tree.root, "停止"))).toEqual([]);
+-    expect(texts(byLabel(tree.root, "打开"))).toEqual(["打开"]);
+-    byLabel(tree.root, "打开父任务").props.onPress();
++    expect(texts(byLabel(tree.root, "打开对话"))).toEqual(["打开对话"]);
++    byLabel(tree.root, "打开父对话").props.onPress();
+     expect(onOpen).toHaveBeenLastCalledWith(card.parent!.id);
+-    byLabel(tree.root, "打开").props.onPress();
++    byLabel(tree.root, "打开对话").props.onPress();
+     expect(onOpen).toHaveBeenLastCalledWith(card.id);
+     await act(async () => row().props.onLayout({ nativeEvent: { layout: { width: 900 } } }));
+-    expect(texts(byLabel(tree.root, "打开父任务"))).toEqual(["打开父任务"]);
++    expect(texts(byLabel(tree.root, "打开父对话"))).toEqual(["打开父对话"]);
+     expect(texts(byLabel(tree.root, "停止"))).toEqual(["停止"]);
+   });
+
+@@ -5483,10 +5485,10 @@ describe("TaskCardView long-press menu", () => {
+     expect(onSelect).not.toHaveBeenCalled();
+     expect(onDetails).not.toHaveBeenCalled();
+     expect(rows(tree.root).map((row) => row.props.accessibilityLabel)).toEqual([
+-      "打开", "修改标题", "复制会话 ID", "复制标题", "复制工作区名称", "复制项目名称", "仅停止此任务", "连同子任务一起停止",
++      "打开对话", "修改标题", "复制对话 ID", "复制标题", "复制特性分支名称", "复制应用名称", "仅停止此对话", "连同子代理一起停止",
+     ]);
+     expect(rows(tree.root).every((row) => Number(flat(row.props.style).minHeight ?? flat(row.props.style).height) >= 44)).toBe(true);
+-    await choose(tree.root, "连同子任务一起停止");
++    await choose(tree.root, "连同子代理一起停止");
+     expect(onStop).toHaveBeenCalledWith(card, { withChildren: true, dialog: true });
+     expect(tree.root.findAll((node) => typeof node.type === "string" && node.props.testID === "task-card-menu")).toHaveLength(0);
+   });
+@@ -5496,7 +5498,7 @@ describe("TaskCardView long-press menu", () => {
+     const tree = await render(cardElement(sample("sample-running"), { compact }));
+     const open = () => hostByTestId(tree.root, "task-card-sample-running").props.onLongPress({ nativeEvent: { pageX: 140, pageY: 280 } });
+     await act(async () => open());
+-    await choose(tree.root, "复制会话 ID");
++    await choose(tree.root, "复制对话 ID");
+     expect(clipboard.copyText).toHaveBeenCalledWith("sample-running");
+     await act(async () => open());
+     await act(async () => {
 diff --git a/test/unit/tasks-data.test.ts b/test/unit/tasks-data.test.ts
 index 626299f4..61ee826a 100644
 --- a/test/unit/tasks-data.test.ts
