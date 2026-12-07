@@ -116,6 +116,48 @@ describe("submitAgentInput", () => {
     },
   );
 
+  it("preserves a newer draft edited while an image send waits for storage", async () => {
+    const storageReady = createDeferredPromise<void>();
+    const attachments = [{ kind: "image", metadata: { id: "pasted" } }];
+    let revision = 1;
+    const clearDraft = vi.fn();
+    const setUserInput = vi.fn();
+    const setAttachments = vi.fn();
+    const setIsProcessing = vi.fn();
+    const submitMessage = vi.fn(async () => {});
+
+    const pending = submitAgentInput({
+      message: "original draft",
+      attachments,
+      isAgentRunning: false,
+      canSubmit: true,
+      queueMessage: vi.fn(),
+      submitMessage,
+      getDraftRevision: () => revision,
+      clearDraft,
+      setUserInput,
+      setAttachments,
+      setSendError: vi.fn(),
+      setIsProcessing,
+      withAttachmentCheckpoint: async (run) => {
+        await storageReady.promise;
+        return await run();
+      },
+    });
+
+    expect(setIsProcessing).toHaveBeenLastCalledWith(true);
+    expect(submitMessage).not.toHaveBeenCalled();
+    revision += 1;
+    storageReady.resolve();
+
+    await expect(pending).resolves.toBe("submitted");
+    expect(submitMessage).toHaveBeenCalledWith({ message: "original draft", attachments });
+    expect(setUserInput).not.toHaveBeenCalled();
+    expect(setAttachments).not.toHaveBeenCalled();
+    expect(clearDraft).not.toHaveBeenCalled();
+    expect(setIsProcessing).toHaveBeenLastCalledWith(false);
+  });
+
   it("preserves the composer before an in-flight submit resolves when requested", async () => {
     const deferred = createDeferredPromise<void>();
     const attachments = [{ id: "img-1" }];

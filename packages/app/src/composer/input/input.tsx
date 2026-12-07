@@ -70,6 +70,7 @@ import {
   collectImageFilesFromClipboardData,
   filesToImageAttachments,
 } from "@/utils/image-attachments-from-files";
+import { withDraftAttachmentCheckpoint } from "@/stores/draft-store";
 import { isRasterImageFile } from "@/attachments/file-types";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
@@ -580,15 +581,15 @@ function usePasteEffect(args: PasteEffectArgs): void {
 
       event.preventDefault();
 
-      void filesToImageAttachments(imageFiles)
-        .then((pastedAttachments) => {
-          if (disposed || pastedAttachments.length === 0) return;
+      void withDraftAttachmentCheckpoint(async () => {
+        if (disposed) return;
+        const pastedAttachments = await filesToImageAttachments(imageFiles);
+        if (!disposed && pastedAttachments.length > 0) {
           onAddImages(pastedAttachments);
-          return;
-        })
-        .catch((error) => {
-          console.error("[MessageInput] Failed to process pasted images:", error);
-        });
+        }
+      }).catch((error) => {
+        console.error("[MessageInput] Failed to process pasted images:", error);
+      });
     };
 
     textarea.addEventListener("paste", handlePaste);

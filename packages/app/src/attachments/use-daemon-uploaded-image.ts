@@ -3,6 +3,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createAssistantImageAcquisitionCache } from "@/assistant-image/acquisition-cache";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { persistAttachmentFromBytes } from "@/attachments/service";
+import { getAttachmentStore } from "@/attachments/store";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import type { DaemonUploadedImageAttachment } from "@/types/stream";
@@ -48,34 +49,43 @@ export function useDaemonUploadedImage(input: {
     }
 
     let cancelled = false;
-    const retained = uploadedImageCache.acquireRetained(cacheKey, async () => {
-      const file = await client.readFile(target.cwd, target.path);
-      return await persistAttachmentFromBytes({
-        id: buildLocalAttachmentId(serverId, image.id),
-        bytes: file.bytes,
-        mimeType: image.mimeType || file.mime,
-        fileName: image.fileName,
+    let release: (() => void) | undefined;
+    const acquire = async () => {
+      const cached = uploadedImageCache.peek(cacheKey);
+      if (cached?.storageType === "web-indexeddb") {
+        const store = await getAttachmentStore();
+        // Other workspace frames may have collected bytes from an unmounted preview.
+        if (store.has && !(await store.has({ attachment: cached }))) {
+          uploadedImageCache.invalidate(cacheKey, cached);
+        }
+      }
+      if (cancelled) return;
+
+      const retained = uploadedImageCache.acquireRetained(cacheKey, async () => {
+        const file = await client.readFile(target.cwd, target.path);
+        return await persistAttachmentFromBytes({
+          id: buildLocalAttachmentId(serverId, image.id),
+          bytes: file.bytes,
+          mimeType: image.mimeType || file.mime,
+          fileName: image.fileName,
+        });
+      });
+      release = retained.release;
+      const metadata = await retained.promise;
+      if (!cancelled) setResolved({ key: cacheKey, metadata });
+    };
+
+    void acquire().catch((error) => {
+      console.warn("[attachments] Failed to load uploaded user message image", {
+        id: image.id,
+        path: image.path,
+        error,
       });
     });
 
-    void retained.promise
-      .then((metadata) => {
-        if (!cancelled) {
-          setResolved({ key: cacheKey, metadata });
-        }
-        return undefined;
-      })
-      .catch((error) => {
-        console.warn("[attachments] Failed to load uploaded user message image", {
-          id: image.id,
-          path: image.path,
-          error,
-        });
-      });
-
     return () => {
       cancelled = true;
-      retained.release();
+      release?.();
     };
   }, [cacheKey, client, image.fileName, image.id, image.mimeType, image.path, serverId]);
 

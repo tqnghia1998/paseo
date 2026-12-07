@@ -57,6 +57,7 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   setIsProcessing: (isProcessing: boolean) => void;
   onSubmitError?: (error: unknown) => void;
   failedToSendMessage?: string;
+  withAttachmentCheckpoint?: <T>(run: () => Promise<T>) => Promise<T>;
 }
 
 export async function submitAgentInput<TAttachment>(
@@ -64,7 +65,6 @@ export async function submitAgentInput<TAttachment>(
 ): Promise<AgentInputSubmitResult> {
   const trimmedMessage = input.message.trim();
   const attachments = input.attachments;
-  const shouldClearOnSubmit = input.submitBehavior !== "preserve-and-lock";
 
   if (
     !trimmedMessage &&
@@ -79,14 +79,44 @@ export async function submitAgentInput<TAttachment>(
     return "noop";
   }
 
+  const attachmentIds = collectManagedAttachmentIds(attachments);
+  const checkpoint = attachmentIds.length > 0 ? input.withAttachmentCheckpoint : undefined;
+  const initialRevision =
+    checkpoint && input.submitBehavior !== "preserve-and-lock" ? input.getDraftRevision() : null;
+  const deliver = () => deliverAgentInput(input, trimmedMessage, attachmentIds, initialRevision);
+  input.setSendError(null);
+  input.setIsProcessing(true);
+  try {
+    return checkpoint ? await checkpoint(deliver) : await deliver();
+  } catch (error) {
+    input.onSubmitError?.(error);
+    input.setSendError(
+      error instanceof Error
+        ? error.message
+        : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
+    );
+    return "failed";
+  } finally {
+    input.setIsProcessing(false);
+  }
+}
+
+async function deliverAgentInput<TAttachment>(
+  input: AgentInputSubmitActionInput<TAttachment>,
+  trimmedMessage: string,
+  attachmentIds: string[],
+  initialRevision: number | null,
+): Promise<AgentInputSubmitResult> {
+  const attachments = input.attachments;
+  const preserveAndLock = input.submitBehavior === "preserve-and-lock";
+  const shouldClearOnSubmit =
+    !preserveAndLock && (initialRevision === null || input.getDraftRevision() === initialRevision);
   const shouldQueue = input.isAgentRunning && !input.forceSend;
 
   // Retain local attachment files before clearing the draft so scheduled GC cannot
   // delete them while delivery is in flight (especially queued sends that add no
   // timeline row) or before a failed send restores them to the composer.
-  const releaseAttachments = collectManagedAttachmentIds(attachments).map((id) =>
-    retainAttachmentForGarbageCollection(id),
-  );
+  const releaseAttachments = attachmentIds.map((id) => retainAttachmentForGarbageCollection(id));
 
   try {
     // Clear immediately so the submitted timeline row and composer state stay in sync.
@@ -95,30 +125,23 @@ export async function submitAgentInput<TAttachment>(
       input.setAttachments([]);
     }
     const submittedRevision = shouldClearOnSubmit ? input.getDraftRevision() : null;
-    input.setSendError(null);
-    input.setIsProcessing(true);
 
     try {
       const deliver = shouldQueue ? input.queueMessage : input.submitMessage;
       await deliver({ message: trimmedMessage, attachments });
-      if (!shouldClearOnSubmit || input.getDraftRevision() === submittedRevision) {
+      if (
+        preserveAndLock ||
+        (submittedRevision !== null && input.getDraftRevision() === submittedRevision)
+      ) {
         input.clearDraft("sent");
       }
-      input.setIsProcessing(false);
       return shouldQueue ? "queued" : "submitted";
     } catch (error) {
-      input.onSubmitError?.(error);
       if (shouldClearOnSubmit && input.getDraftRevision() === submittedRevision) {
         input.setUserInput(trimmedMessage);
         input.setAttachments(attachments);
       }
-      input.setSendError(
-        error instanceof Error
-          ? error.message
-          : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
-      );
-      input.setIsProcessing(false);
-      return "failed";
+      throw error;
     }
   } finally {
     for (const release of releaseAttachments) {

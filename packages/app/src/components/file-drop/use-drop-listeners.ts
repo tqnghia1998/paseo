@@ -10,6 +10,7 @@ import {
   resolveRasterImageMimeType,
 } from "@/attachments/file-types";
 import { isWeb } from "@/constants/platform";
+import { withDraftAttachmentCheckpoint } from "@/stores/draft-store";
 import type { DroppedItem, DroppedPathItem, FileDropSink } from "./types";
 import {
   parseWorkspaceFileDragPayload,
@@ -269,11 +270,11 @@ export function useDropListeners({
         if (!onFiles || imageFiles.length === 0) return;
 
         try {
-          const attachments = await Promise.all(imageFiles.map(fileToImageAttachment));
-          // No post-persist busy re-check: a mixed drop's own generic upload flips the busy flag,
-          // and re-checking would discard the image from the same drop. The guard at drop start
-          // already rejects drops that begin while busy.
-          onFiles(attachments);
+          await withDraftAttachmentCheckpoint(async () => {
+            const attachments = await Promise.all(imageFiles.map(fileToImageAttachment));
+            // A mixed drop's own generic upload can mark the composer busy before this finishes.
+            onFiles(attachments);
+          });
         } catch (error) {
           console.error("[useDropListeners] Failed to process dropped files:", error);
         }

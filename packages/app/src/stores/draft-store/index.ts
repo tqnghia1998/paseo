@@ -8,7 +8,11 @@ import {
   persistAttachmentFromDataUrl,
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
-import { collectRetainedAttachmentIds } from "@/attachments/gc-retention";
+import {
+  collectRetainedAttachmentIds,
+  withAttachmentCollectionLock,
+  withAttachmentStorageProtection,
+} from "@/attachments/gc-retention";
 import { isWorkspaceTabDraftKey } from "@/stores/draft-keys";
 import { queuedMessagePersistence } from "@/patches/vibing/queued-messages";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -123,6 +127,22 @@ export function flushDraftPersistStorage(): Promise<void> {
   return draftPersistStorage?.flush() ?? Promise.resolve();
 }
 
+export async function withDraftAttachmentCheckpoint<T>(run: () => Promise<T>): Promise<T> {
+  if (!webDraftStorage) return await run();
+  try {
+    return await withAttachmentStorageProtection(async () => {
+      try {
+        return await run();
+      } finally {
+        await flushDraftPersistStorage();
+      }
+    });
+  } finally {
+    // A collection requested during the checkpoint may have skipped the busy lock.
+    scheduleAttachmentGc();
+  }
+}
+
 function createDraftRecord(input: {
   draft: DraftInput;
   lifecycle: DraftLifecycleState;
@@ -180,6 +200,14 @@ const migrateLegacyImages: MigrateLegacyImages = async (images) => {
 
 async function runAttachmentGc(): Promise<void> {
   gcScheduled = false;
+  try {
+    await withAttachmentCollectionLock(collectUnusedAttachments);
+  } catch (error) {
+    console.warn("[DraftStore] Attachment garbage collection failed", error);
+  }
+}
+
+async function collectUnusedAttachments(): Promise<void> {
   // Queues restore after draft hydration. Other workspace frames also share
   // attachment bytes, so an in-memory snapshot cannot authorize their deletion.
   let persistedQueueIds: ReadonlySet<string>;
@@ -247,11 +275,7 @@ async function runAttachmentGc(): Promise<void> {
     }
   }
 
-  try {
-    await garbageCollectAttachments({ referencedIds });
-  } catch (error) {
-    console.warn("[DraftStore] Attachment garbage collection failed", error);
-  }
+  await garbageCollectAttachments({ referencedIds });
 }
 
 function collectStreamUserImageIds(

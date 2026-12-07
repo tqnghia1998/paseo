@@ -7,6 +7,7 @@ export interface AssistantImageAcquisitionCache<T> {
     locate: () => Promise<T>,
   ): { promise: Promise<T>; value?: T; release: () => void };
   peek(key: string): T | undefined;
+  invalidate(key: string, value: T): void;
   size(): number;
 }
 
@@ -151,6 +152,10 @@ export function createAssistantImageAcquisitionCache<T>(input: {
       entries.delete(key);
       entries.set(key, entry);
       return entry.value;
+    },
+    invalidate(key, value) {
+      const entry = entries.get(key);
+      if (entry?.resolved && entry.value === value) evict(key, entry);
     },
     size() {
       return entries.size;

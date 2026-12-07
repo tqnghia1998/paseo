@@ -1,6 +1,20 @@
+// @vitest-environment jsdom
+import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
-import { openFolderWorkspace } from "./folder-workspace";
+import { openFolderWorkspace, useEmbeddedFolderWorkspace } from "./folder-workspace";
+
+const runtime = vi.hoisted(() => ({
+  connected: false,
+  client: { openProject: vi.fn() },
+  router: { replace: vi.fn() },
+}));
+
+vi.mock("expo-router", () => ({ useRouter: () => runtime.router }));
+vi.mock("@/runtime/host-runtime", () => ({
+  useHostRuntimeClient: () => runtime.client,
+  useHostRuntimeIsConnected: () => runtime.connected,
+}));
 
 const existingWorkspace: WorkspaceDescriptor = {
   id: "workspace-existing",
@@ -61,4 +75,33 @@ describe("openFolderWorkspace", () => {
     expect(openProject).toHaveBeenCalledWith("/workspace/repo-worktrees/feature-test/");
     expect(openProject).toHaveBeenCalledTimes(2);
   });
+});
+
+it("opens the folder only after its client connects and retries after reconnect", async () => {
+  runtime.client.openProject
+    .mockRejectedValueOnce(new Error("Disconnected"))
+    .mockResolvedValueOnce({ workspace: existingWorkspace, error: null });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const view = renderHook(() =>
+    useEmbeddedFolderWorkspace({
+      folder: existingWorkspace.workspaceDirectory,
+      embeddedLiveDesignMessaging: false,
+      targetServerId: "local",
+    }),
+  );
+  try {
+    expect(runtime.client.openProject).not.toHaveBeenCalled();
+    runtime.connected = true;
+    view.rerender();
+    await waitFor(() => expect(log).toHaveBeenCalledOnce());
+    runtime.connected = false;
+    view.rerender();
+    runtime.connected = true;
+    view.rerender();
+    await waitFor(() => expect(runtime.router.replace).toHaveBeenCalledOnce());
+    expect(runtime.client.openProject).toHaveBeenCalledTimes(2);
+  } finally {
+    log.mockRestore();
+    view.unmount();
+  }
 });

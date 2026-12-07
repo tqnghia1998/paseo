@@ -1,5 +1,6 @@
 import { getEmbeddedWorkspace } from "@/patches/vibing/workspace-boundary";
 import { embeddedBotChatProps } from "@/patches/vibing/bot-chat";
+import { EmbeddedBotsReady } from "@/patches/vibing/bots-ready";
 import { EmbeddedPluginHeader } from "@/patches/vibing/sidebar-controls";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { router, useLocalSearchParams } from "expo-router";
@@ -147,6 +148,7 @@ function SurfaceRenderer({
           {...embeddedBotChatProps(plugin.id)}
         />
       </PluginSurfaceScope>
+      {plugin.id === "paseo-bots" && <EmbeddedBotsReady serverId={host.id} />}
     </PluginInstallationProvider>
   );
 }

@@ -175,6 +175,16 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
       }
     },
 
+    async has({ attachment }): Promise<boolean> {
+      const db = await openAttachmentDb();
+      try {
+        const key = await runTx(db, "readonly", (store) => store.getKey(attachment.storageKey));
+        return key !== undefined;
+      } finally {
+        db.close();
+      }
+    },
+
     async resolvePreviewUrl({ attachment }): Promise<string> {
       const db = await openAttachmentDb();
       try {

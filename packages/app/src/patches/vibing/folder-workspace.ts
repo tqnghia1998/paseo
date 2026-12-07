@@ -1,7 +1,7 @@
 import { bindEmbeddedWorkspace } from "./workspace-boundary";
 import { useEffect } from "react";
 import { useRouter, type Href } from "expo-router";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { resolveEmbeddedToolEntryRoute } from "./embedded-tools";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { isEmbeddedFocusMode, preserveEmbeddedLiveDesignMessagingQuery } from "./focus-mode";
@@ -38,9 +38,10 @@ export function useEmbeddedFolderWorkspace(input: FolderWorkspaceLaunchInput): s
   const folderParam = getFolderParam(folder);
   const router = useRouter();
   const client = useHostRuntimeClient(targetServerId ?? "");
+  const connected = useHostRuntimeIsConnected(targetServerId ?? "");
 
   useEffect(() => {
-    if (!folderParam || !targetServerId || !client) return;
+    if (!folderParam || !targetServerId || !client || !connected) return;
 
     const serverId = targetServerId;
     const folderPath = folderParam;
@@ -80,7 +81,7 @@ export function useEmbeddedFolderWorkspace(input: FolderWorkspaceLaunchInput): s
     return () => {
       cancelled = true;
     };
-  }, [client, embeddedLiveDesignMessaging, folderParam, router, targetServerId]);
+  }, [client, connected, embeddedLiveDesignMessaging, folderParam, router, targetServerId]);
 
   return folderParam;
 }

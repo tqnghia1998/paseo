@@ -205,6 +205,7 @@ import { getForgePresentation } from "@/git/forge";
 import { ForgeBrandIcon } from "@/git/forge-icon";
 import { useComposerForgeAutoAttach } from "./forge-auto-attach";
 import { readClipboardImage } from "./clipboard-image";
+import { withDraftAttachmentCheckpoint } from "@/stores/draft-store";
 import { normalizeNativePastedImages, type NativePastedFile } from "./native-pasted-image";
 import { PluginResourceAttachmentPill, usePluginAttachmentPicker } from "@/plugins";
 import { resolveClientSlashCommand, type ClientSlashCommand } from "@/client-slash-commands";
@@ -1846,6 +1847,7 @@ function ComposerContentImpl({
           console.error("[AgentInput] Failed to send message:", error);
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
+        withAttachmentCheckpoint: withDraftAttachmentCheckpoint,
       });
       completeSubmit({
         result,
@@ -1958,28 +1960,31 @@ function ComposerContentImpl({
   );
 
   const handlePickImage = useCallback(async () => {
-    const newImages = await pickAndPersistImages({
-      pickImages,
-      persister: composerImageAttachmentPersister,
+    const picked = await pickImages();
+    if (!picked?.length) return;
+    await withDraftAttachmentCheckpoint(async () => {
+      const newImages = await pickAndPersistImages({
+        pickImages: async () => picked,
+        persister: composerImageAttachmentPersister,
+      });
+      addImages(newImages);
     });
-    if (newImages.length === 0) return;
-    addImages(newImages);
   }, [addImages, pickImages]);
 
   const handlePasteImage = useCallback(async () => {
     try {
-      const newImages = await pickAndPersistImages({
-        pickImages: async () => {
-          const image = await readClipboardImage(Clipboard);
-          return image ? [image] : null;
-        },
-        persister: composerImageAttachmentPersister,
+      const image = await readClipboardImage(Clipboard);
+      await withDraftAttachmentCheckpoint(async () => {
+        const newImages = await pickAndPersistImages({
+          pickImages: async () => (image ? [image] : null),
+          persister: composerImageAttachmentPersister,
+        });
+        if (newImages.length === 0) {
+          toastErrorRef.current(t("composer.errors.noClipboardImage"));
+          return;
+        }
+        addImages(newImages);
       });
-      if (newImages.length === 0) {
-        toastErrorRef.current(t("composer.errors.noClipboardImage"));
-        return;
-      }
-      addImages(newImages);
     } catch (error) {
       console.error("[Composer] Failed to paste clipboard image:", error);
       toastErrorRef.current(t("composer.errors.pasteImageFailed"));
@@ -1989,33 +1994,30 @@ function ComposerContentImpl({
   const handleNativePasteImages = useCallback(
     (files: readonly NativePastedFile[]) => {
       setPendingNativeImagePastes((pending) => pending + 1);
-      void pickAndPersistImages({
-        pickImages: async () => {
-          const pasted = normalizeNativePastedImages(files);
-          const result = [];
-          for (const item of pasted) {
-            if (
-              item.source.kind === "file_uri" &&
-              (item.mimeType === "image/heic" || item.mimeType === "image/heif")
-            ) {
-              const converted = await normalizePickedImageAssets([
-                { uri: item.source.uri, mimeType: item.mimeType, fileName: item.fileName },
-              ]);
-              result.push(...converted);
-            } else {
-              result.push(item);
+      void withDraftAttachmentCheckpoint(async () => {
+        const newImages = await pickAndPersistImages({
+          pickImages: async () => {
+            const pasted = normalizeNativePastedImages(files);
+            const result = [];
+            for (const item of pasted) {
+              if (
+                item.source.kind === "file_uri" &&
+                (item.mimeType === "image/heic" || item.mimeType === "image/heif")
+              ) {
+                const converted = await normalizePickedImageAssets([
+                  { uri: item.source.uri, mimeType: item.mimeType, fileName: item.fileName },
+                ]);
+                result.push(...converted);
+              } else {
+                result.push(item);
+              }
             }
-          }
-          return result;
-        },
-        persister: composerImageAttachmentPersister,
+            return result;
+          },
+          persister: composerImageAttachmentPersister,
+        });
+        if (newImages.length > 0) addImages(newImages);
       })
-        .then((newImages) => {
-          if (newImages.length > 0) {
-            addImages(newImages);
-          }
-          return undefined;
-        })
         .catch((error) => {
           console.error("[Composer] Failed to persist pasted image:", error);
           toastErrorRef.current(t("composer.errors.pasteImageFailed"));

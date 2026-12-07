@@ -33,7 +33,12 @@ function createMemoryStore(): AttachmentStore {
     async resolvePreviewUrl({ attachment }) {
       return `blob:${attachment.id}`;
     },
-    async delete() {},
+    async has({ attachment }) {
+      return bytesById.has(attachment.id);
+    },
+    async delete({ attachment }) {
+      bytesById.delete(attachment.id);
+    },
     async garbageCollect() {},
   };
 }
@@ -88,5 +93,42 @@ describe("useDaemonUploadedImage", () => {
       byteSize: 4,
       storageType: "web-indexeddb",
     });
+  });
+
+  it("refetches the uploaded image if another frame collected the cached preview bytes", async () => {
+    const store = createMemoryStore();
+    __setAttachmentStoreForTests(store);
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const readFile = vi.fn(
+      async (_cwd: string, path: string): Promise<FileReadResult> => ({
+        kind: "image",
+        path,
+        mime: "image/jpeg",
+        size: bytes.length,
+        modifiedAt: "2026-11-28T00:00:00.000Z",
+        bytes,
+      }),
+    );
+    const client = { readFile };
+    const image = {
+      storageType: "daemon-upload" as const,
+      id: "upload_collected",
+      fileName: "photo.jpg",
+      mimeType: "image/jpeg",
+      size: bytes.length,
+      path: "/uploads/upload_collected/photo.jpg",
+    };
+    const renderImage = () => renderHook(() => useDaemonUploadedImage({ image, client }));
+    const first = renderImage();
+    await waitFor(() => expect(first.result.current).not.toBeNull());
+    const attachment = first.result.current!;
+    first.unmount();
+
+    await store.delete({ attachment });
+
+    const reopened = renderImage();
+    await waitFor(() => expect(reopened.result.current).not.toBeNull());
+    expect(readFile).toHaveBeenCalledTimes(2);
+    await expect(store.readBytes({ attachment })).resolves.toEqual(bytes);
   });
 });
