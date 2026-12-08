@@ -431,7 +431,10 @@ describe("paseo daemon bootstrap", () => {
         ).status,
       ).toBe(403);
       const headers = { "x-paseo-worktree-cleanup-token": "activity-host-token" };
-      expect(await (await fetch(url, { headers })).json()).toEqual({ runningPaths: [] });
+      expect(await (await fetch(url, { headers })).json()).toEqual({
+        runningPaths: [],
+        needsInputPaths: [],
+      });
       const agent = await daemonHandle.daemon.agentManager.createAgent(
         { provider: "codex", cwd: agentCwd, modeId: "full-access" },
         undefined,
@@ -439,10 +442,16 @@ describe("paseo daemon bootstrap", () => {
       );
       const running = daemonHandle.daemon.agentManager.runAgent(agent.id, "hello");
       await started;
-      expect(await (await fetch(url, { headers })).json()).toEqual({ runningPaths: [agentCwd] });
+      expect(await (await fetch(url, { headers })).json()).toEqual({
+        runningPaths: [agentCwd],
+        needsInputPaths: [],
+      });
       finishTurn();
       await running;
-      expect(await (await fetch(url, { headers })).json()).toEqual({ runningPaths: [] });
+      expect(await (await fetch(url, { headers })).json()).toEqual({
+        runningPaths: [],
+        needsInputPaths: [],
+      });
     } finally {
       finishTurn();
       await daemonHandle.close();

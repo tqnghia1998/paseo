@@ -6,7 +6,7 @@ import type { Logger } from "pino";
 import type { AgentManager } from "../../server/agent/agent-manager.js";
 import type { AgentStorage } from "../../server/agent/agent-storage.js";
 import type { WorkspaceRegistry } from "../../server/workspace-registry.js";
-import { getRunningWorktreePaths } from "./worktree-activity.js";
+import { getWorktreeActivity } from "./worktree-activity.js";
 
 interface WorktreeServices {
   agentManager: Pick<AgentManager, "listAgents" | "closeAgent" | "flush" | "deleteAgentState">;
@@ -231,23 +231,27 @@ export function registerWorktreeRoutes(input: WorktreeRoutesInput): void {
     }
     void (async () => {
       try {
-        const workspaces = await workspaceRegistry.listAll();
-        const subagents = await agentManager.listProviderSubagentActivity();
+        const [workspaces, subagents] = await Promise.all([
+          workspaceRegistry.listAll(),
+          agentManager.listProviderSubagentActivity().catch((error: unknown) => {
+            logger.warn({ err: error }, "Failed to observe provider subagent activity");
+            return null;
+          }),
+        ]);
         const runningParents = new Set(
           subagents
-            .filter((subagent) => subagent.status === "running")
+            ?.filter((subagent) => subagent.status === "running")
             .map((subagent) => subagent.parentAgentId),
         );
-        res.json({
-          runningPaths: getRunningWorktreePaths(
-            agentManager.listAgents(),
-            workspaces,
-            (id) =>
-              (agentManager.getAgentBackgroundWorkSummary(id)?.count ?? 0) > 0 ||
-              (agentManager.getRunningSubagentCount?.(id) ?? 0) > 0 ||
-              runningParents.has(id),
-          ),
-        });
+        const { runningPaths, needsInputPaths } = getWorktreeActivity(
+          agentManager.listAgents(),
+          workspaces,
+          (id) =>
+            (agentManager.getAgentBackgroundWorkSummary(id)?.count ?? 0) > 0 ||
+            (agentManager.getRunningSubagentCount?.(id) ?? 0) > 0 ||
+            runningParents.has(id),
+        );
+        res.json({ runningPaths: subagents ? runningPaths : undefined, needsInputPaths });
       } catch (error) {
         next(error);
       }

@@ -6,7 +6,13 @@ import pino from "pino";
 import type { AgentManager } from "../../server/agent/agent-manager.js";
 import type { WorkspaceRegistry } from "../../server/workspace-registry.js";
 import { registerWorktreeRoutes } from "./worktree-runtime.js";
-import { getRunningWorktreePaths } from "./worktree-activity.js";
+import { getWorktreeActivity } from "./worktree-activity.js";
+
+function withNoPendingInput<T extends object>(
+  agent: T,
+): T & { pendingPermissions: Map<string, never> } {
+  return Object.assign({}, agent, { pendingPermissions: new Map<string, never>() });
+}
 
 it("reports live worktree activity without a connected workspace iframe", () => {
   const agents = [
@@ -29,15 +35,15 @@ it("reports live worktree activity without a connected workspace iframe", () => 
     },
   ] as const;
   expect(
-    getRunningWorktreePaths(agents, [
+    getWorktreeActivity(agents.map(withNoPendingInput), [
       { workspaceId: "ws", cwd: "/repo", worktreeRoot: "/repo", archivedAt: null },
-    ]),
+    ]).runningPaths,
   ).toEqual(["/repo", "/legacy"]);
 });
 
 it("does not report idle agents or agents owned by an archived workspace", () => {
   expect(
-    getRunningWorktreePaths(
+    getWorktreeActivity(
       [
         {
           id: "agent-6",
@@ -47,9 +53,9 @@ it("does not report idle agents or agents owned by an archived workspace", () =>
           activeTurnId: "turn",
         },
         { id: "agent-7", cwd: "/idle", lifecycle: "idle", activeTurnId: null },
-      ],
+      ].map(withNoPendingInput),
       [{ workspaceId: "ws", cwd: "/repo", worktreeRoot: null, archivedAt: "2026-10-12" }],
-    ),
+    ).runningPaths,
   ).toEqual([]);
 });
 
@@ -69,7 +75,9 @@ it("reports background work and provider subagents after their parent turn ends"
     { workspaceId: "feature", cwd: "/repo", worktreeRoot: "/repo", archivedAt: null },
   ];
   const working = new Set(["parent", "internal"]);
-  const snapshot = () => getRunningWorktreePaths(agents, workspaces, (id) => working.has(id));
+  const snapshot = () =>
+    getWorktreeActivity(agents.map(withNoPendingInput), workspaces, (id) => working.has(id))
+      .runningPaths;
   expect(snapshot()).toEqual(["/repo"]);
   working.delete("parent");
   expect(snapshot()).toEqual([]);
@@ -81,6 +89,8 @@ it("serves background and nested provider activity without any iframe connected"
   let backgroundCount = 0;
   type Subagent = Awaited<ReturnType<AgentManager["listProviderSubagentActivity"]>>[number];
   let children: Subagent[] = [];
+  let providerReadFailed = false;
+  const pendingPermissions = new Map();
   const parent = {
     id: "parent",
     cwd: "/repo/src",
@@ -94,16 +104,44 @@ it("serves background and nested provider activity without any iframe connected"
     token: "test-token",
     logger: pino({ enabled: false }),
     agentManager: {
-      listAgents: () => [parent] as ReturnType<AgentManager["listAgents"]>,
+      listAgents: () =>
+        [
+          { ...parent, pendingPermissions: new Map() },
+          { ...parent, id: "child", pendingPermissions },
+          {
+            ...parent,
+            id: "hidden",
+            cwd: "/hidden",
+            workspaceId: undefined,
+            internal: true,
+            pendingPermissions,
+          },
+          {
+            ...parent,
+            id: "archived",
+            cwd: "/archived",
+            workspaceId: "archived",
+            pendingPermissions,
+          },
+        ] as ReturnType<AgentManager["listAgents"]>,
       getAgentBackgroundWorkSummary: () =>
         backgroundCount ? { count: backgroundCount } : undefined,
-      listProviderSubagentActivity: async () => children,
+      listProviderSubagentActivity: async () => {
+        if (providerReadFailed) throw new Error("subagent status unavailable");
+        return children;
+      },
     },
     workspaceRegistry: {
       listAll: async () =>
-        [{ workspaceId: "ws", cwd: "/repo", worktreeRoot: "/repo", archivedAt: null }] as Awaited<
-          ReturnType<WorkspaceRegistry["listAll"]>
-        >,
+        [
+          { workspaceId: "ws", cwd: "/repo/src", worktreeRoot: "/repo", archivedAt: null },
+          {
+            workspaceId: "archived",
+            cwd: "/archived",
+            worktreeRoot: "/archived",
+            archivedAt: "2026-10-12",
+          },
+        ] as Awaited<ReturnType<WorkspaceRegistry["listAll"]>>,
     },
     cleanupWorktrees: async () => {},
     stopWorktrees: async () => {},
@@ -130,20 +168,26 @@ it("serves background and nested provider activity without any iframe connected"
       status,
     }) as Subagent;
   try {
-    expect(await read()).toEqual({ runningPaths: [] });
+    expect(await read()).toEqual({ runningPaths: [], needsInputPaths: [] });
+    pendingPermissions.set("question", { id: "question" });
+    expect(await read()).toEqual({ runningPaths: [], needsInputPaths: ["/repo"] });
     backgroundCount = 1;
-    expect(await read()).toEqual({ runningPaths: ["/repo"] });
+    expect(await read()).toEqual({ runningPaths: ["/repo"], needsInputPaths: ["/repo"] });
     backgroundCount = 0;
     children = [child("first", "running"), child("nested", "running")];
-    expect(await read()).toEqual({ runningPaths: ["/repo"] });
+    expect(await read()).toEqual({ runningPaths: ["/repo"], needsInputPaths: ["/repo"] });
     children = [child("first", "completed"), child("nested", "running")];
-    expect(await read()).toEqual({ runningPaths: ["/repo"] });
+    expect(await read()).toEqual({ runningPaths: ["/repo"], needsInputPaths: ["/repo"] });
     children = [
       child("first", "completed"),
       child("nested", "failed"),
       child("unrelated", "running", "other"),
     ];
-    expect(await read()).toEqual({ runningPaths: [] });
+    expect(await read()).toEqual({ runningPaths: [], needsInputPaths: ["/repo"] });
+    providerReadFailed = true;
+    expect(await read()).toEqual({ needsInputPaths: ["/repo"] });
+    pendingPermissions.clear();
+    expect(await read()).toEqual({ needsInputPaths: [] });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
