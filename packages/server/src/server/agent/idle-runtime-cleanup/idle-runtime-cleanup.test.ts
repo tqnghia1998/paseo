@@ -328,3 +328,36 @@ test.each([0, -1, NaN, Infinity, 0.5])(
     expect((await s.sweep(60)).collected).toHaveLength(1);
   },
 );
+
+// Vibing: the Release memory button closes idle runtimes without waiting out the idle period.
+test("release closes an idle runtime at once, even with the periodic cleanup off", async () => {
+  const s = scenario(false);
+  expect((await s.sweep(120)).collected).toEqual([]);
+  expect((await s.cleanup.release()).collected).toEqual([
+    { agentId: "agent", provider: "test", sessionId: "agent" },
+  ]);
+  expect(s.runtime.closed).toBe(true);
+});
+
+test.each(["busy", "finish subscription", "provider veto"])(
+  "release still keeps a runtime with %s",
+  async (blocker) => {
+    const s = scenario();
+    if (blocker === "busy") s.runtime.busy = true;
+    else if (blocker === "finish subscription") s.protect(true);
+    else s.runtime.probe = async () => false;
+    expect((await s.cleanup.release()).collected).toEqual([]);
+    expect(s.runtime.closed).toBe(false);
+  },
+);
+
+test("release waits for a running sweep instead of overlapping it", async () => {
+  const s = scenario();
+  const gate = deferred<void>();
+  s.runtime.admitClose = () => gate.promise;
+  const sweep = s.sweep(61);
+  const release = s.cleanup.release();
+  gate.resolve();
+  expect((await sweep).collected).toHaveLength(1);
+  expect((await release).collected).toEqual([]);
+});

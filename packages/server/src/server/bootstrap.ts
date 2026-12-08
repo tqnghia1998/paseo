@@ -244,6 +244,7 @@ import {
 } from "../patches/vibing/worktree-runtime.js";
 import { registerProviderRefreshRoute } from "../patches/vibing/provider-refresh.js";
 import { registerUsageSummaryRoute } from "../patches/vibing/usage-summary.js";
+import { registerReleaseIdleRuntimesRoute } from "../patches/vibing/release-idle-runtimes.js";
 import { configureGitProcessPolicy } from "../utils/run-git-command.js";
 import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
 import { resolveFirstAgentPromptTitle } from "./agent/create-agent-title.js";
@@ -1893,6 +1894,12 @@ async function assemblePaseoDaemon({
     daemonConfigStore,
     idleRuntimeCleanup,
   );
+  registerReleaseIdleRuntimesRoute({
+    app,
+    token: config.worktreeCleanupToken,
+    logger,
+    release: () => idleRuntimeCleanup.release(),
+  });
 
   const createAgentToolHostDependencies = (
     runtime: PaseoToolRuntimeContext,

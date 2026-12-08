@@ -76,10 +76,12 @@ export function createIdleRuntimeCleanup(options: Options) {
     }
     return true;
   }
-  async function collect(): Promise<CollectionResult> {
+  // Vibing: `immediate` skips the idle period (and the enabled switch) for an explicit release;
+  // every eligibility check, family check and provider veto still applies.
+  async function collect(immediate = false): Promise<CollectionResult> {
     const result: CollectionResult = { collected: [], failures: [] };
     const sweepGeneration = generation;
-    const isCurrent = () => enabled && !stopped && generation === sweepGeneration;
+    const isCurrent = () => !stopped && (immediate || (enabled && generation === sweepGeneration));
     if (!isCurrent()) return result;
     const timestamp = now();
     const runtimes = options.runtimes();
@@ -105,7 +107,7 @@ export function createIdleRuntimeCleanup(options: Options) {
           runtime.lastActivityAt,
           protectedAt.get(runtime.identity)?.at ?? 0,
         );
-        if (timestamp - idleSince < idlePeriodMs) continue;
+        if (!immediate && timestamp - idleSince < idlePeriodMs) continue;
         const revalidate = () => {
           const currentFamily = familyOf(runtime, options.runtimes());
           return (
@@ -147,6 +149,17 @@ export function createIdleRuntimeCleanup(options: Options) {
     });
     return collection;
   }
+  /** Vibing: close every eligible idle runtime now, after any sweep already running. */
+  async function release(): Promise<CollectionResult> {
+    for (let running = collection; running; running = collection) {
+      await running.catch(() => undefined);
+    }
+    if (stopped) return { collected: [], failures: [] };
+    collection = collect(true).finally(() => {
+      collection = null;
+    });
+    return collection;
+  }
   const schedule =
     options.schedule ??
     ((tick, intervalMs) => {
@@ -164,6 +177,7 @@ export function createIdleRuntimeCleanup(options: Options) {
   );
   return {
     sweep,
+    release,
     setEnabled(value: boolean) {
       if (enabled === value) return;
       enabled = value;
