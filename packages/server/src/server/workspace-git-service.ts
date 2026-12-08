@@ -89,6 +89,7 @@ import {
 import type { SshHostnameResolver } from "../utils/ssh-hostname.js";
 import { checkoutLiteFromGitSnapshot } from "./workspace-registry-model.js";
 import { createWatcherLivenessCanary } from "./watcher-liveness-canary.js";
+import { VIBING_FORGE_PR_STATUS_POLL_INTERVAL_MS } from "../patches/vibing/forge-poll.js";
 
 const WORKSPACE_GIT_WATCH_DEBOUNCE_MS = 1_000;
 // A target outlives its last listener this long, so a reconnecting client reuses its snapshot
@@ -98,8 +99,9 @@ export const BACKGROUND_GIT_FETCH_INTERVAL_MS = 180_000;
 export const BACKGROUND_GIT_FETCH_MAX_BACKOFF_MS = 3_600_000;
 const FETCH_METADATA_ECHO_TTL_MS = 5_000;
 export const WORKSPACE_GIT_OBSERVATION_REENSURE_INTERVAL_MS = 60_000;
-const FORGE_PR_STATUS_POLL_FAST_INTERVAL_MS = 20_000;
-const FORGE_PR_STATUS_POLL_SLOW_INTERVAL_MS = 120_000;
+// Vibing: pending pipelines no longer poll faster (see patches/vibing/forge-poll.ts).
+const FORGE_PR_STATUS_POLL_FAST_INTERVAL_MS = VIBING_FORGE_PR_STATUS_POLL_INTERVAL_MS;
+const FORGE_PR_STATUS_POLL_SLOW_INTERVAL_MS = VIBING_FORGE_PR_STATUS_POLL_INTERVAL_MS;
 const FORGE_PR_STATUS_POLL_ERROR_BACKOFF_CAP_MS = 300_000;
 const DEGRADED_GIT_POLL_INTERVAL_MS = 5_000;
 // Degraded polling shells out a full Git refresh per tick, and the repositories that defeat the

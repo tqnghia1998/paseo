@@ -1475,7 +1475,7 @@ describe("WorkspaceGitServiceImpl primitive refresh entrypoint", () => {
     },
   );
 
-  test("generic forge self-heal uses the fast poll window while checks are pending", async () => {
+  test("generic forge self-heal waits the Vibing 2-minute window even while checks are pending", async () => {
     const forge = {
       ...createGitHubServiceStub(),
       retainCurrentPullRequestStatusPoll: undefined,
@@ -1515,9 +1515,13 @@ describe("WorkspaceGitServiceImpl primitive refresh entrypoint", () => {
       await flushPromises();
       expect(forge.getCurrentPullRequestStatus).toHaveBeenCalledTimes(1);
 
+      // Upstream polled again after 20 s; Vibing waits the full 2 minutes.
       await vi.advanceTimersByTimeAsync(20_000);
       await flushPromises();
+      expect(forge.getCurrentPullRequestStatus).toHaveBeenCalledTimes(1);
 
+      await vi.advanceTimersByTimeAsync(100_000);
+      await flushPromises();
       expect(forge.getCurrentPullRequestStatus).toHaveBeenCalledTimes(2);
       subscription.unsubscribe();
     } finally {
