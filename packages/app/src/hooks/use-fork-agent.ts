@@ -21,6 +21,7 @@ import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submi
 import { toErrorMessage } from "@/utils/error-messages";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { useBotChatFork } from "@/patches/vibing/bot-chat-fork";
 
 /**
  * The subset of an agent record that a fork needs in order to seed the new
@@ -161,6 +162,7 @@ export function useForkAgent(
   const { serverId, toast, readOnly = false } = input;
   const { t } = useTranslation();
   const router = useRouter();
+  const botFork = useBotChatFork();
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const supportsAgentForkContext = useHostFeature(serverId, "agentForkContext") && !readOnly;
   // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.
@@ -177,7 +179,7 @@ export function useForkAgent(
       }
       const draftSetup = buildForkDraftSetup(agent);
       const prepareForkDraft = async () => {
-        const draftId = generateDraftId();
+        const draftId = botFork?.createDraftId() ?? generateDraftId();
         const payload = await client.buildAgentForkContext(agentId, boundary);
         const attachment = buildChatHistoryAttachment({
           draftId,
@@ -198,6 +200,10 @@ export function useForkAgent(
           throw new Error(t("message.actions.forkMissingWorkspace"));
         }
         const draftId = await prepareForkDraft();
+        if (botFork) {
+          botFork.openDraft(draftId);
+          return;
+        }
         navigateToWorkspace({
           serverId,
           workspaceId,

@@ -47,26 +47,50 @@ function canHighlightText(code: string, filename: string | null | undefined): fi
   return hasFilename && hasCode && fitsHighlightLimit;
 }
 
+// Bound retained source and token objects as well as entry count. This is an
+// estimate, not a V8 heap limit; mounted consumers still own their token arrays.
+const MAX_CACHE_WEIGHT = 8 * 1024 * 1024;
+
 class LRUCache<K, V> {
-  private readonly map = new Map<K, V>();
-  constructor(private readonly max: number) {}
+  private readonly map = new Map<K, { value: V; weight: number }>();
+  private weight = 0;
+  constructor(
+    private readonly max: number,
+    private readonly maxWeight: number,
+  ) {}
 
   get(key: K): V | undefined {
-    const value = this.map.get(key);
-    if (value === undefined) return undefined;
+    const entry = this.map.get(key);
+    if (!entry) return undefined;
     this.map.delete(key);
-    this.map.set(key, value);
-    return value;
+    this.map.set(key, entry);
+    return entry.value;
   }
 
-  set(key: K, value: V): void {
-    if (this.map.has(key)) this.map.delete(key);
-    else if (this.map.size >= this.max) {
-      const oldest = this.map.keys().next().value;
-      if (oldest !== undefined) this.map.delete(oldest);
+  set(key: K, value: V, weight: number): void {
+    const previous = this.map.get(key);
+    if (previous) {
+      this.weight -= previous.weight;
+      this.map.delete(key);
     }
-    this.map.set(key, value);
+    if (weight > this.maxWeight) return;
+    while (this.map.size >= this.max || this.weight + weight > this.maxWeight) {
+      const oldest = this.map.entries().next().value;
+      if (!oldest) break;
+      this.map.delete(oldest[0]);
+      this.weight -= oldest[1].weight;
+    }
+    this.map.set(key, { value, weight });
+    this.weight += weight;
   }
+}
+
+function tokenizationWeight(key: string, lines: HighlightToken[][]): number {
+  let weight = key.length * 2 + lines.length * 32;
+  for (const line of lines) {
+    for (const token of line) weight += 64 + token.text.length * 2;
+  }
+  return weight;
 }
 
 function toKeyedLine(tokens: HighlightToken[], lineIndex: number): KeyedLine {
@@ -90,7 +114,7 @@ export function createHighlightEngineLoader(
   let engine: HighlightEngine | null = null;
   let pendingLoad: Promise<HighlightEngine | null> | null = null;
   const listeners = new Set<() => void>();
-  const tokenizationCache = new LRUCache<string, HighlightToken[][]>(MAX_CACHE_ENTRIES);
+  const tokenizationCache = new LRUCache<string, HighlightToken[][]>(MAX_CACHE_ENTRIES, MAX_CACHE_WEIGHT);
 
   function isReady(): boolean {
     return engine !== null;
@@ -138,7 +162,7 @@ export function createHighlightEngineLoader(
     const cached = tokenizationCache.get(cacheKey);
     if (cached) return cached;
     const lines = engine.highlightCode(code, filename);
-    tokenizationCache.set(cacheKey, lines);
+    tokenizationCache.set(cacheKey, lines, tokenizationWeight(cacheKey, lines));
     return lines;
   }
 

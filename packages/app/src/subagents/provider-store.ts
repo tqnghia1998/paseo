@@ -4,7 +4,15 @@ import type {
   SessionOutboundMessage,
 } from "@getpaseo/protocol/messages";
 import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { create } from "zustand";
+import { create, type StateCreator } from "zustand";
+import { persist } from "zustand/middleware";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { z } from "zod";
+import {
+  createTrackDismissalStorage,
+  type TrackDismissalStorage,
+  type TrackDismissals,
+} from "./track-dismissal-storage";
 import { applyStreamEvent } from "@/types/stream";
 import {
   processTimelineResponse,
@@ -248,7 +256,12 @@ function applyTimelineDescriptor(
   return { descriptors, pendingArchivedIds, archiveFenceByParent };
 }
 
-export const useProviderSubagentStore = create<ProviderSubagentState>((set) => ({
+const providerSubagentState =
+  (
+    onRunning: (key: string) => void,
+    onDismissed: (key: string) => void,
+  ): StateCreator<ProviderSubagentState> =>
+  (set) => ({
   descriptors: new Map(),
   timelines: new Map(),
   hiddenFromTrack: new Set(),
@@ -268,7 +281,10 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
       const hiddenFromTrack = new Set(state.hiddenFromTrack);
       for (const subagentId of subagentIds) {
         const key = providerSubagentKey(serverId, parentAgentId, subagentId);
-        if (state.descriptors.get(key)?.status !== "running") hiddenFromTrack.add(key);
+        if (state.descriptors.get(key)?.status !== "running") {
+          hiddenFromTrack.add(key);
+          onDismissed(key);
+        }
       }
       return { hiddenFromTrack };
     });
@@ -353,6 +369,7 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
           pendingArchivedIds.delete(key);
           archiveFenceByParent = bumpArchiveFence(archiveFenceByParent, serverId, parentAgentId);
         } else if (subagent.status === "running") {
+          if (existing?.status !== "running") onRunning(key);
           pendingArchivedIds.delete(key);
           hiddenFromTrack.delete(key);
         }
@@ -401,6 +418,7 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
           );
           descriptors.set(key, incoming);
         } else if (incoming.status === "running") {
+          if (previous?.status !== "running") onRunning(key);
           pendingArchivedIds.delete(key);
           hiddenFromTrack.delete(key);
           descriptors.set(key, incoming);
@@ -553,7 +571,63 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
       };
     });
   },
-}));
+});
+
+const HiddenSubagentsSchema = z.strictObject({ hiddenFromTrack: z.array(z.string()) });
+type HiddenSubagents = TrackDismissals;
+
+export function createProviderSubagentStore(storage: TrackDismissalStorage = AsyncStorage) {
+  let previousHidden: Set<string> | undefined;
+  let persisted: HiddenSubagents;
+  let hydrated = false;
+  const resumedDuringHydration = new Set<string>();
+  const dismissalStorage = createTrackDismissalStorage(storage);
+  const onRunning = (key: string) => {
+    if (!hydrated) resumedDuringHydration.add(key);
+    void dismissalStorage.reveal(key);
+  };
+  const store = create<ProviderSubagentState>()(
+    persist(
+      providerSubagentState(onRunning, (key) => resumedDuringHydration.delete(key)),
+      {
+        name: "provider-subagent-track-dismissals",
+        skipHydration: true,
+        storage: dismissalStorage,
+        partialize: (state): HiddenSubagents => {
+          // Streaming updates must not rewrite unchanged dismissals on every event.
+          if (previousHidden !== state.hiddenFromTrack) {
+            previousHidden = state.hiddenFromTrack;
+            persisted = { hiddenFromTrack: [...state.hiddenFromTrack] };
+          }
+          return persisted;
+        },
+        merge: (saved, current) => {
+          const parsed = HiddenSubagentsSchema.safeParse(saved);
+          const hiddenFromTrack = new Set([
+            ...(parsed.success ? parsed.data.hiddenFromTrack : []),
+            ...current.hiddenFromTrack,
+          ]);
+          // A child may already have resumed while asynchronous storage was loading.
+          for (const [key, descriptor] of current.descriptors) {
+            if (descriptor.status === "running") hiddenFromTrack.delete(key);
+          }
+          for (const key of resumedDuringHydration) hiddenFromTrack.delete(key);
+          return { ...current, hiddenFromTrack };
+        },
+      },
+    ),
+  );
+  // Save the merged result too: a child can resume or be dismissed during hydration.
+  void Promise.resolve(store.persist.rehydrate()).then(() => {
+    hydrated = true;
+    resumedDuringHydration.clear();
+    if (store.persist.hasHydrated()) store.setState({});
+    return undefined;
+  });
+  return store;
+}
+
+export const useProviderSubagentStore = createProviderSubagentStore();
 
 export type ProviderSubagentArchiveClient = Pick<DaemonClient, "archiveProviderSubagents">;
 

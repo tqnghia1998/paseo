@@ -1,4 +1,5 @@
 import { ActionScope } from "@/actions";
+import { scrimColor } from "@/styles/scrim";
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
@@ -102,7 +103,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   desktopOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: scrimColor(theme.scrimStrength, 0.55),
     justifyContent: "center",
     alignItems: "center",
     padding: theme.spacing[6],

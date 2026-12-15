@@ -18,12 +18,14 @@ function isDaemonUpload(image: UserMessageImageAttachment): image is DaemonUploa
 export function CompactMessageAttachments({
   images,
   attachments,
+  attachmentOpenHandlers,
   client,
   serverId,
   availableWidth,
 }: {
   images: readonly UserMessageImageAttachment[];
   attachments: readonly AgentAttachment[];
+  attachmentOpenHandlers?: readonly ((() => void) | undefined)[];
   client?: DaemonClient | null;
   serverId?: string;
   /** The room the line has inside the message's bubble; null until it is measured. */
@@ -51,10 +53,10 @@ export function CompactMessageAttachments({
       });
     });
     const attachmentEntries = attachments.map((attachment, index) =>
-      sentAttachmentEntry(attachment, index, t),
+      sentAttachmentEntry(attachment, index, t, attachmentOpenHandlers?.[index]),
     );
     return [...imageEntries, ...attachmentEntries];
-  }, [attachments, downloaded, images, t, uploads]);
+  }, [attachmentOpenHandlers, attachments, downloaded, images, t, uploads]);
   return <CompactAttachments entries={entries} availableWidth={availableWidth} />;
 }
 
@@ -62,10 +64,16 @@ function sentAttachmentEntry(
   attachment: AgentAttachment,
   index: number,
   t: TFunction,
+  onOpen?: () => void,
 ): AttachmentEntry {
   const pill = getAgentAttachmentPillContent(attachment, t);
   const key = `${attachment.type}:${"number" in attachment ? attachment.number : index}`;
-  const closed = { open: null, openLabel: pill.title, onRemove: null, removeLabel: "" };
+  const closed = {
+    open: onOpen ? ({ type: "call", run: onOpen } as const) : null,
+    openLabel: pill.title,
+    onRemove: null,
+    removeLabel: "",
+  };
   // A workspace file reads as it did in the draft: its type, with its path for the list.
   const path = attachment.type === "text" ? getSentWorkspaceFileSubtitle(attachment) : null;
   if (path) {

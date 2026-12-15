@@ -1,5 +1,14 @@
 import { Platform, type ViewStyle } from "react-native";
 import { isWeb } from "@/constants/platform";
+import { paintHexOver } from "@/utils/color";
+import {
+  resolveDefaultDarkTint,
+  resolveDefaultLightTint,
+  resolveLightRoles,
+} from "@/patches/vibing/default-dark-tint";
+import { resolveLightReadable } from "@/patches/vibing/light-readable";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
+import { scrimStrengthForCanvas } from "@/styles/scrim";
 import { darkHighlightColors, lightHighlightColors } from "@getpaseo/highlight/themes";
 import {
   deriveBorderLadder,
@@ -177,7 +186,6 @@ function statusTints(colors: typeof lightStatusColors, alphaHex: string) {
   };
 }
 
-const lightStatusTints = statusTints(lightStatusColors, "1f"); // 12%
 const darkStatusTints = statusTints(darkStatusColors, "29"); // 16%
 
 // Status *dot* colors — the small filled discs on a sidebar row, and the glyphs that stand in
@@ -237,6 +245,12 @@ export interface LightThemeConfig {
   surfaceSidebarSelected?: string;
   foregroundSidebarHover?: string;
   foregroundSidebarSelected?: string;
+  /** Tooltips and hover cards; the page surface (`surface0`) when omitted. */
+  popover?: string;
+
+  /** The selected-row tone; the status dots are darkened until they stay readable on it too. */
+  selected?: string;
+
   foreground: string;
   foregroundMuted: string;
   foregroundExtraMuted: string;
@@ -286,21 +300,44 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     border: tint.border,
     borderAccent: tint.borderAccent,
   });
+  // Space App Vibing: upstream's light status, diff and terminal colours assume a white page.
+  const surfaces = [tint.surface0, tint.surface1, tint.surface2];
+  const diffColors = resolveLightReadable(lightDiffColors, surfaces, 4.5);
+  const statusColors = resolveLightReadable(lightStatusColors, surfaces, 4.5);
+  const dotSurfaces = tint.selected ? [...surfaces, tint.selected] : surfaces;
+  const statusDotColors = resolveLightReadable(lightStatusDotColors, dotSurfaces, 3);
+  const terminalAnsi = resolveLightReadable(lightTerminalAnsi, [tint.surface0], 4.5);
+  const roles = resolveLightRoles(tint, {
+    surfaceSidebarHover: tint.surfaceSidebarHover ?? sidebarStates.hover,
+    surfaceSidebarSelected: tint.surfaceSidebarSelected ?? sidebarStates.selected,
+    surfaceWorkspace: tint.surface0,
+    destructiveForeground: tint.surface0,
+    successForeground: tint.surface0,
+  });
+  // Upstream's light destructive assumes a white page; darken it just enough for the surfaces (embedded build only).
+  const { destructive } = resolveLightReadable({ destructive: tint.destructive }, surfaces, 4.5);
   return {
     surface0: tint.surface0,
     surface1: tint.surface1,
     surface2: tint.surface2,
     surface3: tint.surface3,
     surface4: tint.surface4,
-    surfaceHover: tint.surfaceHover ?? surfaceStates.hover,
-    surfaceSelected: tint.surfaceSelected ?? surfaceStates.selected,
+    surfaceHover:
+      tint.surfaceHover ??
+      (isEmbeddedFocusMode && tint.selected !== undefined ? tint.surface1 : surfaceStates.hover),
+    surfaceSelected:
+      tint.surfaceSelected ??
+      (isEmbeddedFocusMode ? tint.selected : undefined) ??
+      surfaceStates.selected,
+    // Only themes that carry the palette have a selected tone; the key is absent elsewhere (plugins read its presence).
+    ...(tint.selected === undefined ? {} : { selected: tint.selected }),
     surfaceSidebar: tint.surfaceSidebar,
-    surfaceSidebarHover: tint.surfaceSidebarHover ?? sidebarStates.hover,
-    surfaceSidebarSelected: tint.surfaceSidebarSelected ?? sidebarStates.selected,
+    surfaceSidebarHover: roles.surfaceSidebarHover,
+    surfaceSidebarSelected: roles.surfaceSidebarSelected,
     foregroundSidebarHover: tint.foregroundSidebarHover ?? tint.foregroundExtraMuted,
     foregroundSidebarSelected: tint.foregroundSidebarSelected ?? tint.foregroundExtraMuted,
     treeGuide: deriveTreeGuide(tint.surfaceSidebar, tint.foreground, "light"),
-    surfaceWorkspace: tint.surface0,
+    surfaceWorkspace: roles.surfaceWorkspace,
     surfaceSegmentThumb: tint.surface0,
     borderSegmentThumb: "transparent",
     interactionHighlight: "rgba(0, 0, 0, 0.06)",
@@ -315,22 +352,23 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     accentBright: tint.accentBright,
     accentForeground: tint.accentForeground ?? tint.surface0,
 
-    destructive: tint.destructive,
-    destructiveForeground: tint.surface0,
+    destructive,
+    destructiveForeground: roles.destructiveForeground,
     success: tint.accent,
+    successForeground: roles.successForeground,
 
     background: tint.surface0,
-    popover: tint.surface0,
+    popover: tint.popover ?? tint.surface0,
     popoverForeground: tint.foreground,
     primary: tint.primary,
     primaryForeground: tint.primaryForeground,
     mutedForeground: tint.foregroundMuted,
     ring: tint.ring ?? tint.accent,
 
-    ...lightDiffColors,
-    ...lightStatusColors,
-    ...lightStatusTints,
-    ...lightStatusDotColors,
+    ...diffColors,
+    ...statusColors,
+    ...statusTints(statusColors, "1f"), // 12%
+    ...statusDotColors,
 
     terminal: {
       background: tint.surface0,
@@ -340,31 +378,33 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
       selectionBackground: "rgba(0, 0, 0, 0.15)",
       selectionForeground: tint.foreground,
       black: tint.terminalBlack,
-      ...lightTerminalAnsi,
+      ...terminalAnsi,
       brightBlack: tint.terminalBrightBlack,
     },
   };
 }
 
-const lightSemanticColors = buildLightSemanticColors({
-  surface0: "#ffffff",
-  surface1: "#fafafa",
-  surface2: "#f4f4f5",
-  surface3: "#e4e4e7",
-  surface4: "#d4d4d8",
-  surfaceSidebar: "#f4f4f5",
-  foreground: "#1a1a1e",
-  foregroundMuted: "#71717a",
-  foregroundExtraMuted: "#a1a1aa",
-  accent: "#20744A",
-  accentBright: "#239956",
-  accentForeground: "#ffffff",
-  primary: "#18181b",
-  primaryForeground: "#fafafa",
-  destructive: "#b04138",
-  terminalBlack: "#1a1a1e",
-  terminalBrightBlack: "#3f3f46",
-});
+const lightSemanticColors = buildLightSemanticColors(
+  resolveDefaultLightTint({
+    surface0: "#ffffff",
+    surface1: "#fafafa",
+    surface2: "#f4f4f5",
+    surface3: "#e4e4e7",
+    surface4: "#d4d4d8",
+    surfaceSidebar: "#f4f4f5",
+    foreground: "#1a1a1e",
+    foregroundMuted: "#71717a",
+    foregroundExtraMuted: "#a1a1aa",
+    accent: "#20744A",
+    accentBright: "#239956",
+    accentForeground: "#ffffff",
+    primary: "#18181b",
+    primaryForeground: "#fafafa",
+    destructive: "#b04138",
+    terminalBlack: "#1a1a1e",
+    terminalBrightBlack: "#3f3f46",
+  }),
+);
 
 // ---------------------------------------------------------------------------
 // Dark theme variant builder
@@ -383,6 +423,11 @@ export interface DarkThemeConfig {
   surfaceSidebarSelected?: string;
   foregroundSidebarHover?: string;
   foregroundSidebarSelected?: string;
+  /** Tooltips and hover cards; `surface2` when omitted. */
+  popover?: string;
+
+  /** The selected-row tone (neutral-700); plugins read it as `selected`. */
+  selected?: string;
   foregroundMuted: string;
   foregroundExtraMuted: string;
   border?: string;
@@ -438,8 +483,15 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     surface2: tint.surface2,
     surface3: tint.surface3,
     surface4: tint.surface4,
-    surfaceHover: tint.surfaceHover ?? surfaceStates.hover,
-    surfaceSelected: tint.surfaceSelected ?? surfaceStates.selected,
+    surfaceHover:
+      tint.surfaceHover ??
+      (isEmbeddedFocusMode && tint.selected !== undefined ? tint.surface1 : surfaceStates.hover),
+    surfaceSelected:
+      tint.surfaceSelected ??
+      (isEmbeddedFocusMode ? tint.selected : undefined) ??
+      surfaceStates.selected,
+    // Only themes that carry the palette have a selected tone; the key is absent elsewhere (plugins read its presence).
+    ...(tint.selected === undefined ? {} : { selected: tint.selected }),
     surfaceSidebar: tint.surfaceSidebar,
     surfaceSidebarHover: tint.surfaceSidebarHover ?? sidebarStates.hover,
     surfaceSidebarSelected: tint.surfaceSidebarSelected ?? sidebarStates.selected,
@@ -467,7 +519,7 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
 
     // Legacy aliases (for gradual migration)
     background: tint.surface0,
-    popover: tint.surface2,
+    popover: tint.popover ?? tint.surface2,
     popoverForeground: foreground,
     primary: foreground,
     primaryForeground: tint.surface0,
@@ -498,21 +550,23 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
 // ---------------------------------------------------------------------------
 
 // Paseo — subtle teal-green tint (default)
-const paseoDarkColors = buildDarkSemanticColors({
-  surface0: "#181B1A",
-  surface1: "#1E2120",
-  surface2: "#272A29",
-  surface3: "#434645",
-  surface4: "#595B5B",
-  surfaceSidebar: "#141716",
-  foregroundMuted: "#A1A5A4",
-  foregroundExtraMuted: "#717574",
-  accent: "#20744A",
-  accentBright: "#7ccba0",
-  destructive: "#c64f43", // warm red, hue ~7 — reads as red (not pink) against the green tint
-  terminalBlack: "#141716",
-  terminalBrightBlack: "#434645",
-});
+const paseoDarkColors = buildDarkSemanticColors(
+  resolveDefaultDarkTint({
+    surface0: "#181B1A",
+    surface1: "#1E2120",
+    surface2: "#272A29",
+    surface3: "#434645",
+    surface4: "#595B5B",
+    surfaceSidebar: "#141716",
+    foregroundMuted: "#A1A5A4",
+    foregroundExtraMuted: "#717574",
+    accent: "#20744A",
+    accentBright: "#7ccba0",
+    destructive: "#c64f43", // warm red, hue ~7 — reads as red (not pink) against the green tint
+    terminalBlack: "#141716",
+    terminalBrightBlack: "#434645",
+  }),
+);
 
 // Zinc — neutral gray, no tint
 const zincDarkColors = buildDarkSemanticColors({
@@ -770,6 +824,9 @@ export function buildDarkTheme(semanticColors: ReturnType<typeof buildDarkSemant
       syntax: darkHighlightColors,
     },
     shadow: darkShadow,
+    // Only palette themes (they carry `selected`) soften their scrim with the canvas; the rest keep upstream's.
+    scrimStrength:
+      semanticColors.selected === undefined ? 1 : scrimStrengthForCanvas(semanticColors.surface0),
     ...commonTheme,
   } as const;
 }
@@ -829,9 +886,16 @@ export function buildLightTheme(semanticColors: ReturnType<typeof buildLightSema
     colors: {
       ...semanticColors,
       palette: baseColors,
-      syntax: lightHighlightColors,
+      syntax: resolveLightReadable(
+        lightHighlightColors,
+        [semanticColors.surface0, semanticColors.surface1, semanticColors.surface2],
+        4.5,
+      ),
     },
     shadow: lightShadow,
+    // Only palette themes (they carry `selected`) soften their scrim with the canvas; the rest keep upstream's.
+    scrimStrength:
+      semanticColors.selected === undefined ? 1 : scrimStrengthForCanvas(semanticColors.surface0),
     ...commonTheme,
   } as const;
 }

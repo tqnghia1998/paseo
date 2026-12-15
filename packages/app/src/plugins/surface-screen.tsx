@@ -1,3 +1,8 @@
+import { getEmbeddedWorkspace } from "@/patches/vibing/workspace-boundary";
+import { embeddedBotChatProps } from "@/patches/vibing/bot-chat";
+import { EmbeddedBotsReady } from "@/patches/vibing/bots-ready";
+import { EmbeddedPluginHeader } from "@/patches/vibing/sidebar-controls";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { router, useLocalSearchParams } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import type { PluginIcon, PluginScreenParams, PluginScreenProps } from "@getpaseo/plugin/client";
@@ -138,9 +143,11 @@ function SurfaceRenderer({
             navigation={navigation}
             params={params}
             openScreen={openScreen}
+            {...embeddedBotChatProps(plugin.id)}
           />
         </PluginSurfaceScope>
       </MarkdownOccurrenceContext.Provider>
+      {plugin.id === "paseo-bots" && <EmbeddedBotsReady serverId={host.id} />}
     </PluginInstallationProvider>
   );
 }
@@ -217,7 +224,11 @@ export function PluginSurfaceScreenView({
   const filterHosts = useMemo(() => {
     if (!identity) return [];
     const serverIds = getPluginSurfaceContributionServerIds(installations, pluginId, identity);
-    return hosts.filter((candidate) => serverIds.includes(candidate.serverId));
+    const bound = getEmbeddedWorkspace();
+    return hosts.filter(
+      (candidate) =>
+        serverIds.includes(candidate.serverId) && (!bound || candidate.serverId === bound.serverId),
+    );
   }, [hosts, identity, installations, pluginId]);
   const title = useMemo(() => {
     if (surface && plugin)
@@ -278,17 +289,19 @@ export function PluginSurfaceScreenView({
 
   return (
     <View style={styles.screen}>
-      {compact ? (
-        <CompactHeader
-          navigation="back"
-          onBack={onClose}
-          title={title}
-          titleTestID="plugin-surface-title"
-          actions={hostFilter}
-        />
-      ) : (
-        <ScreenHeader left={headerLeft} right={headerRight} />
-      )}
+      <EmbeddedPluginHeader pluginId={pluginId}>
+        {compact ? (
+          <CompactHeader
+            navigation="back"
+            onBack={onClose}
+            title={title}
+            titleTestID="plugin-surface-title"
+            actions={hostFilter}
+          />
+        ) : (
+          <ScreenHeader left={headerLeft} right={headerRight} />
+        )}
+      </EmbeddedPluginHeader>
       <BottomSafeAreaInset style={styles.body} testID="plugin-surface-body">
         {plugin && surface ? (
           <SurfaceErrorBoundary
@@ -339,6 +352,11 @@ export function PluginSurfaceScreen() {
     return { kind: contributionKind, id: contributionId };
   }, [contributionId, contributionKind]);
   const close = useCallback(() => {
+    const bound = getEmbeddedWorkspace();
+    if (bound) {
+      navigateToWorkspace(bound);
+      return;
+    }
     if (router.canGoBack()) router.back();
     else router.replace(`/h/${encodeURIComponent(serverId)}`);
   }, [serverId]);

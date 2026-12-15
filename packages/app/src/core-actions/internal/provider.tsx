@@ -23,6 +23,7 @@ import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-over
 import { CORE_ACTIONS } from "./actions";
 import { APP_SHELL_ACTION_IDS, type AppShellActionId, type AppShellRuns } from "./app-shell-runs";
 import { CORE_BINDINGS } from "./bindings";
+import { isEmbeddedShortcutAllowed } from "@/patches/vibing/focus-mode";
 
 /** The app shell's runs; empty until the shell mounts. */
 interface RunsSlot {
@@ -66,7 +67,9 @@ function registerCore(runs: RunsSlot, orderOwners?: OrderOwners): CoreRegistries
       },
     });
   }
-  keybindings.registerBindings(CORE_BINDINGS);
+  keybindings.registerBindings(
+    CORE_BINDINGS.filter(({ actionId }) => isEmbeddedShortcutAllowed(actionId)),
+  );
   return { scopes, actions, keybindings };
 }
 

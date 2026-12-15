@@ -31,11 +31,15 @@ export function useDaemonUploadedImages(input: {
     const releases: (() => void)[] = [];
     for (const image of imagesRef.current) {
       const cacheKey = buildCacheKey(serverId, image);
-      const retained = acquireDaemonUploadedImage({ client, image, serverId });
-      releases.push(retained.release);
-
-      void retained.promise
-        .then((metadata) => {
+      void acquireDaemonUploadedImage({ client, image, serverId })
+        .then(async (retained) => {
+          if (cancelled) {
+            void retained.promise.catch(() => undefined);
+            retained.release();
+            return;
+          }
+          releases.push(retained.release);
+          const metadata = await retained.promise;
           if (!cancelled) {
             setResolved((current) => ({ ...current, [cacheKey]: metadata }));
           }

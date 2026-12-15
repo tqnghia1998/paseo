@@ -6,10 +6,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewStyle } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+
 import {
   MENU_ITEM_HEIGHT,
   MenuRoot,
@@ -37,7 +38,7 @@ import { getStatusDotColor } from "@/utils/status-dot-color";
 import { STATUS_INDICATOR_FILLED_DOT_SIZE } from "@/utils/status-indicator-geometry";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { pillStyles } from "@/components/ui/pill";
-import { COMPOSER_PILL_CLEARANCE } from "./pill-styles";
+import { COMPOSER_PILL_CLEARANCE, COMPOSER_PILL_DATASET } from "./pill-styles";
 
 /**
  * The strip of pills where a pane's ambient trackers and plugin actions live.
@@ -52,11 +53,13 @@ import { COMPOSER_PILL_CLEARANCE } from "./pill-styles";
  * or without pills: that keeps the final footer clear, and pills that come and go every turn do not
  * move the transcript.
  */
-export function ComposerTrackBar({
+function ComposerTrackBarContent({
   children,
+  contentMaxWidth,
   trackViewportRef,
 }: {
   children: ReactNode;
+  contentMaxWidth: ViewStyle["maxWidth"];
   trackViewportRef?: RefObject<View | null>;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
@@ -68,7 +71,11 @@ export function ComposerTrackBar({
       dataSet={CHAT_COLUMN_RAIL_DATASET}
       pointerEvents="box-none"
     >
-      <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
+      <View
+        ref={trackViewportRef}
+        style={[styles.trackViewport, { maxWidth: contentMaxWidth }]}
+        pointerEvents="box-none"
+      >
         <GestureDetector gesture={scrollGesture}>
           <Animated.ScrollView
             testID="composer-track-scroll"
@@ -98,6 +105,12 @@ export function ComposerTrackBar({
     </View>
   );
 }
+
+// Settings routes use the ordinary chat width. Observe the width when this retained rail
+// remounts so returning to Bots cannot leave it narrower than the input.
+export const ComposerTrackBar = withUnistyles(ComposerTrackBarContent, (theme) => ({
+  contentMaxWidth: theme.contentMaxWidth,
+}));
 
 export interface ComposerTrackPillSegment {
   /** Leading mark — a dot, or the running ring. `null` draws the text on its own. */
@@ -199,6 +212,7 @@ function ComposerTrackPillTrigger({
   return (
     <MenuTrigger
       testID={testID}
+      dataSet={COMPOSER_PILL_DATASET}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={accessibilityState}
@@ -437,7 +451,6 @@ const styles = StyleSheet.create((theme) => {
     },
     trackViewport: {
       width: "100%",
-      maxWidth: theme.contentMaxWidth,
       minWidth: 0,
       flexGrow: 0,
       flexShrink: 1,

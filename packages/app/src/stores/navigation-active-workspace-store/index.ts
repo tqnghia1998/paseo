@@ -1,7 +1,15 @@
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { usePanelStore } from "@/stores/panel-store";
+import {
+  embeddedWorkspaceRoute,
+  getEmbeddedWorkspace,
+  isEmbeddedRouteAllowed,
+} from "@/patches/vibing/workspace-boundary";
+import { isEmbeddedTasksView } from "@/patches/vibing/focus-mode";
+import { buildHostWorkspaceRoute } from "@/utils/host-routes";
+
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useLocalSearchParams, usePathname } from "expo-router";
+import { router, type Href, useLocalSearchParams, usePathname } from "expo-router";
 import { useEffect, useSyncExternalStore } from "react";
 import {
   createLastWorkspaceSelectionStore,
@@ -23,6 +31,7 @@ import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navig
 import { clearSettingsSidebarVisit } from "@/navigation/settings-presentation/session";
 import { recordWorkspaceVisit } from "@/workspace-switcher/mru";
 import { parseWorkspaceRef, type WorkspaceRef } from "@/workspace/ref";
+import { openEmbeddedTarget } from "@/patches/vibing/embedded-targets";
 
 export type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 export type { NavigateToWorkspaceInput } from "./navigation";
@@ -95,10 +104,26 @@ export function getIsLastWorkspaceSelectionHydrated(): boolean {
 }
 
 export function navigateToWorkspace(input: NavigateToWorkspaceInput): string {
+  if (!isEmbeddedRouteAllowed(buildHostWorkspaceRoute(input.serverId, input.workspaceId))) {
+    const route = embeddedWorkspaceRoute();
+    if (input.target && openEmbeddedTarget(input.target)) return route ?? "";
+    if (route) router.replace(route as Href);
+    return route ?? "";
+  }
   return navigateToWorkspacePure(input, navigateDeps());
 }
 
 export function navigateToLastWorkspace(): boolean {
+  if (isEmbeddedTasksView) {
+    if (router.canGoBack()) router.back();
+    else router.replace("/?view=tasks" as Href);
+    return true;
+  }
+  const embedded = getEmbeddedWorkspace();
+  if (embedded) {
+    navigateToWorkspace(embedded);
+    return true;
+  }
   return navigateToLastWorkspacePure({
     ...navigateDeps(),
     getLastWorkspaceSelection: () => lastWorkspaceSelectionStore.getSelection(),

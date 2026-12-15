@@ -344,10 +344,12 @@ describe("cancelComposerAgent", () => {
 
   it("returns the cancel request when the agent is running and connected", async () => {
     const input = baseInput();
+    const cancel = vi.spyOn(input.client, "cancelAgent");
     const result = cancelComposerAgent(input);
     expect(result).not.toBeNull();
     await result;
     expect(input.client.canceledIds).toEqual(["agent"]);
+    expect(cancel).toHaveBeenCalledWith("agent", { preventAutoResume: true });
   });
 
   it("allows a second cancel request while the first is still running", async () => {
@@ -483,6 +485,25 @@ describe("dispatchComposerAgentMessage", () => {
     expect(client.calls[0]?.agentId).toBe("agent-reopened");
   });
 
+  it("rejects a send when an image cannot be uploaded instead of silently sending text", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+
+    await expect(
+      dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "See the image",
+        attachments: [{ kind: "image", metadata: imageWithId("missing") }],
+        uploadImages: async () => [],
+        submission: stream,
+      }),
+    ).rejects.toThrow("image");
+
+    expect(client.calls).toHaveLength(0);
+    expect(stream.tail.get("agent") ?? []).toEqual([]);
+  });
+
   it("forwards the configured active-turn intent without provider capability checks", async () => {
     const client = createFakeSendClient();
     const stream = createFakeStream();
@@ -498,6 +519,24 @@ describe("dispatchComposerAgentMessage", () => {
     });
 
     expect(client.calls[0]?.options.activeTurnBehavior).toBe("steer");
+  });
+
+  it("reuses a supplied message id for the optimistic row and daemon request", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+
+    await dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "queued message",
+      attachments: [],
+      uploadImages: async () => [],
+      submission: stream,
+      messageId: "queued-1",
+    });
+
+    expect(client.calls[0]?.options.messageId).toBe("queued-1");
+    expect(stream.tail.get("agent")?.[0]).toMatchObject({ clientMessageId: "queued-1" });
   });
 
   it("never stamps a client-guessed turnId on optimistic user messages", async () => {

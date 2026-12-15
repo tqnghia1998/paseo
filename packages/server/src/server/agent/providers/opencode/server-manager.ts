@@ -153,6 +153,7 @@ export class OpenCodeServerManager implements OpenCodeServerManagerLike {
   private retiredServers = new Set<OpenCodeServerGeneration>();
   private startPromise: Promise<OpenCodeServerGeneration> | null = null;
   private newServerPromise: Promise<OpenCodeServerGeneration> | null = null;
+  private readonly openingLeases = new Set<Promise<OpenCodeServerAcquisition>>();
   /** Startups that have not yet produced a generation; shutdown waits for them. */
   private readonly pendingStarts = new Set<Promise<OpenCodeServerGeneration>>();
   /**
@@ -235,9 +236,17 @@ export class OpenCodeServerManager implements OpenCodeServerManagerLike {
 
   async acquireCurrent(signal?: AbortSignal): Promise<OpenCodeServerAcquisition> {
     signal?.throwIfAborted();
-    const server = await waitForServerAcquisition(this.getCurrentServer(), signal);
-    signal?.throwIfAborted();
-    return this.acquireServer(server);
+    const rotating = this.newServerPromise !== null;
+    const acquiring = waitForServerAcquisition(this.getCurrentServer(), signal).then((server) => {
+      signal?.throwIfAborted();
+      return this.acquireServer(server);
+    });
+    if (!rotating) {
+      this.openingLeases.add(acquiring);
+      const forget = () => this.openingLeases.delete(acquiring);
+      void acquiring.then(forget, forget);
+    }
+    return acquiring;
   }
 
   async acquireNew(signal?: AbortSignal): Promise<OpenCodeServerAcquisition> {
@@ -324,8 +333,11 @@ export class OpenCodeServerManager implements OpenCodeServerManagerLike {
     }
 
     const epoch = this.epoch;
+    const opening = [...this.openingLeases];
     this.newServerPromise = Promise.resolve()
       .then(async () => {
+        // A chat already opening may still be waiting for its server to listen.
+        await Promise.allSettled(opening);
         await this.rotateCurrentServer();
         const server = await this.startServer({ epoch });
         if (!server.retired) {

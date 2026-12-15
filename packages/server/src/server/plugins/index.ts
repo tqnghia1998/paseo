@@ -88,6 +88,7 @@ interface PluginRuntimePort {
 }
 
 interface PluginServiceDependencies {
+  paseoHome?: string;
   usageAgents?: AgentUsageLookup;
   tunnelManager?: TunnelManager;
   settingsDirectory?: string;
@@ -151,7 +152,7 @@ export class PluginService {
     this.logger = logger.child({ module: "plugin-service" });
     this.usageSources = new UsageSourceRegistry(
       Date.now,
-      300_000,
+      undefined,
       this.logger,
       dependencies.usageAgents,
       undefined,
@@ -161,6 +162,7 @@ export class PluginService {
     this.runtime =
       dependencies.runtime ??
       new PluginRuntime(logger, daemonVersion, {
+        paseoHome: dependencies.paseoHome,
         settingsDirectory: dependencies.settingsDirectory,
         onSettingsChanged: (pluginId, settingsId) => {
           this.usageSources.invalidateDiscovery();
@@ -355,47 +357,58 @@ export class PluginService {
       this.logger.fatal({ requiredPlugins: enabledRequired }, message);
       throw new Error(message);
     }
-    await this.builtinPlugins.load(async (plugin) => {
+    let earlierPublished: Promise<unknown> = Promise.resolve();
+    const builtinStartup = this.builtinPlugins.load(async (plugin) => {
+      const publishTurn = earlierPublished;
+      let releasePublish!: () => void;
+      earlierPublished = new Promise<void>((resolve) => {
+        releasePublish = resolve;
+      });
       try {
         await this.runtime.startBuiltinPlugin?.(plugin);
+        await publishTurn;
         await this.publishProviderRegistrations(plugin.id, plugin.directory);
         this.publishUsageSources(plugin.id);
         this.publishTunnelProviders(plugin.id);
       } catch (error) {
+        await publishTurn;
         this.logger.error({ err: error, pluginId: plugin.id }, "Failed to start built-in plugin");
+      } finally {
+        releasePublish();
       }
     });
-    if (config.pluginsEnabled === true) {
-      let earlierPublished: Promise<unknown> = Promise.resolve();
-      await Promise.all(
-        Object.entries(config.plugins ?? {})
-          .filter(([, source]) => source.enabled !== false)
-          .map(async ([pluginId]) => {
-            const publishTurn = earlierPublished;
-            const starting = this.startConfigured(pluginId, publishTurn);
-            earlierPublished = Promise.all([publishTurn, starting]);
-            await starting;
-            this.notify(pluginId);
-          }),
-      );
-      if (enabledRequired.length > 0) {
-        const running = new Set(this.runtime.catalog().map((plugin) => plugin.id));
-        const failed = enabledRequired.filter((pluginId) => !running.has(pluginId));
-        if (failed.length > 0) {
-          const details = failed
-            .map(
-              (pluginId) => `${pluginId} (${this.errors.get(pluginId) ?? "plugin did not start"})`,
-            )
-            .join("; ");
-          const recovery =
-            failed.length === 1
-              ? `paseo plugin unrequire ${failed[0]} --offline`
-              : "paseo plugin unrequire <id> --offline";
-          const message = `Required plugin${failed.length === 1 ? "" : "s"} failed to start: ${details}. Fix the plugin, or clear the required flag with "${recovery}" or in config.json.`;
-          this.logger.fatal({ failedPlugins: failed }, message);
-          await this.stopAllPlugins().catch(() => undefined);
-          throw new Error(message);
-        }
+    const configuredStartup =
+      config.pluginsEnabled === true
+        ? Promise.all(
+            Object.entries(config.plugins ?? {})
+              .filter(([, source]) => source.enabled !== false)
+              .map(async ([pluginId]) => {
+                const publishTurn = earlierPublished;
+                const starting = this.startConfigured(pluginId, publishTurn);
+                earlierPublished = Promise.all([publishTurn, starting]);
+                await starting;
+                this.notify(pluginId);
+              }),
+          )
+        : Promise.resolve();
+    await Promise.all([builtinStartup, configuredStartup]);
+    if (config.pluginsEnabled === true && enabledRequired.length > 0) {
+      const running = new Set(this.runtime.catalog().map((plugin) => plugin.id));
+      const failed = enabledRequired.filter((pluginId) => !running.has(pluginId));
+      if (failed.length > 0) {
+        const details = failed
+          .map(
+            (pluginId) => `${pluginId} (${this.errors.get(pluginId) ?? "plugin did not start"})`,
+          )
+          .join("; ");
+        const recovery =
+          failed.length === 1
+            ? `paseo plugin unrequire ${failed[0]} --offline`
+            : "paseo plugin unrequire <id> --offline";
+        const message = `Required plugin${failed.length === 1 ? "" : "s"} failed to start: ${details}. Fix the plugin, or clear the required flag with "${recovery}" or in config.json.`;
+        this.logger.fatal({ failedPlugins: failed }, message);
+        await this.stopAllPlugins().catch(() => undefined);
+        throw new Error(message);
       }
     }
     this.startupComplete = true;

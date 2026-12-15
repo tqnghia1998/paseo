@@ -296,6 +296,15 @@ function visibleStoredActivity(
   };
 }
 
+function visibleStoredRunningSubagentCount(
+  record: StoredAgentRecord,
+  count: number | undefined,
+): Pick<AgentSnapshotPayload, "runningSubagentCount"> {
+  return !record.internal && !record.archivedAt && (count ?? 0) > 0
+    ? { runningSubagentCount: count }
+    : {};
+}
+
 export function buildStoredAgentPayload(
   record: StoredAgentRecord,
   validProviders: Iterable<AgentProvider>,
@@ -303,6 +312,7 @@ export function buildStoredAgentPayload(
   backgroundWork?: AgentSnapshotPayload["backgroundWork"],
   waitingOn?: number,
   localWaitingOn?: number,
+  runningSubagentCount?: number,
 ): AgentSnapshotPayload {
   const defaultCapabilities = {
     supportsStreaming: false,
@@ -344,6 +354,7 @@ export function buildStoredAgentPayload(
     lastUserMessageAt: lastUserMessageAt ? lastUserMessageAt.toISOString() : null,
     status: record.lastStatus,
     ...visibleStoredActivity(record, { backgroundWork, waitingOn, localWaitingOn }),
+    ...visibleStoredRunningSubagentCount(record, runningSubagentCount),
     capabilities: defaultCapabilities,
     currentModeId: record.lastModeId ?? null,
     availableModes: [],
@@ -376,6 +387,7 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
     status: agent.status,
     ...(agent.backgroundWork ? { backgroundWork: agent.backgroundWork } : {}),
     ...(agent.waitingOn === undefined ? {} : { waitingOn: agent.waitingOn }),
+    ...(agent.runningSubagentCount ? { runningSubagentCount: agent.runningSubagentCount } : {}),
     cwd: agent.cwd,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,

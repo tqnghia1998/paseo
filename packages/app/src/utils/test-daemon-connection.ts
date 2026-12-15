@@ -186,6 +186,7 @@ interface ClientConfigOptions {
   createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
   password?: string;
   invite?: string;
+  localCredential?: DaemonClientConfig["localCredential"];
 }
 
 interface BaseClientConfigInput {
@@ -212,6 +213,7 @@ function buildBaseClientConfig(input: BaseClientConfigInput): Omit<DaemonClientC
     frameCodecs: createAppFrameCodecs(),
     reconnect: { enabled: false },
     password: options.password,
+    ...(options.localCredential ? { localCredential: options.localCredential } : {}),
     ...(input.deviceKeyStore ? { deviceKeyStore: input.deviceKeyStore } : {}),
     ...(options.invite ? { invite: options.invite } : {}),
     ...(input.serverId ? { serverId: input.serverId } : {}),

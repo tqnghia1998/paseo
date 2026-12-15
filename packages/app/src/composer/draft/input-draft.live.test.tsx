@@ -1,11 +1,12 @@
 /** @vitest-environment jsdom */
-import React, { act } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useDraftStore } from "@/stores/draft-store";
+import { flushDraftPersistStorage, useDraftStore } from "@/stores/draft-store";
 import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
 import { createWorkspaceFileAttachment } from "@/attachments/workspace-file";
+import { createWebDraftStorage } from "@/stores/draft-store/web-storage";
 
 const { asyncStorage } = vi.hoisted(() => ({
   asyncStorage: new Map<string, string>(),
@@ -137,6 +138,7 @@ const { useAgentInputDraft } = await import("./input-draft");
 describe("useAgentInputDraft live contract", () => {
   beforeEach(() => {
     asyncStorage.clear();
+    window.localStorage.clear();
     document.body.innerHTML = "<div id='root'></div>";
     localStorage.clear();
 
@@ -244,6 +246,88 @@ describe("useAgentInputDraft live contract", () => {
 
     expect(getLatest().textSource.getSnapshot()).toBe("hello world");
     expect(getLatest().attachments).toEqual([{ kind: "image", metadata: image }]);
+  });
+
+  it("restores a typed draft after its Paseo page remounts", async () => {
+    let latest: ReturnType<typeof useAgentInputDraft> | null = null;
+
+    function Probe() {
+      latest = useAgentInputDraft({ draftKey: "agent:host-1:agent-1" });
+      return null;
+    }
+
+    function getLatest(): ReturnType<typeof useAgentInputDraft> {
+      if (!latest) {
+        throw new Error("Expected hook result");
+      }
+      return latest;
+    }
+
+    const queryClient = new QueryClient();
+    const container = document.getElementById("root");
+    if (!container) {
+      throw new Error("Missing root container");
+    }
+    let root: Root | null = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={queryClient}>
+          <Probe />
+        </QueryClientProvider>,
+      );
+    });
+
+    await act(async () => {
+      getLatest().editText("keep this draft");
+      root!.unmount();
+    });
+    await flushDraftPersistStorage();
+
+    useDraftStore.setState({
+      drafts: {},
+      createModalDraft: null,
+      attachmentFocusRequestByDraftKey: {},
+    });
+    await useDraftStore.persist.rehydrate();
+
+    latest = null;
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={queryClient}>
+          <Probe />
+        </QueryClientProvider>,
+      );
+    });
+
+    expect(getLatest().textSource.getSnapshot()).toBe("keep this draft");
+  });
+
+  it("checkpoints the latest staged text before the iframe unloads", async () => {
+    const draftKey = "agent:host-1:unloading";
+    const input: { current?: ReturnType<typeof useAgentInputDraft> } = {};
+    function Probe() {
+      input.current = useAgentInputDraft({ draftKey });
+      return null;
+    }
+    const root = createRoot(document.getElementById("root")!);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Probe />
+        </QueryClientProvider>,
+      );
+    });
+    useDraftStore.getState().editDraftText({ draftKey, text: "first checkpoint" });
+    await flushDraftPersistStorage();
+    act(() => {
+      input.current!.editText("last keystrokes");
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    const saved = await createWebDraftStorage(window.localStorage).getItem("paseo-drafts");
+    expect(saved?.state.drafts?.[draftKey]).toMatchObject({ input: { text: "last keystrokes" } });
+    act(() => root.unmount());
   });
 
   it("migrates legacy image drafts to image attachments on hydration", async () => {

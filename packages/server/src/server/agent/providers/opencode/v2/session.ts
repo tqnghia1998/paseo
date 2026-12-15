@@ -164,6 +164,7 @@ export class OpenCodeV2Session implements AgentSession {
       config,
       (event) => this.emit(event),
       this.mcp,
+      () => this.turns.requestDenied(),
     );
     this.children = new SessionChildren({
       client: () => this.client,

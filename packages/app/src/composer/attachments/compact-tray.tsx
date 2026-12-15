@@ -201,6 +201,18 @@ function describeComposerAttachment(input: DescribeComposerAttachmentInput): Att
       testID: "composer-file-attachment-pill",
     });
   }
+  if (attachment.kind === "text") {
+    const content = getAgentAttachmentPillContent(attachment.attachment, t);
+    return contentEntry({
+      key: `text:${index}`,
+      content,
+      open: null,
+      openLabel: content.title,
+      onRemove: remove,
+      removeLabel: labels.removeFile,
+      testID: "composer-file-attachment-pill",
+    });
+  }
   if (attachment.kind === "workspace_file") {
     const content = getWorkspaceFilePillContent(attachment);
     const kind = fileKind(content.title);

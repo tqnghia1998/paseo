@@ -111,6 +111,32 @@ describe("OpenCodeServerManager generations", () => {
     expect(runtime.terminatedPorts).toEqual([4102, 4101]);
   });
 
+  test("rotation keeps an opening chat on its original server while it becomes ready", async () => {
+    const { manager, runtime } = createTestManager([4151, 4152], { autoAnnounce: false });
+    try {
+      const opening = manager.acquireCurrent();
+      await runtime.settle();
+      const refresh = manager.acquireNew();
+      void refresh.catch(() => undefined);
+      await runtime.settle();
+      expect(runtime.terminatedPorts).toEqual([]);
+
+      runtime.processForPort(4151).announceListening();
+      const original = await opening;
+      await vi.waitFor(() => expect(runtime.launchedPorts).toContain(4152));
+      runtime.processForPort(4152).announceListening();
+      const fresh = await refresh;
+
+      expect(original.server.port).toBe(4151);
+      expect(fresh.server.port).toBe(4152);
+      expect(runtime.terminatedPorts).toEqual([]);
+      await fresh.release();
+      await original.release();
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
   test("new acquisitions after rotation use the new server", async () => {
     const { manager, runtime } = createTestManager([4201, 4202]);
 

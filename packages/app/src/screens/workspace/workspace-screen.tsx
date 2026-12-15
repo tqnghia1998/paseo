@@ -243,7 +243,6 @@ const NO_SHEETS: readonly SheetTab[] = [];
 const WORKSPACE_FLOATING_PANEL_PORTAL_HOST_PREFIX = "workspace-floating-panels";
 const EMPTY_UI_TABS: WorkspaceTab[] = [];
 const EMPTY_WORKSPACE_SCRIPTS: WorkspaceDescriptor["scripts"] = [];
-const EMPTY_PINNED_AGENT_IDS = new Set<string>();
 const EMPTY_SET = new Set<string>();
 
 function getWorkspaceSetupStatus(workspace: WorkspaceDescriptor | null | undefined) {
@@ -1497,9 +1496,6 @@ function WorkspaceScreenContent({
       workspaceKey,
     });
   }, [isMobile, workspaceKey]);
-  const _pinnedAgentIds = useWorkspaceLayoutStore(
-    (state) => state.pinnedAgentIdsByWorkspace[workspaceKey] ?? EMPTY_PINNED_AGENT_IDS,
-  );
   const hiddenAgentIds = useWorkspaceLayoutStore(
     (state) => state.hiddenAgentIdsByWorkspace[workspaceKey] ?? EMPTY_SET,
   );

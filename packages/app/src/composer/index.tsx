@@ -144,11 +144,13 @@ import {
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
+import { registerComposerTextInsertion, registerComposerDraft } from "@/composer/text-insertion";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { useIsInputLive } from "./input/use-input-live";
 import type { MessageInputKeyboardActionKind } from "./input/state";
 import { resolveActiveSendBehavior } from "./input/state";
 import type { ActionDeclined, ActionInvocation } from "@/actions";
+import { isEmbeddedChiefView } from "@/patches/vibing/focus-mode";
 import { submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
@@ -165,6 +167,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { RenderProfile } from "@/utils/render-profiler";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { isWeb, isNative } from "@/constants/platform";
+import { useEmbeddedComposerBridge } from "@/patches/vibing/composer-bridge";
 import type { ForgeSearchItem } from "@getpaseo/protocol/messages";
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import type {
@@ -199,6 +202,7 @@ import { getForgePresentation } from "@/git/forge";
 import { ForgeBrandIcon } from "@/git/forge-icon";
 import { useComposerForgeAutoAttach } from "./forge-auto-attach";
 import { readClipboardImage } from "./clipboard-image";
+import { withDraftAttachmentCheckpoint } from "@/stores/draft-store";
 import { normalizeNativePastedImages, type NativePastedFile } from "./native-pasted-image";
 import { usePluginAttachmentPicker } from "@/plugins";
 import { resolveClientSlashCommand, type ClientSlashCommand } from "@/client-slash-commands";
@@ -500,6 +504,7 @@ function runComposerKeyboardAction(
   } = args;
 
   if (invocation.actionId === "paseo/agent.interrupt") {
+    if (isEmbeddedChiefView) return DECLINED;
     if (messageInputRef.current?.runKeyboardAction("dictation-cancel")) return;
     if (!isAgentRunning || !isConnected) return DECLINED;
     handleCancelAgent();
@@ -553,6 +558,7 @@ interface ComposerProps {
   workspaceId?: string | null;
   isPaneFocused: boolean;
   onSubmitMessage?: (payload: MessagePayload) => Promise<void>;
+  resolveLiveDesignAgentId?: () => string | undefined;
   onClientSlashCommand?: (command: ClientSlashCommand) => Promise<void>;
   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
   hasExternalContent?: boolean;
@@ -900,6 +906,7 @@ function ComposerContentImpl({
   serverId,
   workspaceId,
   onSubmitMessage,
+  resolveLiveDesignAgentId,
   onClientSlashCommand,
   hasExternalContent = false,
   allowEmptySubmit = false,
@@ -960,6 +967,7 @@ function ComposerContentImpl({
   });
 
   const { settings: appSettings } = useAppSettings();
+  const { isActiveComposer, reportInputFocus } = useComposerKeyboardScope();
 
   const agentState = useSessionStore(useShallow(buildAgentStateSelector(serverId, agentId)));
   const supportsProviderSwitching = useSessionStore(
@@ -1145,7 +1153,6 @@ function ComposerContentImpl({
   );
   const isInputLive = useIsInputLive(messageInputRef);
   const isPanelActive = useRetainedPanelActive();
-  const { isActiveComposer, reportInputFocus } = useComposerKeyboardScope();
   const inputRevealed = isPanelActive && isActiveComposer;
   const isActiveComposerRef = useRef(isActiveComposer);
   isActiveComposerRef.current = isActiveComposer;
@@ -1370,6 +1377,32 @@ function ComposerContentImpl({
     onFocusInput?.(focusInput);
   }, [focusInput, onFocusInput]);
 
+  const hasActiveTurn = useSessionStore(
+    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isActive,
+  );
+  const isCancellingAgent = useSessionStore(
+    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isCancelling,
+  );
+  const isAgentRunning = hasActiveTurn;
+  // Queueing behind a permission prompt would strand the message: the turn is
+  // parked until the request is answered.
+  const hasPendingPermission = useSessionStore((state) => {
+    const pendingPermissions = state.sessions[serverId]?.pendingPermissions;
+    if (!pendingPermissions) return false;
+    for (const permission of pendingPermissions.values()) {
+      if (permission.agentId === agentId) return true;
+    }
+    return false;
+  });
+  // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+  const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
+  const activeSendBehavior = resolveActiveSendBehavior(
+    appSettings.sendBehavior,
+    hasPendingPermission,
+    supportsQueue,
+  );
+  const hasAgent = agentState.status !== null;
+
   const submitMessage = useCallback(
     async (text: string, submitAttachments: ComposerAttachment[]) => {
       onMessageSent?.();
@@ -1384,10 +1417,10 @@ function ComposerContentImpl({
         agentIdRef.current,
         text,
         submitAttachments,
-        appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
+        activeSendBehavior === "steer" ? "steer" : "interrupt",
       );
     },
-    [appSettings.sendBehavior, cwd, onMessageSent, t],
+    [activeSendBehavior, cwd, onMessageSent, t],
   );
 
   useEffect(() => {
@@ -1460,37 +1493,11 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [appSettings.sendBehavior, client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
+  }, [client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
 
   useEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
   }, [onSubmitMessage]);
-
-  const hasActiveTurn = useSessionStore(
-    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isActive,
-  );
-  const isCancellingAgent = useSessionStore(
-    (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isCancelling,
-  );
-  const isAgentRunning = hasActiveTurn;
-  // Queueing behind a permission prompt would strand the message: the turn is
-  // parked until the request is answered.
-  const hasPendingPermission = useSessionStore((state) => {
-    const pendingPermissions = state.sessions[serverId]?.pendingPermissions;
-    if (!pendingPermissions) return false;
-    for (const permission of pendingPermissions.values()) {
-      if (permission.agentId === agentId) return true;
-    }
-    return false;
-  });
-  // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
-  const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
-  const activeSendBehavior = resolveActiveSendBehavior(
-    appSettings.sendBehavior,
-    hasPendingPermission,
-    supportsQueue,
-  );
-  const hasAgent = agentState.status !== null;
 
   const enqueueMessage = useCallback(
     async (text: string, queuedAttachments: ComposerAttachment[]) => {
@@ -1499,7 +1506,7 @@ function ComposerContentImpl({
       }
       const targetAgentId = agentIdRef.current;
       const { stagedProviderSwitch: sent } = captureComposerTarget(serverId, targetAgentId);
-      await enqueueComposerAgentMessage({
+      return await enqueueComposerAgentMessage({
         client,
         agentId: targetAgentId,
         text,
@@ -1524,6 +1531,7 @@ function ComposerContentImpl({
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
+      onMessageQueued?: (messageId: string) => Promise<void>,
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
@@ -1540,7 +1548,8 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(queuedAttachments);
           }
-          await enqueueMessage(queuedText, queuedAttachments);
+          const messageId = await enqueueMessage(queuedText, queuedAttachments);
+          if (messageId) void onMessageQueued?.(messageId).catch(() => undefined);
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
@@ -1560,11 +1569,13 @@ function ComposerContentImpl({
           console.error("[AgentInput] Failed to send message:", error);
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
+        withAttachmentCheckpoint: withDraftAttachmentCheckpoint,
       });
       completeSubmit({
         result,
         outgoingAttachments,
       });
+      return result;
     },
     [
       allowEmptySubmit,
@@ -1584,6 +1595,72 @@ function ComposerContentImpl({
       t,
     ],
   );
+
+  useEffect(() => {
+    if (!isActiveComposer || readOnly || isComposerLocked || inputMode !== "chat") return;
+    return registerComposerTextInsertion({ serverId, agentId }, (text) => {
+      const current = messageInputRef.current?.getText() ?? textSource.getSnapshot();
+      replaceUserInput(current ? `${current}\n\n${text}` : text);
+      focusMessageInputWithPlatformStrategy(messageInputRef);
+    });
+  }, [
+    agentId,
+    serverId,
+    isActiveComposer,
+    readOnly,
+    isComposerLocked,
+    inputMode,
+    replaceUserInput,
+    textSource,
+  ]);
+
+  useEffect(() => {
+    if (
+      !workspaceId ||
+      !agentControls ||
+      !isActiveComposer ||
+      readOnly ||
+      isComposerLocked ||
+      isSubmitLoading ||
+      inputMode !== "chat"
+    )
+      return;
+    return registerComposerDraft(serverId, {
+      agentId,
+      workspaceId,
+      send: async (text) => {
+        await sendMessageWithContent(text, buildOutgoingAttachments(attachments));
+      },
+    });
+  }, [
+    serverId,
+    workspaceId,
+    agentId,
+    agentControls,
+    isActiveComposer,
+    readOnly,
+    isComposerLocked,
+    isSubmitLoading,
+    inputMode,
+    sendMessageWithContent,
+    buildOutgoingAttachments,
+    attachments,
+  ]);
+
+  useEmbeddedComposerBridge({
+    enabled: isWeb && isActiveComposer,
+    agentId,
+    workspaceId,
+    inputMode,
+    readOnly,
+    isComposerLocked,
+    client,
+    resolveLiveDesignAgentId,
+    getText: () => messageInputRef.current?.getText() ?? textSource.getSnapshot(),
+    replaceText: replaceUserInput,
+    focus: () => focusMessageInputWithPlatformStrategy(messageInputRef),
+    sendMessage: sendMessageWithContent,
+  });
 
   const handleSubmit = useCallback(
     (payload: MessagePayload) => {
@@ -1605,28 +1682,31 @@ function ComposerContentImpl({
   );
 
   const handlePickImage = useCallback(async () => {
-    const newImages = await pickAndPersistImages({
-      pickImages,
-      persister: composerImageAttachmentPersister,
+    const picked = await pickImages();
+    if (!picked?.length) return;
+    await withDraftAttachmentCheckpoint(async () => {
+      const newImages = await pickAndPersistImages({
+        pickImages: async () => picked,
+        persister: composerImageAttachmentPersister,
+      });
+      addImages(newImages);
     });
-    if (newImages.length === 0) return;
-    addImages(newImages);
   }, [addImages, pickImages]);
 
   const handlePasteImage = useCallback(async () => {
     try {
-      const newImages = await pickAndPersistImages({
-        pickImages: async () => {
-          const image = await readClipboardImage(Clipboard);
-          return image ? [image] : null;
-        },
-        persister: composerImageAttachmentPersister,
+      const image = await readClipboardImage(Clipboard);
+      await withDraftAttachmentCheckpoint(async () => {
+        const newImages = await pickAndPersistImages({
+          pickImages: async () => (image ? [image] : null),
+          persister: composerImageAttachmentPersister,
+        });
+        if (newImages.length === 0) {
+          toastErrorRef.current(t("composer.errors.noClipboardImage"));
+          return;
+        }
+        addImages(newImages);
       });
-      if (newImages.length === 0) {
-        toastErrorRef.current(t("composer.errors.noClipboardImage"));
-        return;
-      }
-      addImages(newImages);
     } catch (error) {
       console.error("[Composer] Failed to paste clipboard image:", error);
       toastErrorRef.current(t("composer.errors.pasteImageFailed"));
@@ -1636,33 +1716,30 @@ function ComposerContentImpl({
   const handleNativePasteImages = useCallback(
     (files: readonly NativePastedFile[]) => {
       setPendingNativeImagePastes((pending) => pending + 1);
-      void pickAndPersistImages({
-        pickImages: async () => {
-          const pasted = normalizeNativePastedImages(files);
-          const result = [];
-          for (const item of pasted) {
-            if (
-              item.source.kind === "file_uri" &&
-              (item.mimeType === "image/heic" || item.mimeType === "image/heif")
-            ) {
-              const converted = await normalizePickedImageAssets([
-                { uri: item.source.uri, mimeType: item.mimeType, fileName: item.fileName },
-              ]);
-              result.push(...converted);
-            } else {
-              result.push(item);
+      void withDraftAttachmentCheckpoint(async () => {
+        const newImages = await pickAndPersistImages({
+          pickImages: async () => {
+            const pasted = normalizeNativePastedImages(files);
+            const result = [];
+            for (const item of pasted) {
+              if (
+                item.source.kind === "file_uri" &&
+                (item.mimeType === "image/heic" || item.mimeType === "image/heif")
+              ) {
+                const converted = await normalizePickedImageAssets([
+                  { uri: item.source.uri, mimeType: item.mimeType, fileName: item.fileName },
+                ]);
+                result.push(...converted);
+              } else {
+                result.push(item);
+              }
             }
-          }
-          return result;
-        },
-        persister: composerImageAttachmentPersister,
+            return result;
+          },
+          persister: composerImageAttachmentPersister,
+        });
+        if (newImages.length > 0) addImages(newImages);
       })
-        .then((newImages) => {
-          if (newImages.length > 0) {
-            addImages(newImages);
-          }
-          return undefined;
-        })
         .catch((error) => {
           console.error("[Composer] Failed to persist pasted image:", error);
           toastErrorRef.current(t("composer.errors.pasteImageFailed"));
@@ -2055,29 +2132,31 @@ function ComposerContentImpl({
     [attachments, setSelectedAttachments, setGithubSearchQuery, setIsGithubPickerOpen],
   );
 
-  const leftContent = useMemo(() => {
-    const controls = renderLeftContent({
+  const leftContent = useMemo(
+    () => (
+      <ComposerInputProvider value={composerInput}>
+        {renderLeftContent({
+          agentControls,
+          agentId,
+          serverId,
+          focusInput,
+          isCompactLayout,
+          showAgentControls: mode.showAgentControls,
+          showToolbar: !isFullscreen,
+        })}
+      </ComposerInputProvider>
+    ),
+    [
+      composerInput,
       agentControls,
       agentId,
-      serverId,
       focusInput,
       isCompactLayout,
-      showAgentControls: mode.showAgentControls,
-      showToolbar: !isFullscreen,
-    });
-    return controls ? (
-      <ComposerInputProvider value={composerInput}>{controls}</ComposerInputProvider>
-    ) : null;
-  }, [
-    agentControls,
-    agentId,
-    composerInput,
-    focusInput,
-    isCompactLayout,
-    isFullscreen,
-    mode.showAgentControls,
-    serverId,
-  ]);
+      isFullscreen,
+      mode.showAgentControls,
+      serverId,
+    ],
+  );
 
   const handleAttachButtonRef = useCallback((node: View | null) => {
     attachButtonRef.current = node;

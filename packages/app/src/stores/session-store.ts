@@ -83,6 +83,7 @@ export interface Agent {
   backgroundWork?: AgentBackgroundWorkSummary;
   /** Everything the agent waits on once its turn ends. Absent from older daemons. */
   waitingOn?: number;
+  runningSubagentCount?: number;
   turn: TurnLiveness;
   createdAt: Date;
   updatedAt: Date;
@@ -1109,6 +1110,7 @@ export const useSessionStore = create<SessionStore>()(
 
       // Session management
       initializeSession: (serverId, client, clientGeneration) => {
+        if (get().sessions[serverId]) return;
         set((prev) => {
           if (prev.sessions[serverId]) {
             return prev;

@@ -64,6 +64,12 @@ export function derivePendingPermissionKey(
   return `${agentId}:${fallbackId}`;
 }
 
+function projectRunningSubagentCount(
+  count: number | undefined,
+): Pick<AgentSnapshotPayload, "runningSubagentCount"> {
+  return count ? { runningSubagentCount: count } : {};
+}
+
 export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
   return {
     id: agent.id,
@@ -80,6 +86,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     status: agent.status,
     backgroundWork: agent.backgroundWork,
     waitingOn: agent.waitingOn,
+    ...projectRunningSubagentCount(agent.runningSubagentCount),
     ...projectActiveTurn(agent),
     capabilities: agent.capabilities,
     currentModeId: agent.currentModeId,
@@ -126,6 +133,9 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     status: snapshot.status,
     backgroundWork: snapshot.backgroundWork,
     waitingOn: snapshot.waitingOn,
+    ...(snapshot.runningSubagentCount
+      ? { runningSubagentCount: snapshot.runningSubagentCount }
+      : {}),
     turn,
     createdAt,
     updatedAt,

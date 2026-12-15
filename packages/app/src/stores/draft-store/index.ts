@@ -8,9 +8,14 @@ import {
   persistAttachmentFromDataUrl,
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
-import { collectRetainedAttachmentIds } from "@/attachments/gc-retention";
+import {
+  collectRetainedAttachmentIds,
+  withAttachmentCollectionLock,
+  withAttachmentStorageProtection,
+} from "@/attachments/gc-retention";
 import { buildDaemonUploadAttachmentId } from "@/attachments/utils";
 import { isWorkspaceTabDraftKey } from "@/stores/draft-keys";
+import { queuedMessagePersistence } from "@/patches/vibing/queued-messages";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 import { useWorkspaceAttachmentsStore } from "@/attachments/workspace-attachments-store";
@@ -45,6 +50,7 @@ import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
+import { createWebDraftStorage } from "./web-storage";
 
 export type { DraftInput, DraftLifecycleState } from "./state";
 
@@ -113,12 +119,30 @@ function cancelStagedDraftText(draftKey: string): void {
 const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
 
 let gcScheduled = false;
+const webDraftStorage =
+  isWeb && typeof window !== "undefined" ? createWebDraftStorage(window.localStorage) : undefined;
 const draftPersistStorage = createDraftPersistStorage(
-  createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema),
+  webDraftStorage ?? createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema),
 );
 
 export function flushDraftPersistStorage(): Promise<void> {
   return draftPersistStorage?.flush() ?? Promise.resolve();
+}
+
+export async function withDraftAttachmentCheckpoint<T>(run: () => Promise<T>): Promise<T> {
+  if (!webDraftStorage) return await run();
+  try {
+    return await withAttachmentStorageProtection(async () => {
+      try {
+        return await run();
+      } finally {
+        await flushDraftPersistStorage();
+      }
+    });
+  } finally {
+    // A collection requested during the checkpoint may have skipped the busy lock.
+    scheduleAttachmentGc();
+  }
 }
 
 function createDraftRecord(input: {
@@ -178,6 +202,32 @@ const migrateLegacyImages: MigrateLegacyImages = async (images) => {
 
 async function runAttachmentGc(): Promise<void> {
   gcScheduled = false;
+  try {
+    await withAttachmentCollectionLock(collectUnusedAttachments);
+  } catch (error) {
+    console.warn("[DraftStore] Attachment garbage collection failed", error);
+  }
+}
+
+async function collectUnusedAttachments(): Promise<void> {
+  // Queues restore after draft hydration. Other workspace frames also share
+  // attachment bytes, so an in-memory snapshot cannot authorize their deletion.
+  let persistedQueueIds: ReadonlySet<string>;
+  let sharedDraftIds: ReadonlySet<string> = new Set();
+  try {
+    persistedQueueIds = await queuedMessagePersistence.collectAttachmentIds();
+    if (webDraftStorage) {
+      sharedDraftIds = collectReferencedAttachmentIdsFromState(
+        webDraftStorage.snapshot(DRAFT_STORE_STORAGE_KEY),
+      );
+    }
+  } catch (error) {
+    console.warn(
+      "[DraftStore] Could not read persisted attachment references; skipping garbage collection",
+      error,
+    );
+    return;
+  }
   const nowMs = Date.now();
 
   useDraftStore.setState((state) => {
@@ -191,7 +241,7 @@ async function runAttachmentGc(): Promise<void> {
     };
   });
 
-  const referencedIds = new Set<string>();
+  const referencedIds = new Set([...persistedQueueIds, ...sharedDraftIds]);
   for (const id of useDraftStore.getState().collectActiveAttachmentIds()) {
     referencedIds.add(id);
   }
@@ -227,11 +277,7 @@ async function runAttachmentGc(): Promise<void> {
     }
   }
 
-  try {
-    await garbageCollectAttachments({ referencedIds });
-  } catch (error) {
-    console.warn("[DraftStore] Attachment garbage collection failed", error);
-  }
+  await garbageCollectAttachments({ referencedIds });
 }
 
 function collectStreamUserImageIds(
@@ -472,6 +518,7 @@ export const useDraftStore = create<DraftStore>()(
           if (
             record.lifecycle !== "active" ||
             !isWorkspaceTabDraftKey(key) ||
+            /^draft:[^:]+:paseo-bots(?:-live-design)?:/.test(key) ||
             openDraftKeys.has(key)
           ) {
             continue;
@@ -602,8 +649,11 @@ function parsePersistedDraftEnvelope(rawValue: string | null): DraftStoreState |
   ) {
     return null;
   }
-  const parsedState = DraftStoreStateSchema.safeParse(parsedEnvelope.state);
-  return parsedState.success ? parsedState.data : null;
+  const parsedState = PersistedDraftStoreSchema.safeParse(parsedEnvelope.state);
+  if (!parsedState.success) return null;
+  const { drafts = {}, createModalDraft = null } = parsedState.data;
+  const canonical = DraftStoreStateSchema.safeParse({ drafts, createModalDraft });
+  return canonical.success ? canonical.data : null;
 }
 
 /**
@@ -654,6 +704,7 @@ export function applyPersistedDraftStorageUpdate(rawValue: string | null): boole
     }
   }
 
+  webDraftStorage?.acceptPeerRecords(current, merged);
   useDraftStore.setState({
     drafts: merged.drafts,
     createModalDraft: merged.createModalDraft,
@@ -667,7 +718,13 @@ export function applyPersistedDraftStorageUpdate(rawValue: string | null): boole
 
 if (isWeb && typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (event) => {
-    if (event.key !== DRAFT_STORE_STORAGE_KEY) {
+    const key = event.key;
+    if (
+      !key ||
+      (key !== DRAFT_STORE_STORAGE_KEY && !key.startsWith(`${DRAFT_STORE_STORAGE_KEY}:record:`)) ||
+      event.storageArea !== window.localStorage ||
+      window.localStorage.getItem(key) !== event.newValue
+    ) {
       return;
     }
     applyPersistedDraftStorageUpdate(event.newValue);

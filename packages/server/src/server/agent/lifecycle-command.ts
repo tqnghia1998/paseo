@@ -13,7 +13,10 @@ export type LifecycleAgentSnapshot = Pick<ManagedAgent, "id" | "cwd" | "lifecycl
 export interface LifecycleAgentManager {
   getAgent(agentId: string): LifecycleAgentSnapshot | null;
   hasInFlightRun(agentId: string): boolean;
-  cancelAgentRun(agentId: string): Promise<AgentRunCancellationResult>;
+  cancelAgentRun(
+    agentId: string,
+    options?: { allowAutoResume?: boolean },
+  ): Promise<AgentRunCancellationResult>;
   archiveAgentForClient(
     agentId: string,
     options?: { actorAgentId?: string },
@@ -54,6 +57,7 @@ export interface AgentLifecycleCommandDependencies {
 export async function cancelAgentRunCommand(
   dependencies: AgentLifecycleCommandDependencies,
   agentId: string,
+  options?: { allowAutoResume?: boolean },
 ): Promise<{ cancelled: boolean }> {
   const { agentManager, agentStorage, logger } = dependencies;
   const agent = agentManager.getAgent(agentId);
@@ -80,7 +84,10 @@ export async function cancelAgentRunCommand(
     "cancelAgentRunCommand: interrupting",
   );
   const startedAt = Date.now();
-  const cancellation = await agentManager.cancelAgentRun(agentId);
+  // Vibing: Stop intent is optional, so plain cancellations keep upstream's call shape.
+  const cancellation = await (options
+    ? agentManager.cancelAgentRun(agentId, options)
+    : agentManager.cancelAgentRun(agentId));
   logger.debug(
     { agentId, cancellation: cancellation.status, durationMs: Date.now() - startedAt },
     "cancelAgentRunCommand: cancelAgentRun completed",

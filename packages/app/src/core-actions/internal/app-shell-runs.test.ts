@@ -29,6 +29,7 @@ interface ShellState {
   hasLastWorkspace?: boolean;
   switcherTakesStep?: boolean;
   projectPickerHost?: boolean;
+  embeddedWorkspace?: boolean;
   overrides?: ShortcutOverrides;
 }
 
@@ -47,6 +48,7 @@ function createShell(state: ShellState = {}) {
       back: () => did.push(["router-back"]),
     },
     selectedWorkspace: () => state.selectedWorkspace ?? null,
+    hasEmbeddedWorkspace: () => state.embeddedWorkspace ?? false,
     navigateToWorkspace: (target) => did.push(["navigate-workspace", target]),
     navigateToLastWorkspace: () => {
       did.push(["navigate-last-workspace"]);
@@ -272,6 +274,17 @@ describe("toggle dialogs", () => {
     const store = useKeyboardShortcutsStore.getState();
     expect(store.commandCenterOpen).toBe(true);
     expect(store.commandCenterSublist?.id).toBe("files");
+  });
+
+  it("opens workspace file search from the embedded Bots route", () => {
+    const { actions, did } = createShell({
+      pathname: "/h/srv/plugin/paseo-bots/sidebar/bots",
+      embeddedWorkspace: true,
+      projectPickerHost: true,
+    });
+    expect(actions.dispatch("paseo/command-center.files")).toBe(true);
+    expect(useKeyboardShortcutsStore.getState().commandCenterSublist?.id).toBe("files");
+    expect(did).toEqual([]);
   });
 
   it("leaves the file-search shortcut to the project-picker host outside a workspace", () => {

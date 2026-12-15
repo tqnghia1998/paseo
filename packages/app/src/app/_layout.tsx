@@ -19,6 +19,7 @@ import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
 import { useActiveWorkspaceExplorerIntent } from "@/shell-layout/use-active-workspace-explorer-intent";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { useUsageInSidebar } from "@/usage";
+import { useEmbeddedSettingsHandoff } from "@/patches/vibing/navigation-boundary";
 import { ComposerEditingSessionsProvider } from "@/composer/editing-session";
 import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
 import "@/styles/unistyles";
@@ -168,6 +169,8 @@ import {
 } from "@/utils/host-routes";
 import { NotificationOpenRouter } from "@/notification-open/react";
 import { ensureOsNotificationPermission } from "@/utils/os-notifications";
+import { EmbeddedAgentActivityBridge } from "@/patches/vibing/agent-activity";
+import { isEmbeddedFocusMode, selectEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 
 polyfillCrypto();
 
@@ -398,6 +401,24 @@ interface AppContainerProps {
 
 const WINDOW_SIDEBAR_TOGGLE_HORIZONTAL_PADDING = 12;
 
+// The embedded Bots tool owns its own navigation, so app chrome stays off there.
+function resolveChromeEnabled(override: boolean | undefined, hasDaemons: boolean): boolean {
+  return !isEmbeddedFocusMode && (override ?? hasDaemons);
+}
+
+// Embedded workspaces are bound to one worktree: no first-run setup, no adding projects or hosts.
+function ProjectSetupHosts() {
+  useGlobalNewWorkspaceAction();
+  return (
+    <>
+      <AddProjectFlowHost />
+      <HostChooserModal />
+      <HostConfirmationSheet />
+      <WorkspaceSetupDialog />
+    </>
+  );
+}
+
 function AppShellLayoutProvider({
   chromeEnabled,
   children,
@@ -482,14 +503,17 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const pathname = usePathname();
   const isWorkspaceRoute = parseHostWorkspaceRouteFromPathname(pathname) !== null;
   const isWorkspaceFocusModeEnabled = isWorkspaceRoute && isFocusModeEnabled;
-  const chromeEnabled = chromeEnabledOverride ?? daemons.length > 0;
+  const chromeEnabled = resolveChromeEnabled(chromeEnabledOverride, daemons.length > 0);
   const hasMountedSidebar = useLatchedBoolean(chromeEnabled);
   const toggleAgentList = isCompactLayout ? toggleMobileAgentList : toggleDesktopAgentList;
   // TODO: stop matching pathname here as a branch. `chromeEnabled` should not
   // conflate workspace/project-specific chrome (sidebar, mobile gesture) with
   // global concerns like keyboard shortcuts. Split those out so settings (and
   // other non-workspace routes) don't need a special-case to keep shortcuts alive.
-  const keyboardShortcutsEnabled = chromeEnabled || pathname.startsWith("/settings");
+  const keyboardShortcutsEnabled = selectEmbeddedFocusMode(
+    true,
+    chromeEnabled || pathname.startsWith("/settings"),
+  );
 
   useAppShellActions({ isMobile: isCompactLayout, toggleAgentList, cycleTheme });
   useCoreKeyboardShortcuts({
@@ -498,7 +522,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
     isWorkspaceFocusModeEnabled,
     exitFocusMode,
   });
-  useGlobalNewWorkspaceAction();
 
   const desktopSidebarVisible = layout.leading.placement === "dock";
   const sidebarPresentation: LeftSidebarPresentation = layout.leading.placement;
@@ -540,7 +563,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const surface = (
     <View style={layoutStyles.surfaceFill}>
       {workspaceChrome}
-      <AddHostFlowHost />
+      {selectEmbeddedFocusMode(null, <AddHostFlowHost />)}
       <HostRefusalSheetHost />
       <WorkspaceArchiveShortcutHandler />
       <AppearanceStyleBoundary>
@@ -566,22 +589,23 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <LegacyAgentSkillsMigration />
         <WorktreeSetupCalloutSource />
         <CommandCenterRootActions />
-        <CommandCenterWorkspaceActions />
+        {!isEmbeddedFocusMode ? <ProjectSetupHosts /> : null}
         <PluginCommandCenterActions />
-        <PluginShortcuts plugins={pluginRegistry} />
+        {!isEmbeddedFocusMode && <PluginShortcuts plugins={pluginRegistry} />}
+        <CommandCenterWorkspaceActions />
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
         <CommandCenter />
-        <WorkspaceSwitcherHud />
-        <AddProjectFlowHost />
-        <HostChooserModal />
-        <HostConfirmationSheet />
-        <ExternalProtocolPromptSheet />
-        <PluginExecutionApprovalSheet />
-        <McpServerApprovalPrompts />
+        {!isEmbeddedFocusMode && (
+          <>
+            <WorkspaceSwitcherHud />
+            <ExternalProtocolPromptSheet />
+            <PluginExecutionApprovalSheet />
+            <McpServerApprovalPrompts />
+          </>
+        )}
         <ProviderSettingsHost />
-        <WorkspaceSetupDialog />
         <KeyboardShortcutsDialog />
         <AppDiagnosticHost />
         <ChangelogHost />
@@ -590,7 +614,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       {/* Setup changes the theme while it is open, so it stays out of the remount above. Its
           colors are CSS variables and themed props, which update in place, and setup changes no
           font size. */}
-      <OnboardingHost />
+      {selectEmbeddedFocusMode(null, <OnboardingHost />)}
     </View>
   );
 
@@ -880,6 +904,7 @@ function SettingsRouteEntryBridge() {
 }
 
 function AppShell() {
+  useEmbeddedSettingsHandoff();
   useEffect(() => {
     if (getDesktopHost()) void ensureOsNotificationPermission();
   }, []);
@@ -899,13 +924,14 @@ function AppShell() {
       isCompactSettingsRoute ||
       routeHasKnownHost);
   return (
-    <AppShellLayoutProvider chromeEnabled={shouldShowAppChrome}>
+    <AppShellLayoutProvider chromeEnabled={!isEmbeddedFocusMode && shouldShowAppChrome}>
       <MobilePanelsProvider>
         <SettingsRouteEntryBridge />
         <HorizontalScrollProvider>
+          <EmbeddedAgentActivityBridge />
           <OpenProjectListener />
           <AgentNavigationListener />
-          <AppContainer chromeEnabled={shouldShowAppChrome}>
+          <AppContainer chromeEnabled={!isEmbeddedFocusMode && shouldShowAppChrome}>
             <WorkspaceRouteNavigationBridge />
             <RootStack />
           </AppContainer>

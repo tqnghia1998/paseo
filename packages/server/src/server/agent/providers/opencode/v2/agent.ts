@@ -106,9 +106,13 @@ export class OpenCodeV2AgentClient implements AgentClient {
       await activity("plugin.list", () =>
         waitForLocationReady({ client: connection.client, location, signal: request.signal }),
       );
-      if (options.force)
+      if (options.force || options.refreshCredentials)
         await activity("paseo.bridge.refresh", () =>
-          connection.refreshLocation(location.directory, request.signal),
+          connection.refreshLocation(
+            location.directory,
+            request.signal,
+            options.force ? undefined : "providers",
+          ),
         );
       const [models, agents, providers] = await Promise.all([
         activity("model.list", () => connection.client.model.list({ location }, request)),
