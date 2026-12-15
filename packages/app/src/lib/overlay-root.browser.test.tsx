@@ -1,6 +1,6 @@
 import { useGlobalOverlayLayer } from "./overlay-root";
 import { useOverlayRegistration } from "@/keyboard";
-import { useCallback, useEffect, useRef, type RefCallback } from "react";
+import { useCallback, useEffect, useRef, useState, type RefCallback } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Modal } from "react-native";
@@ -56,7 +56,7 @@ function InnerOverlay({
 }
 
 function ExternalModalHarness({ showExternal }: { showExternal: boolean }) {
-  const [actions, setActions] = React.useState(0);
+  const [actions, setActions] = useState(0);
   const handleAction = useCallback(() => {
     setActions((count) => count + 1);
   }, []);

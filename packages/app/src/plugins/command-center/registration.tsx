@@ -3,7 +3,6 @@ import { useEffect, useMemo } from "react";
 import { useCommandCenterActionRunner, useCommandCenterActions } from "@/command-center/provider";
 import { displayKeysFor, getDisplayPlatform, useKeybindings } from "@/keyboard";
 import { useToast } from "@/contexts/toast-context";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import {
   useEmbeddedFocusedAgentId,
   useEmbeddedWorkspaceSelection,

@@ -1572,7 +1572,7 @@ export class AgentManager {
           (agent.lifecycle !== "idle" && agent.lifecycle !== "error") ||
           this.hasInFlightRun(id) ||
           agent.activeTurnId ||
-          agent.pendingReplacement ||
+          agent.pendingTurnClaim === "replacement" ||
           agent.pendingPermissions.size ||
           agent.inFlightPermissionResponses.size ||
           this.lifecycleMutationTails.has(id) ||
@@ -2751,7 +2751,7 @@ export class AgentManager {
     else await this.deleteAgentState(resolvedAgentId);
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
       config,
-      { env: options?.env },
+      { agentId: resolvedAgentId, env: options?.env },
     );
     this.requireEnabledProvider(storedConfig.provider);
     const client = await this.requireAvailableClient({
@@ -2915,7 +2915,7 @@ export class AgentManager {
     const workspaceId = resolveResumeWorkspaceId({ options, record });
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
       mergedConfig,
-      { purpose, env: launchEnv },
+      { agentId: resolvedAgentId, purpose, env: launchEnv },
     );
     const client = this.requireClient(handle.provider);
     await this.requireProviderAvailableForSession(handle.provider, {
@@ -3019,7 +3019,7 @@ export class AgentManager {
         provider: input.provider,
         cwd: input.cwd,
       },
-      { resolveDefaultModel: false },
+      { agentId: resolvedAgentId, resolveDefaultModel: false },
     );
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
     const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
@@ -3527,7 +3527,7 @@ export class AgentManager {
     const previousPaseoToolPolicy = this.paseoToolPolicies.get(agentId);
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
       targetConfig,
-      { env: source.launchEnv },
+      { agentId, env: source.launchEnv },
     );
 
     let targetSession: AgentSession | undefined;
@@ -3766,7 +3766,7 @@ export class AgentManager {
     } as AgentSessionConfig;
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
       refreshConfig,
-      { env: existing.launchEnv },
+      { agentId, env: existing.launchEnv },
     );
     const hadPreviousPaseoToolPolicy = this.paseoToolPolicies.has(agentId);
     const previousPaseoToolPolicy = this.paseoToolPolicies.get(agentId);
@@ -4125,7 +4125,7 @@ export class AgentManager {
               !agent.activeForegroundTurnId &&
               !agent.activeTurnId &&
               !agent.pendingPermissions.size &&
-              !agent.pendingReplacement &&
+              agent.pendingTurnClaim !== "replacement" &&
               !agent.inFlightPermissionResponses.size))
         );
       };
@@ -9732,7 +9732,6 @@ export class AgentManager {
   }
 
   private applyProviderConfiguration(config: AgentSessionConfig): AgentSessionConfig {
-    const definition = this.providerDefinitions.get(config.provider);
     if (config.providerOptions?.restrictToConfiguredMcp === true) {
       let provider: string | null | undefined = config.provider;
       const visited = new Set<string>();
@@ -9753,14 +9752,7 @@ export class AgentManager {
       }
     }
     this.validateToolPolicyServers(config);
-    if (config.toolPolicy && !definition?.applyToolPolicy) {
-      throw new Error(
-        `Provider '${config.provider}' cannot preapprove exact MCP tools for unattended execution`,
-      );
-    }
-    return definition?.applyToolPolicy
-      ? definition.applyToolPolicy(config, config.toolPolicy)
-      : config;
+    return config;
   }
 
   private validateToolPolicyServers(config: AgentSessionConfig): void {
@@ -9873,9 +9865,11 @@ export class AgentManager {
 
   private async prepareSessionConfig(
     config: AgentSessionConfig,
-    options: NormalizeConfigOptions = {},
+    options: NormalizeConfigOptions & { agentId?: string } = {},
   ): Promise<PreparedSessionConfig> {
-    config = await this.reconcileSessionAuthority(config, agentId);
+    if (options.agentId) {
+      config = await this.reconcileSessionAuthority(config, options.agentId);
+    }
     const storedConfig = await this.normalizeConfig(stripInternalPaseoMcpServer(config), {
       env: options.env,
       purpose: options.purpose,

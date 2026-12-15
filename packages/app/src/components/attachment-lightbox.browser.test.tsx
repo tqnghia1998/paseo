@@ -1,4 +1,4 @@
-import React, { act, useCallback, useState } from "react";
+import React, { act, useCallback, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,8 +13,9 @@ import { RetainedPanelActivity } from "@/components/retained-panel";
 import { RetainedChatContent as NativeChatContent } from "@/panels/retained-chat-content.native";
 import { RetainedChatContent as WebChatContent } from "@/panels/retained-chat-content.web";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { Pressable } from "react-native";
+import { AttachmentLeadView } from "./compact-attachments/lead";
 import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
-import { AttachmentFrame, AttachmentThumbnail } from "./attachment-pill";
 
 interface FrameSample {
   image: { x: number; y: number; width: number; height: number } | null;
@@ -133,12 +134,13 @@ describe("AttachmentLightbox opening in the browser", () => {
       const [source, setSource] = useState<ImageLightboxSource | null>(null);
       const open = useCallback(() => setSource({ type: "attachment", metadata }), []);
       const close = useCallback(() => setSource(null), []);
+      const imageLead = useMemo(() => ({ type: "image" as const, metadata }), []);
       return (
         <>
           {showThumbnail ? (
-            <AttachmentFrame testID="sent-image-thumbnail" onPress={open}>
-              <AttachmentThumbnail metadata={metadata} />
-            </AttachmentFrame>
+            <Pressable testID="sent-image-thumbnail" onPress={open}>
+              <AttachmentLeadView lead={imageLead} size={24} radius={4} />
+            </Pressable>
           ) : null}
           <AttachmentLightbox source={source} onClose={close} />
         </>

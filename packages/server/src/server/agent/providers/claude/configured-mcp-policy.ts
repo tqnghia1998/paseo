@@ -1,8 +1,9 @@
 import type { AgentSessionConfig } from "../../agent-sdk-types.js";
+import { preapprovedMcpTools } from "../../tool-policy.js";
 
 type Policy = Pick<Partial<AgentSessionConfig>, "providerOptions" | "toolPolicy">;
 function names(config: Policy): string[] {
-  return (config.toolPolicy?.preapproved ?? []).map(
+  return preapprovedMcpTools(config.toolPolicy).map(
     (grant) => `mcp__${grant.server}__${grant.tool}`,
   );
 }

@@ -111,7 +111,7 @@ export class SessionPermissions {
       behavior: "deny",
       message: "Tools are unavailable in restricted planning sessions.",
     });
-    if (ownRequest) this.onOwnRequestDenied();
+    if (ownRequest) this.onOwnRequestDenied?.();
   }
   async reconcile(sessionID: string) {
     const [permissions, forms] = await Promise.all([

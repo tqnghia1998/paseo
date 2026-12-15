@@ -1,10 +1,8 @@
 import { type ChildProcess, fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fsPromises from "node:fs/promises";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import pLimit from "p-limit";
 import { ZodError } from "zod";
 import type * as build from "./compiler-build.js";
@@ -125,7 +123,7 @@ export class PluginCompiler {
       execArgv: workerExecArgv,
       serialization: "advanced",
       stdio: ["ignore", "inherit", "inherit", "ipc"],
-      windowsHide: true,
+      ...({ windowsHide: true } as object),
       env: {
         ...process.env,
         NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || DEFAULT_COMPILE_CACHE_DIR,

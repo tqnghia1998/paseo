@@ -1,6 +1,5 @@
 import { Platform, type ViewStyle } from "react-native";
 import { isWeb } from "@/constants/platform";
-import { paintHexOver } from "@/utils/color";
 import {
   resolveDefaultDarkTint,
   resolveDefaultLightTint,

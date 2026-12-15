@@ -605,7 +605,7 @@ test("automatically refreshes quota in the sidebar and Usage every 60 seconds", 
   const fixture = await installLoginUsage(loginWindows);
   try {
     await gotoAppShell(page);
-    await openUsageFromIcon(page);
+    await openUsageFromItem(page);
     const card = page.getByTestId("usage-report-login-journey:account");
     await expect(card.getByText("31% used", { exact: true })).toBeVisible();
     await expectPinnedUsage(page, ["31% 5h", "54% wk"]);

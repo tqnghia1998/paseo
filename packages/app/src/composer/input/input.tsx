@@ -1842,13 +1842,11 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const hasHardwareKeyboard = useHardwareKeyboardPresent();
     const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
-    const shouldSubmitOnEnter =
-      resolveShouldSubmitOnEnter({
-        supportsConfigurableComposerSendKeys,
-        hasHardwareKeyboard,
-        isElectron: getIsElectron(),
-      }) ||
-      (supportsConfigurableComposerSendKeys && isEmbeddedLiveDesignMessaging);
+    const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
+      supportsConfigurableComposerSendKeys,
+      hasHardwareKeyboard: hasHardwareKeyboard || isEmbeddedLiveDesignMessaging,
+      isElectron: getIsElectron(),
+    });
     const composerSubmitBehavior = resolveComposerSubmitBehavior(
       shouldSubmitOnEnter,
       sendShortcut,

@@ -4238,6 +4238,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.codexHome = deps.codexHome ?? resolveCodexHomeDir(process.env);
     this.config.thinkingOptionId = normalizeCodexThinkingOptionId(this.config.thinkingOptionId);
     this.requestedServiceTier = readCodexServiceTier(this.providerOptions);
+    this.normalizeRestrictedPlanMode();
+    this.planModeEnabled = this.providerOptions.plan_mode === true;
+    this.initializeResumeThread();
+  }
+
+  private normalizeRestrictedPlanMode(): void {
     if (
       this.providerOptions.restrictToConfiguredMcp === true &&
       this.providerOptions.plan_mode === true
@@ -4245,15 +4251,15 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.providerOptions = { ...this.providerOptions, plan_mode: false };
       this.openOptionsPatch = { plan_mode: false };
     }
-    this.planModeEnabled = this.providerOptions.plan_mode === true;
+  }
 
-    if (this.resumeHandle?.sessionId) {
-      this.currentThreadId = this.resumeHandle.sessionId;
-      this.savedThreadId = this.resumeHandle.sessionId;
-      this.historyIndexed = false;
-      // Resuming can start a goal before the caller receives the session.
-      if (this.initialResumePurpose === "interactive") this.startupEvents = [];
-    }
+  private initializeResumeThread(): void {
+    if (!this.resumeHandle?.sessionId) return;
+    this.currentThreadId = this.resumeHandle.sessionId;
+    this.savedThreadId = this.resumeHandle.sessionId;
+    this.historyIndexed = false;
+    // Resuming can start a goal before the caller receives the session.
+    if (this.initialResumePurpose === "interactive") this.startupEvents = [];
   }
 
   get id(): string | null {

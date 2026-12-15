@@ -186,6 +186,20 @@ function resolveSnapshotFields(
   return { title, createdAt: existing?.createdAt, internal };
 }
 
+function resolveMergedBotAutoTitle(
+  existing: StoredAgentRecord | null | undefined,
+  overrides: {
+    hasTitleOverride: boolean;
+    options?: { botAutoTitle?: "pending"; preserveBotAutoTitle?: boolean };
+  },
+): StoredAgentRecord["botAutoTitle"] {
+  if (!existing) return overrides.options?.botAutoTitle;
+  if (!overrides.hasTitleOverride || overrides.options?.preserveBotAutoTitle) {
+    return existing.botAutoTitle;
+  }
+  return undefined;
+}
+
 function mergeStoredAgentSnapshot(
   agent: ManagedAgent,
   existing: StoredAgentRecord | null | undefined,
@@ -203,10 +217,9 @@ function mergeStoredAgentSnapshot(
   },
 ): StoredAgentRecord {
   const record = toStoredAgentRecord(agent, resolveSnapshotFields(agent, existing, overrides));
-  if (!existing) {
-    record.botAutoTitle = overrides.options?.botAutoTitle;
-  } else if (!overrides.hasTitleOverride || overrides.options?.preserveBotAutoTitle) {
-    record.botAutoTitle = existing.botAutoTitle;
+  const botAutoTitle = resolveMergedBotAutoTitle(existing, overrides);
+  if (botAutoTitle !== undefined) {
+    record.botAutoTitle = botAutoTitle;
   }
   if (existing && existing.archivedAt !== undefined) {
     record.archivedAt = existing.archivedAt;
@@ -223,7 +236,7 @@ function mergeStoredAgentSnapshot(
   const previousSessions = overrides.hasPreviousSessionsOverride
     ? overrides.options?.previousSessions
     : existing?.previousSessions;
-  if (previousSessions && previousSessions.length > 0) {
+  if (previousSessions?.length) {
     record.previousSessions = previousSessions;
   }
   record.resumeOnStartup =
@@ -468,13 +481,13 @@ export class AgentStorage {
           return undefined;
         }
 
-      const record = mutate(this.cache.get(agentId) ?? null);
-      if (!record) {
+        const record = mutate(this.cache.get(agentId) ?? null);
+        if (!record) {
+          return undefined;
+        }
+        await this.writeRecord(record);
         return undefined;
-      }
-      await this.writeRecord(record);
-      return undefined;
-    });
+      });
 
     const tracked = next.finally(() => {
       if (this.pendingWrites.get(agentId) === tracked) {

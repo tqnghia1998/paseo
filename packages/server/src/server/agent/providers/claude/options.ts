@@ -1,5 +1,6 @@
 import type { ProviderOptions, ToolPolicy } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
+import { preapprovedMcpTools } from "../../tool-policy.js";
 
 const PermissionRulesSchema = z
   .object({
@@ -107,7 +108,7 @@ export function applyClaudeToolPolicy(
       tools: [],
       settingSources: [],
       strictMcpConfig: true,
-      allowedTools: (toolPolicy?.preapproved ?? []).map(
+      allowedTools: preapprovedMcpTools(toolPolicy).map(
         (grant) => `mcp__${grant.server}__${grant.tool}`,
       ),
     };

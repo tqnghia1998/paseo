@@ -16,11 +16,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const stubColors = {
+  background: "#1d2125",
+  foreground: "#e6edf3",
+  raised: "#22272c",
+  control: "#2f363d",
+  border: "#343b42",
+  mutedForeground: "#959da5",
+  ring: "#79b8ff",
+};
 const dark: PluginThemeOption = {
   id: "space-app-vibing-theme/theme/dark",
   serverId: "server",
   name: "Space App Vibing",
   swatch: "#1d2125",
+  contribution: {
+    id: "space-app-vibing-theme/theme/dark",
+    name: "Space App Vibing",
+    appearance: "dark",
+    colors: stubColors,
+  },
   theme: darkTheme,
 };
 const light: PluginThemeOption = {
@@ -28,6 +43,12 @@ const light: PluginThemeOption = {
   serverId: "server",
   name: "Space App Vibing Light",
   swatch: "#f8f8fa",
+  contribution: {
+    id: "space-app-vibing-theme/theme/light",
+    name: "Space App Vibing Light",
+    appearance: "light",
+    colors: stubColors,
+  },
   theme: lightTheme,
 };
 const other: PluginThemeOption = {

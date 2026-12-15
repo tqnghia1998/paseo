@@ -11634,6 +11634,7 @@ describe("runAcpProvider MCP tool identity", () => {
     expect(row).toMatchObject({ item: { name: "vendor.ping", mcp: presented } });
     expect(permission).toMatchObject({ request: { name: "vendor.ping", mcp: presented } });
   });
+});
 
 describe("ACP shared warm process", () => {
   const tempDirectories: string[] = [];

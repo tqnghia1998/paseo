@@ -60,7 +60,7 @@ export function useEmbeddedFolderWorkspace(input: FolderWorkspaceLaunchInput): s
           serverId,
           workspaceId: workspace.id,
           directory: workspace.workspaceDirectory,
-          projectId: workspace.projectId,
+          projectId: workspace.projectId ?? undefined,
         });
         useSessionStore.getState().mergeWorkspaces(serverId, [workspace]);
         router.replace(

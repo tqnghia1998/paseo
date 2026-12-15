@@ -1499,52 +1499,9 @@ class AcpRuntime {
     }
     const meta = Object.keys(metadata).length > 0 ? metadata : undefined;
     const isLoadedReplay = nativeSessionId !== null && input.history === "replay";
-    let response: Pick<NewSessionResponse, "modes" | "configOptions">;
-    if (nativeSessionId) {
-      // ACP agents replay the loaded session's updates before session/load resolves,
-      // so the native id must be registered first for them to pass the session filter.
-      this.nativeSessionId = nativeSessionId;
-      this.transport.bindNativeSession(nativeSessionId, this);
-      this.replayWindow = input.history === "replay" ? "replay" : "skip";
-      const load = this.transport.loadReplayEndsAtResponse
-        ? beginOrderedLoad(this.notificationLane)
-        : null;
-      this.orderedLoad = load;
-      response = await this.call(
-        this.connection.loadSession({
-          sessionId: nativeSessionId,
-          cwd: input.config.cwd,
-          mcpServers,
-          ...(meta ? { _meta: meta } : {}),
-        }),
-      );
-      if (load) {
-        // The SDK dispatches pre-response notifications before resolving loadSession.
-        // Wait only for those handlers. Later notifications wait for session.opened.
-        await load.historyLane;
-        this.replayWindow = null;
-        this.fallbackChunkIds.clear();
-      } else {
-        await this.drainNotifications();
-        if (!this.options.options.acpOptions?.loadReplayQuietPeriodMs) this.replayWindow = null;
-      }
-    } else {
-      this.transport.beginSessionOpen();
-      try {
-        const newSession = await this.call(
-          this.connection.newSession({
-            cwd: input.config.cwd,
-            mcpServers,
-            ...(meta ? { _meta: meta } : {}),
-          }),
-        );
-        response = newSession;
-        this.nativeSessionId = newSession.sessionId;
-        this.transport.bindNativeSession(newSession.sessionId, this);
-      } finally {
-        this.transport.endSessionOpen();
-      }
-    }
+    const response = nativeSessionId
+      ? await this.loadExistingSession(nativeSessionId, input, mcpServers, meta)
+      : await this.createNewSession(input.config.cwd, mcpServers, meta);
     this.modes = response.modes ?? null;
     this.configOptions = response.configOptions ?? [];
     await this.applyInitialConfig(input.config);
@@ -1604,6 +1561,64 @@ class AcpRuntime {
       for (const observer of this.observers) {
         this.runObserverSync("onToolCall", () => observer.onToolCall?.(tool.presentation));
       }
+    }
+  }
+
+  private async loadExistingSession(
+    nativeSessionId: string,
+    input: Extract<ProviderInput, { type: "session.open" }>,
+    mcpServers: ReturnType<typeof toAcpMcpServers>,
+    meta: Record<string, unknown> | undefined,
+  ): Promise<Pick<NewSessionResponse, "modes" | "configOptions">> {
+    // ACP agents replay the loaded session's updates before session/load resolves,
+    // so the native id must be registered first for them to pass the session filter.
+    this.nativeSessionId = nativeSessionId;
+    this.transport.bindNativeSession(nativeSessionId, this);
+    this.replayWindow = input.history === "replay" ? "replay" : "skip";
+    const load = this.transport.loadReplayEndsAtResponse
+      ? beginOrderedLoad(this.notificationLane)
+      : null;
+    this.orderedLoad = load;
+    const response = await this.call(
+      this.connection.loadSession({
+        sessionId: nativeSessionId,
+        cwd: input.config.cwd,
+        mcpServers,
+        ...(meta ? { _meta: meta } : {}),
+      }),
+    );
+    if (load) {
+      // The SDK dispatches pre-response notifications before resolving loadSession.
+      // Wait only for those handlers. Later notifications wait for session.opened.
+      await load.historyLane;
+      this.replayWindow = null;
+      this.fallbackChunkIds.clear();
+    } else {
+      await this.drainNotifications();
+      if (!this.options.options.acpOptions?.loadReplayQuietPeriodMs) this.replayWindow = null;
+    }
+    return response;
+  }
+
+  private async createNewSession(
+    cwd: string,
+    mcpServers: ReturnType<typeof toAcpMcpServers>,
+    meta: Record<string, unknown> | undefined,
+  ): Promise<Pick<NewSessionResponse, "modes" | "configOptions">> {
+    this.transport.beginSessionOpen();
+    try {
+      const newSession = await this.call(
+        this.connection.newSession({
+          cwd,
+          mcpServers,
+          ...(meta ? { _meta: meta } : {}),
+        }),
+      );
+      this.nativeSessionId = newSession.sessionId;
+      this.transport.bindNativeSession(newSession.sessionId, this);
+      return newSession;
+    } finally {
+      this.transport.endSessionOpen();
     }
   }
 
