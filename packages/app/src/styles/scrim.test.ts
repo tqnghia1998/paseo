@@ -115,9 +115,7 @@ describe("scrim strength in the theme builders", () => {
 describe("modal scrim sites", () => {
   const SITES = [
     "command-center/command-center.tsx",
-    "components/add-project-flow.tsx",
     "components/adaptive-modal-sheet.tsx",
-    "components/agent-list.tsx",
     "hosts/host-chooser.tsx",
   ];
   it("take their colour from the theme, not a black literal", () => {

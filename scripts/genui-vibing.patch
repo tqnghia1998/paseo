@@ -1,13 +1,5 @@
-diff --git a/server/data-source.ts b/server/data-source.ts
---- a/server/data-source.ts
-+++ b/server/data-source.ts
-@@ -12,3 +12,3 @@
--export const MAX_DATA_BYTES = 2 * 1024 * 1024;
-+export const MAX_DATA_BYTES = 16 * 1024 * 1024;
- export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
- export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 diff --git a/client/components/content.tsx b/client/components/content.tsx
-index 4db4af2..18e8fbd 100644
+index ecc00c7..14b40b9 100644
 --- a/client/components/content.tsx
 +++ b/client/components/content.tsx
 @@ -1,8 +1,8 @@
@@ -21,7 +13,7 @@ index 4db4af2..18e8fbd 100644
  import { keyValuePairs } from "../../shared/logic/content-model";
  import { parseListRows } from "../../shared/logic/explain-logic";
  import { resolveIconName } from "../../shared/logic/icons";
-@@ -342,12 +342,11 @@ export function File({ props }: { props: Props }) {
+@@ -342,14 +342,10 @@ export function File({ props }: { props: Props }) {
    const line = finiteNumber(props.line);
    const label = line !== null ? `${filePath}:${Math.round(line)}` : filePath;
  
@@ -30,13 +22,15 @@ index 4db4af2..18e8fbd 100644
 +  return (
      <Pressable
        accessibilityRole="button"
-       onPress={() => {
--        if (!onWeb && openFile) void openFile(filePath, line ?? undefined);
-+        if (openFile) void openFile(filePath, line ?? undefined);
+-      onPress={(event) => {
+-        // react-native-web stops click propagation in Pressable, so the anchor below never
+-        // sees the click: cancel its navigation here and open the file from here.
+-        if (onWeb) event.preventDefault();
++      onPress={() => {
+         if (openFile) void openFile(filePath, line ?? undefined);
        }}
        style={{
-         alignSelf: "flex-start",
-@@ -368,23 +367,6 @@ export function File({ props }: { props: Props }) {
+@@ -371,23 +367,6 @@ export function File({ props }: { props: Props }) {
        </RNText>
      </Pressable>
    );
@@ -61,7 +55,7 @@ index 4db4af2..18e8fbd 100644
  
  export function Entity({ props }: { props: Props }) {
 diff --git a/client/components/data.tsx b/client/components/data.tsx
-index cf01abd..b1b25df 100644
+index c94847a..97bca38 100644
 --- a/client/components/data.tsx
 +++ b/client/components/data.tsx
 @@ -1,6 +1,6 @@
@@ -73,7 +67,7 @@ index cf01abd..b1b25df 100644
  import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
  import { percentages, pieSlices } from "../../shared/logic/chartMath";
 diff --git a/client/components/dev.tsx b/client/components/dev.tsx
-index 883e88a..49f8cb6 100644
+index 0f23bb5..fdd0393 100644
 --- a/client/components/dev.tsx
 +++ b/client/components/dev.tsx
 @@ -1,7 +1,7 @@
@@ -85,7 +79,7 @@ index 883e88a..49f8cb6 100644
  import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
  import { formatRatio, readBenchmark } from "../../shared/core/benchmark";
  import {
-@@ -34,7 +34,7 @@ import {
+@@ -39,7 +39,7 @@ import {
    sizeText,
    visibleRows as visibleJsonRows,
  } from "../../shared/logic/json-logic";
@@ -95,7 +89,7 @@ index 883e88a..49f8cb6 100644
  import { propsKey, toneColor, usePersistedState, useUiRuntime } from "../runtime";
  import { useItemFeedback } from "./feedback";
 diff --git a/client/components/image-lightbox.tsx b/client/components/image-lightbox.tsx
-index e23b807..dcf8fb3 100644
+index 0d8b44f..2dc0b36 100644
 --- a/client/components/image-lightbox.tsx
 +++ b/client/components/image-lightbox.tsx
 @@ -1,4 +1,4 @@
@@ -105,7 +99,7 @@ index e23b807..dcf8fb3 100644
    Image,
    Modal,
 diff --git a/client/components/inputs.tsx b/client/components/inputs.tsx
-index 2b0bbf7..2f59112 100644
+index 19926ea..f38689f 100644
 --- a/client/components/inputs.tsx
 +++ b/client/components/inputs.tsx
 @@ -3,7 +3,7 @@ import { InlineMarkdown } from "../markdown";
@@ -141,7 +135,7 @@ index 46abf4b..04b75a0 100644
  import { fitView, project, tileZoom, toScreen, visibleTiles, zoomAround } from "../../shared/logic/mapMath";
  import { hotspotPoints, imageRef } from "../../shared/logic/references-model";
 diff --git a/client/components/project.tsx b/client/components/project.tsx
-index f7f06af..d1faeb8 100644
+index e7fd136..b171394 100644
 --- a/client/components/project.tsx
 +++ b/client/components/project.tsx
 @@ -1,6 +1,6 @@
@@ -173,10 +167,10 @@ index eb3875b..ecd34d4 100644
    countdownSeconds,
    elapsedMs,
 diff --git a/client/gallery.tsx b/client/gallery.tsx
-index 7aa5ced..bc91efc 100644
+index 5edbf27..0c268dd 100644
 --- a/client/gallery.tsx
 +++ b/client/gallery.tsx
-@@ -5,9 +5,9 @@ import {
+@@ -6,9 +6,9 @@ import {
    type PluginSidebarItemProps,
    type PluginWorkspacePanelProps,
  } from "@getpaseo/plugin/client";
@@ -187,9 +181,9 @@ index 7aa5ced..bc91efc 100644
 +import { useCallback, useEffect, useMemo, useState } from "react";
  import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
  import { COMPONENTS, componentSignature, type ComponentGroup, type ComponentName } from "../shared/core/catalog";
-
+ 
 diff --git a/client/live-ui.tsx b/client/live-ui.tsx
-index 3c12393..1530bb5 100644
+index c533e67..621a4b3 100644
 --- a/client/live-ui.tsx
 +++ b/client/live-ui.tsx
 @@ -1,13 +1,12 @@
@@ -208,7 +202,7 @@ index 3c12393..1530bb5 100644
    evaluate,
    initialState,
    type LoadedData,
-@@ -509,6 +508,11 @@ export function TimelineBlockItem({
+@@ -520,6 +519,11 @@ export function TimelineBlockItem({
    playAudio: UiRuntime["playAudio"];
  }) {
    const paseo = usePaseo();
@@ -220,7 +214,7 @@ index 3c12393..1530bb5 100644
    const { language, code, complete, fenceIndex, messageId } = item.data;
    const stateKey = `paseo.genui:${agentId}:${messageId ?? timestamp.getTime()}:${fenceIndex}`;
  
-@@ -530,7 +534,7 @@ export function TimelineBlockItem({
+@@ -541,7 +545,7 @@ export function TimelineBlockItem({
        stateKey={stateKey}
        scope={{ agentId }}
        send={send}
@@ -229,8 +223,8 @@ index 3c12393..1530bb5 100644
        playAudio={playAudio}
        theme={theme}
        compact={layout.compact}
-@@ -541,8 +545,6 @@ export function TimelineBlockItem({
-
+@@ -552,8 +556,6 @@ export function TimelineBlockItem({
+ 
  export function TimelineTextItem({
    item,
 -  theme,
@@ -249,7 +243,7 @@ index 49f7cc1..0b1c343 100644
 +import { useMemo } from "react";
  import { StyleSheet, Text, View } from "react-native";
  import { parseInline, parseMarkdown, type Block, type Inline } from "../shared/diagram/markdown";
-
+ 
 diff --git a/client/node-renderer.tsx b/client/node-renderer.tsx
 index 70a1ec2..1c62215 100644
 --- a/client/node-renderer.tsx
@@ -261,7 +255,7 @@ index 70a1ec2..1c62215 100644
  import type { ComponentName } from "../shared/core/catalog";
  import { defineClass } from "../shared/core/define-class";
 diff --git a/client/queue-pill.tsx b/client/queue-pill.tsx
-index d8585a3..02bc3d8 100644
+index ee48410..416c6f7 100644
 --- a/client/queue-pill.tsx
 +++ b/client/queue-pill.tsx
 @@ -3,7 +3,6 @@
@@ -323,6 +317,19 @@ index 9118c79..fc52035 100644
    if (!win?.location || !win.history || !win.dispatchEvent || !web?.PopStateEvent) return false;
    if (!path.startsWith("/")) return false;
    const match = /^\/h\/[^/]+\/workspace\/[^/]+/.exec(win.location.pathname);
+diff --git a/server/data-source.ts b/server/data-source.ts
+index dec5d1a..ac8c6e0 100644
+--- a/server/data-source.ts
++++ b/server/data-source.ts
+@@ -9,7 +9,7 @@ import { COMPONENTS, componentSignature, type ComponentName } from "../shared/co
+ 
+ type PaseoApi = PluginHandlerContext["paseo"];
+ 
+-export const MAX_DATA_BYTES = 2 * 1024 * 1024;
++export const MAX_DATA_BYTES = 16 * 1024 * 1024;
+ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+ export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+ 
 diff --git a/shared/segment.ts b/shared/segment.ts
 index 43b2867..4e1ae0f 100644
 --- a/shared/segment.ts
@@ -330,7 +337,7 @@ index 43b2867..4e1ae0f 100644
 @@ -14,7 +14,7 @@ export type MessageSegment =
        readonly fenceIndex: number;
      };
-
+ 
 -export function segmentMessage(text: string, phase: "streaming" | "complete"): MessageSegment[] {
 +export function segmentMessage(text: string, _phase: "streaming" | "complete"): MessageSegment[] {
    const lines = text.split("\n");

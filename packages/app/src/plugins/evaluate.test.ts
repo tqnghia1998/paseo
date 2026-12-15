@@ -70,8 +70,9 @@ describe("evaluatePluginClientBundle", () => {
       const plugin = evaluatePluginClientBundle(id, clientBundle!);
       try {
         if (id === "paseo-bots") {
-          expect(plugin.settingsScreens.map(({ title }) => title)).toEqual(["Bots"]);
-          expect(plugin.surfaces.map(({ id: surfaceId }) => surfaceId)).toEqual(["bots"]);
+          expect(plugin.surfaces.map(({ id: surfaceId }) => surfaceId)).toContain("bots");
+          expect(plugin.sidebarItems.header.map(({ id: itemId }) => itemId)).toEqual(["bots"]);
+          expect(plugin.timelineRenderers).not.toHaveLength(0);
         } else {
           expect(plugin.timelineRenderers).not.toHaveLength(0);
         }
@@ -80,6 +81,8 @@ describe("evaluatePluginClientBundle", () => {
       }
       expect(plugin.timelineTransformers).toEqual([]);
       expect(plugin.timelineRenderers).toEqual([]);
+      expect(plugin.surfaces).toEqual([]);
+      expect(plugin.sidebarItems.header).toEqual([]);
       expect(plugin.settingsScreens).toEqual([]);
     },
   );

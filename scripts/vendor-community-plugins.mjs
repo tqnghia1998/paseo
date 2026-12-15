@@ -12,7 +12,7 @@ const plugins = [
   {
     id: "paseo-bots",
     repository: "oliexe/paseo-bots",
-    revision: "3a85a8d7f0340fff46376c6b202e818a33efb3f1",
+    revision: "7d120bd75ecfdef89b719b9416572d2808ba9741",
     patch: "paseo-bots-vibing.patch",
     bundleDependencies: true,
     shrinkwrap: true,
@@ -21,13 +21,13 @@ const plugins = [
     id: "shell-yeah",
     repository: "stevecastaneda/paseo-plugins",
     directory: "shell-yeah",
-    revision: "0be191615345e9c44a2bcfd3c9217e6638016a68",
+    revision: "10af43274d54ed710113b48ac1041260ca665ae0",
     patch: "shell-yeah-vibing.patch",
   },
   {
     id: "better-paseo",
     repository: "RoundRedDot/better-paseo",
-    revision: "e98d089023e317dd5ead918c02d6fee210eb44eb",
+    revision: "0e83357e16192dd1306e20011c6915d01eda3d14",
     patch: "better-paseo-vibing.patch",
     bundleDependencies: true,
   },
@@ -36,7 +36,7 @@ const plugins = [
     repository: "anh-chu/paseo-plugin-genui",
     patch: "genui-vibing.patch",
     assets: ["gallery", "assets/fonts"],
-    revision: "cd50b2a6b86583eb48915a17d919fd319f0c30ec",
+    revision: "675d62be26764348ec0d74f1f29f242dd0ecb889",
   },
 ];
 
@@ -161,6 +161,9 @@ for (const plugin of plugins) {
       ...(plugin.assets ?? []),
       ...(manifest.icon ? [manifest.icon] : []),
       ...(manifest.media ?? []).filter((entry) => !entry.startsWith("https:")),
+      ...Object.values(manifest.translations ?? {}).flatMap((translation) =>
+        (translation.media ?? []).filter((entry) => !entry.startsWith("https:")),
+      ),
     ]);
     for (const relative of assets) {
       await mkdir(path.dirname(path.join(destination, relative)), { recursive: true });
