@@ -15195,6 +15195,7 @@ test("a child an earlier runtime reported running is live activity only once the
     });
     firstClient.sessions[0]!.pushEvent(childReport("running"));
     await first.flush();
+    expect(first.getRunningSubagentParentIds()).toEqual(new Set([parent.id]));
     expect(await first.listProviderSubagentActivity()).toEqual([
       expect.objectContaining({ id: "provider-child", status: "running" }),
     ]);
@@ -15204,6 +15205,7 @@ test("a child an earlier runtime reported running is live activity only once the
     await ensureAgentLoaded(parent.id, { agentManager: next, agentStorage: storage, logger });
     expect((await next.getProviderSubagent(parent.id, "provider-child"))?.status).toBe("running");
     expect(await next.listProviderSubagentActivity()).toEqual([]);
+    expect(next.getRunningSubagentParentIds()).toEqual(new Set());
     expect(runtimeIsCollectable(next, parent.id)).toBe(true);
 
     nextClient.sessions[0]!.pushEvent(childReport("running"));
@@ -15211,11 +15213,13 @@ test("a child an earlier runtime reported running is live activity only once the
     expect(await next.listProviderSubagentActivity()).toEqual([
       expect.objectContaining({ id: "provider-child", parentAgentId: parent.id }),
     ]);
+    expect(next.getRunningSubagentParentIds()).toEqual(new Set([parent.id]));
     expect(runtimeIsCollectable(next, parent.id)).toBe(false);
 
     nextClient.sessions[0]!.pushEvent(childReport("completed"));
     await next.flush();
     expect(await next.listProviderSubagentActivity()).toEqual([]);
+    expect(next.getRunningSubagentParentIds()).toEqual(new Set());
     expect(runtimeIsCollectable(next, parent.id)).toBe(true);
   } finally {
     await Promise.all(next.listAgents().map((agent) => next.closeAgent(agent.id))).catch(

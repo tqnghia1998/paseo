@@ -2607,6 +2607,29 @@ export class AgentManager {
     return count;
   }
 
+  /** Bulk equivalent of getRunningSubagentCount(id) > 0 for worktree polling. */
+  getRunningSubagentParentIds(): Set<string> {
+    const parents = new Set<string>();
+    const parentByChild = new Map<string, string>();
+    for (const agent of this.agents.values()) {
+      if (agent.internal) continue;
+      if (this.runningProviderSubagents.get(agent.id)?.size) parents.add(agent.id);
+      const parent = getParentAgentIdFromLabels(agent.labels);
+      if (!parent || parent === agent.id) continue;
+      parentByChild.set(agent.id, parent);
+      const work = this.backgroundWork.summary(agent.id);
+      if (agent.lifecycle === "running" || (work?.runningCount ?? work?.count ?? 0) > 0) {
+        parents.add(parent);
+      }
+    }
+    // Set iteration visits newly added ancestors once, even for cyclic labels.
+    for (const id of parents) {
+      const parent = parentByChild.get(id);
+      if (parent) parents.add(parent);
+    }
+    return parents;
+  }
+
   private publishBackgroundWork(agentId: string, items: AgentBackgroundWorkItem[] | null): void {
     if (items) this.dispatch({ type: "background_work", agentId, items });
   }

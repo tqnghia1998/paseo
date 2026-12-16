@@ -3,7 +3,7 @@ import express from "express";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import pino from "pino";
-import type { AgentManager } from "../../server/agent/agent-manager.js";
+import { AgentManager } from "../../server/agent/agent-manager.js";
 import type { WorkspaceRegistry } from "../../server/workspace-registry.js";
 import { registerWorktreeRoutes } from "./worktree-runtime.js";
 import { getWorktreeActivity } from "./worktree-activity.js";
@@ -87,9 +87,7 @@ it("reports background work and provider subagents after their parent turn ends"
 
 it("serves background and nested provider activity without any iframe connected", async () => {
   let backgroundCount = 0;
-  type Subagent = Awaited<ReturnType<AgentManager["listProviderSubagentActivity"]>>[number];
-  let children: Subagent[] = [];
-  let providerReadFailed = false;
+  const runningParents = new Set<string>();
   const pendingPermissions = new Map();
   const parent = {
     id: "parent",
@@ -126,10 +124,7 @@ it("serves background and nested provider activity without any iframe connected"
         ] as ReturnType<AgentManager["listAgents"]>,
       getAgentBackgroundWorkSummary: () =>
         backgroundCount ? { count: backgroundCount } : undefined,
-      listProviderSubagentActivity: async () => {
-        if (providerReadFailed) throw new Error("subagent status unavailable");
-        return children;
-      },
+      getRunningSubagentParentIds: () => runningParents,
     },
     workspaceRegistry: {
       listAll: async () =>
@@ -156,17 +151,6 @@ it("serves background and nested provider activity without any iframe connected"
     expect(response.status).toBe(200);
     return response.json();
   };
-  const child = (
-    id: string,
-    status: "running" | "completed" | "failed",
-    parentAgentId = "parent",
-  ) =>
-    ({
-      id,
-      parentAgentId,
-      parentSubagentId: id === "nested" ? "first" : null,
-      status,
-    }) as Subagent;
   try {
     expect(await read()).toEqual({ runningPaths: [], needsInputPaths: [] });
     pendingPermissions.set("question", { id: "question" });
@@ -174,22 +158,50 @@ it("serves background and nested provider activity without any iframe connected"
     backgroundCount = 1;
     expect(await read()).toEqual({ runningPaths: ["/repo"], needsInputPaths: ["/repo"] });
     backgroundCount = 0;
-    children = [child("first", "running"), child("nested", "running")];
+    runningParents.add("parent");
     expect(await read()).toEqual({ runningPaths: ["/repo"], needsInputPaths: ["/repo"] });
-    children = [child("first", "completed"), child("nested", "running")];
-    expect(await read()).toEqual({ runningPaths: ["/repo"], needsInputPaths: ["/repo"] });
-    children = [
-      child("first", "completed"),
-      child("nested", "failed"),
-      child("unrelated", "running", "other"),
-    ];
+    runningParents.delete("parent");
+    runningParents.add("other");
     expect(await read()).toEqual({ runningPaths: [], needsInputPaths: ["/repo"] });
-    providerReadFailed = true;
-    expect(await read()).toEqual({ needsInputPaths: ["/repo"] });
     pendingPermissions.clear();
-    expect(await read()).toEqual({ needsInputPaths: [] });
+    expect(await read()).toEqual({ runningPaths: [], needsInputPaths: [] });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+it("collects running parents in one pass even with deep delegation and cycles", () => {
+  let reads = 0;
+  const agents = new Map();
+  function add(id: string, parent?: string, lifecycle = "idle", internal = false) {
+    agents.set(id, {
+      id,
+      lifecycle,
+      internal,
+      get labels() {
+        reads++;
+        return { "paseo.parent-agent-id": parent };
+      },
+    });
+  }
+  for (let i = 0; i < 500; i++) add(String(i), i ? String(i - 1) : undefined);
+  add("active", "499", "running");
+  add("hidden", "inactive", "running", true);
+  add("inactive");
+  add("a", "b");
+  add("b", "a");
+  add("provider", "a");
+  add("background", "root");
+  add("root");
+  const manager = Object.assign(Object.create(AgentManager.prototype), {
+    agents,
+    runningProviderSubagents: new Map([["provider", new Set(["nested"])]]),
+    backgroundWork: { summary: (id: string) => (id === "background" ? { count: 1 } : undefined) },
+  }) as AgentManager;
+  const parents = manager.getRunningSubagentParentIds();
+  expect(reads).toBeLessThanOrEqual(agents.size);
+  expect(parents).toEqual(
+    new Set([...Array.from({ length: 500 }, (_, i) => String(i)), "provider", "a", "b", "root"]),
+  );
 });

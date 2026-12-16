@@ -171,9 +171,8 @@ interface WorktreeRoutesInput {
   logger: Logger;
   agentManager: Pick<
     AgentManager,
-    "listAgents" | "getAgentBackgroundWorkSummary" | "listProviderSubagentActivity"
-  > &
-    Partial<Pick<AgentManager, "getRunningSubagentCount">>;
+    "listAgents" | "getAgentBackgroundWorkSummary" | "getRunningSubagentParentIds"
+  >;
   workspaceRegistry: Pick<WorkspaceRegistry, "listAll">;
   cleanupWorktrees: (paths: string[]) => Promise<void>;
   stopWorktrees: (paths: string[]) => Promise<void>;
@@ -231,27 +230,16 @@ export function registerWorktreeRoutes(input: WorktreeRoutesInput): void {
     }
     void (async () => {
       try {
-        const [workspaces, subagents] = await Promise.all([
-          workspaceRegistry.listAll(),
-          agentManager.listProviderSubagentActivity().catch((error: unknown) => {
-            logger.warn({ err: error }, "Failed to observe provider subagent activity");
-            return null;
-          }),
-        ]);
-        const runningParents = new Set(
-          subagents
-            ?.filter((subagent) => subagent.status === "running")
-            .map((subagent) => subagent.parentAgentId),
-        );
+        const workspaces = await workspaceRegistry.listAll();
+        const runningParents = agentManager.getRunningSubagentParentIds();
         const { runningPaths, needsInputPaths } = getWorktreeActivity(
           agentManager.listAgents(),
           workspaces,
           (id) =>
             (agentManager.getAgentBackgroundWorkSummary(id)?.count ?? 0) > 0 ||
-            (agentManager.getRunningSubagentCount?.(id) ?? 0) > 0 ||
             runningParents.has(id),
         );
-        res.json({ runningPaths: subagents ? runningPaths : undefined, needsInputPaths });
+        res.json({ runningPaths, needsInputPaths });
       } catch (error) {
         next(error);
       }
