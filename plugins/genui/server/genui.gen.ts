@@ -12881,6 +12881,18 @@ function formatDiagnostics(diagnostics) {
   return diagnostics.map((d) => `${d.line}:${d.column} ${d.severity}: ${d.message}`).join("\n");
 }
 
+// shared/repair-prompt.ts
+var REPAIR_PROMPT_HEADER = "[genui] Your last reply has ```ui blocks the user sees as errors:";
+var REPAIR_PROMPT_FOOTER = "Send the corrected blocks only, using components from the Inline UI reference. Do not explain the fix.";
+function isRepairPrompt(text) {
+  const header = `${REPAIR_PROMPT_HEADER}
+
+`;
+  return text.startsWith(header) && /^Block [1-9]\d*:\n/.test(text.slice(header.length)) && text.endsWith(`
+
+${REPAIR_PROMPT_FOOTER}`);
+}
+
 // shared/fallback.ts
 async function findImages(roots, find) {
   if (find === void 0) return /* @__PURE__ */ new Map();
@@ -12982,7 +12994,6 @@ ${problems.join("\n")}
 
 ${preview}` };
 }
-var REPAIR_MARKER = "[genui]";
 async function repairRequest(reply, load) {
   const fences = (Array.isArray(reply) ? reply : [reply]).flatMap(
     (message) => findFences(message.split("\n")).filter((fence2) => fence2.language === "ui" && fence2.closed)
@@ -12995,9 +13006,9 @@ ${problems.join("\n")}`);
   }
   if (failures.length === 0) return null;
   return [
-    `${REPAIR_MARKER} Your last reply has \`\`\`ui blocks the user sees as errors:`,
+    REPAIR_PROMPT_HEADER,
     ...failures,
-    "Send the corrected blocks only, using components from the Inline UI reference. Do not explain the fix."
+    REPAIR_PROMPT_FOOTER
   ].join("\n\n");
 }
 
@@ -15310,7 +15321,8 @@ function contribute(server) {
     if (page.error) return;
     const items = page.entries.map((entry) => entry.item);
     const lastUser = items.findLastIndex((item) => item.type === "user_message");
-    if (lastUser >= 0 && items[lastUser].type === "user_message" && items[lastUser].text.startsWith(REPAIR_MARKER)) return;
+    const lastPrompt = items[lastUser];
+    if (lastPrompt?.type === "user_message" && isRepairPrompt(lastPrompt.text)) return;
     const reply = items.slice(lastUser + 1).flatMap((item) => item.type === "assistant_message" ? [item.text] : []);
     const request2 = await repairRequest(reply, (req) => loadAgentFile(paseo, event.agent.id, req.path, req));
     if (request2 !== null) await agent2.send(request2);

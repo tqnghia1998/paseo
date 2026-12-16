@@ -826,6 +826,18 @@ function buildFullInstructions(webLookups, extraFolders = []) {
   ].join("\n\n");
 }
 
+// shared/repair-prompt.ts
+var REPAIR_PROMPT_HEADER = "[genui] Your last reply has ```ui blocks the user sees as errors:";
+var REPAIR_PROMPT_FOOTER = "Send the corrected blocks only, using components from the Inline UI reference. Do not explain the fix.";
+function isRepairPrompt(text2) {
+  const header = `${REPAIR_PROMPT_HEADER}
+
+`;
+  return text2.startsWith(header) && /^Block [1-9]\d*:\n/.test(text2.slice(header.length)) && text2.endsWith(`
+
+${REPAIR_PROMPT_FOOTER}`);
+}
+
 // shared/rpc.ts
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
@@ -20762,6 +20774,13 @@ function contribute(client) {
     await client.playAudio({ base64, mimeType });
   };
   const removeQueuePills = registerQueuePills(client);
+  client.addTimelineTransformer({
+    id: "genui-hide-repair-prompt",
+    query: { itemType: "user_message" },
+    transform({ item }) {
+      if (isRepairPrompt(item.text)) return { items: [] };
+    }
+  });
   client.addTimelineTransformer({
     id: "genui-assistant",
     query: { itemType: "assistant_message" },

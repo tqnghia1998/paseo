@@ -341,6 +341,8 @@ path in an isolated daemon and reads its gallery, example data and font by RPC.
 The same patch raises the local `Load()` text/data cap to 16 MiB so full test
 reports can load. File-access rules and media caps are unchanged. Run
 `node --test scripts/genui-data-limit.test.mjs` for the exact byte boundary.
+It also hides GenUI's automatic repair prompt in the chat timeline. The agent
+still receives the prompt and can render the corrected block.
 
 Bots and the palette remain built-ins because embedded navigation depends on them.
 The Bots sidebar has no usage cards. Space App Vibing draws the Codex and AIS Switch

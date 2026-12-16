@@ -343,3 +343,104 @@ index 43b2867..4e1ae0f 100644
    const lines = text.split("\n");
    const allFences = findFences(lines);
    const uiFences = allFences.filter((fence) => fence.language === "ui" || fence.language === "app");
+diff --git a/index.client.tsx b/index.client.tsx
+index 2e22c8b..1ef0053 100644
+--- a/index.client.tsx
++++ b/index.client.tsx
+@@ -1,6 +1,7 @@
+ import type { PluginClientContext } from "@getpaseo/plugin/client";
+ import React from "react";
+ import { buildFullInstructions } from "./shared/instructions";
++import { isRepairPrompt } from "./shared/repair-prompt";
+ import {
+   appendDemoRpc,
+   genuiBlockDataSchema,
+@@ -33,6 +34,14 @@ export default function contribute(client: PluginClientContext) {
+
+   const removeQueuePills = registerQueuePills(client);
+
++  client.addTimelineTransformer({
++    id: "genui-hide-repair-prompt",
++    query: { itemType: "user_message" },
++    transform({ item }) {
++      if (isRepairPrompt(item.text)) return { items: [] };
++    },
++  });
++
+   client.addTimelineTransformer({
+     id: "genui-assistant",
+     query: { itemType: "assistant_message" },
+diff --git a/index.server.ts b/index.server.ts
+index 9f465af..0f633c2 100644
+--- a/index.server.ts
++++ b/index.server.ts
+@@ -1,7 +1,8 @@
+ import { mkdir } from "node:fs/promises";
+ import type { PluginServerContext } from "@getpaseo/plugin/server";
+-import { checkSpec, renderReplyMarkdown, repairRequest, REPAIR_MARKER } from "./shared/fallback";
++import { checkSpec, renderReplyMarkdown, repairRequest } from "./shared/fallback";
+ import { buildFullInstructions, GENUI_MARKER } from "./shared/instructions";
++import { isRepairPrompt } from "./shared/repair-prompt";
+ import {
+   appendDemoRpc,
+   checkUiRpc,
+@@ -122,7 +123,8 @@ export default function contribute(server: PluginServerContext) {
+     if (page.error) return;
+     const items = page.entries.map((entry) => entry.item);
+     const lastUser = items.findLastIndex((item) => item.type === "user_message");
+-    if (lastUser >= 0 && items[lastUser].type === "user_message" && items[lastUser].text.startsWith(REPAIR_MARKER)) return;
++    const lastPrompt = items[lastUser];
++    if (lastPrompt?.type === "user_message" && isRepairPrompt(lastPrompt.text)) return;
+     const reply = items
+       .slice(lastUser + 1)
+       .flatMap((item) => (item.type === "assistant_message" ? [item.text] : []));
+diff --git a/shared/fallback.ts b/shared/fallback.ts
+index e3e6562..0481dbb 100644
+--- a/shared/fallback.ts
++++ b/shared/fallback.ts
+@@ -15,6 +15,7 @@ import {
+ import { projectRequests, toMarkdownWithProject } from "./core/markdown";
+ import { projectRequestKey, type ProjectRequest, type ProjectResult } from "./core/project";
+ import type { UiNode } from "./core/types";
++import { REPAIR_PROMPT_HEADER, REPAIR_PROMPT_FOOTER } from "./repair-prompt";
+
+ type Loader = (request: DataRequest) => Promise<LoadedData>;
+ type ImageFinder = (query: string) => Promise<SearchedImage | null>;
+@@ -143,8 +144,6 @@ export async function checkSpec(
+     : { ok: false, report: `Fix before replying:\n${problems.join("\n")}\n\n${preview}` };
+ }
+
+-export const REPAIR_MARKER = "[genui]";
+-
+ /**
+  * The follow-up that asks the agent to rewrite the ```ui blocks of `reply` that fail, or null when they all render.
+  * Pass the turn's messages as an array so a fence left open in one cannot swallow the next.
+@@ -160,8 +159,8 @@ export async function repairRequest(reply: string | string[], load: Loader): Pro
+   }
+   if (failures.length === 0) return null;
+   return [
+-    `${REPAIR_MARKER} Your last reply has \`\`\`ui blocks the user sees as errors:`,
++    REPAIR_PROMPT_HEADER,
+     ...failures,
+-    "Send the corrected blocks only, using components from the Inline UI reference. Do not explain the fix.",
++    REPAIR_PROMPT_FOOTER,
+   ].join("\n\n");
+ }
+diff --git a/shared/repair-prompt.ts b/shared/repair-prompt.ts
+new file mode 100644
+index 0000000..69c3563
+--- /dev/null
++++ b/shared/repair-prompt.ts
+@@ -0,0 +1,12 @@
++export const REPAIR_PROMPT_HEADER = "[genui] Your last reply has ```ui blocks the user sees as errors:";
++export const REPAIR_PROMPT_FOOTER =
++  "Send the corrected blocks only, using components from the Inline UI reference. Do not explain the fix.";
++
++export function isRepairPrompt(text: string): boolean {
++  const header = `${REPAIR_PROMPT_HEADER}\n\n`;
++  return (
++    text.startsWith(header) &&
++    /^Block [1-9]\d*:\n/.test(text.slice(header.length)) &&
++    text.endsWith(`\n\n${REPAIR_PROMPT_FOOTER}`)
++  );
++}
