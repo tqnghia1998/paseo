@@ -7,6 +7,8 @@ import type { NativeBotChatProps } from "./bot-chat-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/data/query-client";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";
+import { workspaceRef } from "@/workspace/ref";
 import { useSheetPaneHost } from "@/screens/workspace/sheet-pane/host";
 import { buildWorkspacePaneContentModel } from "@/screens/workspace/workspace-pane-content";
 import {
@@ -21,6 +23,8 @@ const fake = vi.hoisted(() => ({
   hostActive: true,
   cache: null as unknown,
   sheetHost: null as ReturnType<typeof useSheetPaneHost> | null,
+  workspace: null as ReturnType<typeof useWorkspaceRef> | null,
+  modelWorkspace: null as ReturnType<typeof useWorkspaceRef> | null,
   fork: undefined as (() => Promise<void>) | undefined,
   buildForkContext: vi.fn().mockResolvedValue({
     attachment: {
@@ -74,6 +78,8 @@ vi.mock("@/panels/agent-panel", async () => {
     AgentConversationPanel: () => {
       fake.cache = useQueryClient();
       fake.sheetHost = useSheetPaneHost();
+      fake.workspace = useWorkspaceRef();
+      fake.modelWorkspace = useWorkspaceScreenModel().workspace;
       const fork = useForkAgent({ serverId: "host" });
       fake.fork = () =>
         fork({
@@ -181,9 +187,10 @@ it("hands a newly created bot chat to the native panel and releases visibility w
 
 it("provides the workspace sheet host required by existing chats and subagent tracks", () => {
   render(<NativeBotChat {...props} agentId="chat" />);
+  const workspace = workspaceRef("host", "workspace");
+  expect(fake.workspace).toBe(workspace);
+  expect(fake.modelWorkspace).toBe(workspace);
   expect(fake.sheetHost).toMatchObject({
-    serverId: "host",
-    workspaceId: "workspace",
     isWorkspaceFocused: true,
     buildContent: expect.any(Function),
   });
@@ -199,8 +206,7 @@ it("provides the workspace sheet host required by existing chats and subagent tr
     expect.objectContaining({
       tab,
       host: "sheet",
-      normalizedServerId: "host",
-      normalizedWorkspaceId: "workspace",
+      workspace,
       onCloseCurrentTab: close,
     }),
   );

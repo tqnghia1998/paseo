@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
 import type { PaseoApi, PaseoWorkspaceAgentCreateOptions } from "@getpaseo/client";
@@ -8,22 +8,16 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useFetchQuery } from "@/data/query";
 import { queryClient } from "@/data/query-client";
 import { AgentConversationPanel } from "@/panels/agent-panel";
-import {
-  PaneFocusProvider,
-  PaneProvider,
-  createPaneFocusContextValue,
-  type PaneContextValue,
-} from "@/panels/pane-context";
+import type { PaneContextValue } from "@/panels/pane-context";
 import { RetainedPanelActivity } from "@/components/retained-panel";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import type { Theme } from "@/styles/theme";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { AssistantFileLinkResolverProvider, type InlinePathTarget } from "@/assistant-file-links";
 import type { OpenFileDisposition } from "@/workspace/file-open";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { DiffDocumentWorkspaceCacheProvider } from "@/git/diff-document/workspace-cache";
-import { SheetPaneHostProvider, type SheetPaneHost } from "@/screens/workspace/sheet-pane/host";
-import { buildWorkspacePaneContentModel } from "@/screens/workspace/workspace-pane-content";
-import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
-import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { parseWorkspaceRef, workspaceRef } from "@/workspace/ref";
 import { useSessionStore } from "@/stores/session-store";
 import {
   getHostRuntimeStore,
@@ -38,6 +32,7 @@ import { NativeBotChatDraft } from "./bot-chat-draft";
 import { BotChatForkProvider } from "./bot-chat-fork";
 import {
   BotChatPanelLayer,
+  BotChatPaneProviders,
   useBotChatPanelStack,
   type BotChatPanelEntry,
   type BotChatPanelPane,
@@ -46,6 +41,9 @@ import { registerEmbeddedTargetOpener } from "./embedded-targets";
 import { botChatDraftId } from "./bot-chat-scope";
 import { useEmbeddedHostActive } from "./host-visibility";
 import type { NativeBotChatProps } from "./bot-chat-types";
+
+const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
+const spinnerColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 export interface TasksSidebarBotChatProps {
   serverId: string;
@@ -460,36 +458,13 @@ export function EmbeddedTasksSidebarBotChat(props: TasksSidebarBotChatProps) {
   );
 }
 
-function SidebarBotChatPaneProviders(props: {
-  pane: PaneContextValue;
-  active: boolean;
-  panelOpen: boolean;
-  children: React.ReactNode;
-}) {
-  const focus = useMemo(
-    () =>
-      createPaneFocusContextValue({
-        isWorkspaceFocused: props.active,
-        isPaneFocused: props.active && !props.panelOpen,
-      }),
-    [props.active, props.panelOpen],
-  );
-  return (
-    <DiffDocumentWorkspaceCacheProvider>
-      <PaneProvider value={props.pane}>
-        <PaneFocusProvider value={focus}>{props.children}</PaneFocusProvider>
-      </PaneProvider>
-    </DiffDocumentWorkspaceCacheProvider>
-  );
-}
-
 function SidebarBotChatEnvironment(props: {
   client: DaemonClient | null;
   serverId: string;
   cwd: string;
   active: boolean;
   panelOpen: boolean;
-  pane: PaneContextValue;
+  pane: PaneContextValue | null;
   onOpenWorkspaceFile: (target: InlinePathTarget, disposition: OpenFileDisposition) => void;
   children: React.ReactNode;
 }) {
@@ -501,13 +476,19 @@ function SidebarBotChatEnvironment(props: {
       onOpenWorkspaceFile={props.onOpenWorkspaceFile}
     >
       <RetainedPanelActivity active={props.active}>
-            <SidebarBotChatPaneProviders
-          pane={props.pane}
-          active={props.active}
-          panelOpen={props.panelOpen}
-        >
-          {props.children}
-        </SidebarBotChatPaneProviders>
+        <DiffDocumentWorkspaceCacheProvider>
+          {props.pane ? (
+            <BotChatPaneProviders
+              pane={props.pane}
+              active={props.active}
+              focused={props.active && !props.panelOpen}
+            >
+              {props.children}
+            </BotChatPaneProviders>
+          ) : (
+            props.children
+          )}
+        </DiffDocumentWorkspaceCacheProvider>
       </RetainedPanelActivity>
     </AssistantFileLinkResolverProvider>
   );
@@ -527,7 +508,7 @@ function buildSidebarPaneModels(input: {
   closePanel: () => void;
   setEntryState: (id: string, state: JsonValue) => void;
   onSelectChat: (agentId: string | null, draftId?: string) => void;
-}): { pane: PaneContextValue; panelPanes: { pane: BotChatPanelPane; visible: boolean }[] } {
+}): { pane: PaneContextValue | null; panelPanes: { pane: BotChatPanelPane; visible: boolean }[] } {
   const {
     serverId,
     workspaceId,
@@ -544,13 +525,15 @@ function buildSidebarPaneModels(input: {
     onSelectChat,
   } = input;
 
+  const workspace = parseWorkspaceRef({ serverId, workspaceId });
+  if (!workspace) return { pane: null, panelPanes: [] };
   const openTab: PaneContextValue["openTab"] = (target) => {
-    if (!openTarget(target) && workspaceId) {
-      navigateToWorkspace({ serverId, workspaceId, target });
+    if (!openTarget(target)) {
+      navigateToWorkspace({ ...workspace, target });
     }
   };
   const shared = {
-    serverId,
+    workspace,
     host: "main" as const,
     openTab,
     openPreferredTarget: openTab,
@@ -561,10 +544,12 @@ function buildSidebarPaneModels(input: {
   };
   const toPanelPane = (entry: BotChatPanelEntry): BotChatPanelPane => ({
     ...shared,
-    workspaceId:
-      (entry.target.kind === "agent" && entry.target.agentId === panelAgentId
-        ? panelAgentWorkspaceId
-        : null) || workspaceId,
+    workspace:
+      entry.target.kind === "agent" &&
+      entry.target.agentId === panelAgentId &&
+      panelAgentWorkspaceId
+        ? workspaceRef(serverId, panelAgentWorkspaceId)
+        : workspace,
     tabId: `${owner}:${entry.id}`,
     target: entry.target,
     state: entry.state,
@@ -576,7 +561,6 @@ function buildSidebarPaneModels(input: {
   return {
     pane: {
       ...shared,
-      workspaceId,
       tabId: currentAgentId ?? activeDraftId ?? owner,
       target: currentAgentId
         ? { kind: "agent", agentId: currentAgentId }
@@ -646,39 +630,6 @@ function useViewedSidebarTimeline(input: {
     sync.replaceVisibleAgentIds(owner, active && visibleAgentId ? [visibleAgentId] : []);
     return () => sync.replaceVisibleAgentIds(owner, []);
   }, [active, owner, sync, visibleAgentId]);
-}
-
-function buildSidebarSheetPaneHost(input: {
-  serverId: string;
-  workspaceId: string;
-  active: boolean;
-  pane: PaneContextValue;
-}): SheetPaneHost | null {
-  const { serverId, workspaceId, active, pane } = input;
-  const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
-  if (!workspaceKey) return null;
-  return {
-    workspaceKey,
-    serverId,
-    workspaceId,
-    isWorkspaceFocused: active,
-    buildContent: (tab, closeCurrentTab) =>
-      buildWorkspacePaneContentModel({
-        tab,
-        normalizedServerId: serverId,
-        normalizedWorkspaceId: workspaceId,
-        host: "sheet",
-        onOpenTab: pane.openTab,
-        onOpenPreferredTarget: pane.openPreferredTarget,
-        onOpenTargetToSide: pane.openTargetToSide,
-        onCloseCurrentTab: closeCurrentTab,
-        onRetargetCurrentTab: pane.openTab,
-        onSetCurrentTabState: (state) =>
-          useWorkspaceLayoutStore.getState().setTabState(workspaceKey, tab.tabId, state),
-        onOpenWorkspaceFile: pane.openFileInWorkspace,
-        onOpenImportSheet: pane.openImportSheet,
-      }),
-  };
 }
 
 function SidebarBotChatSession(props: TasksSidebarBotChatProps) {
@@ -786,17 +737,13 @@ function SidebarBotChatSession(props: TasksSidebarBotChatProps) {
     ],
   );
 
-  const sheetPaneHost = useMemo(
-    () => buildSidebarSheetPaneHost({ serverId, workspaceId, active, pane }),
-    [active, pane, serverId, workspaceId],
-  );
   const openForkDraft = useCallback(
-    (draftId: string) => pane.openTab({ kind: "draft", draftId }),
-    [pane],
+    (draftId: string) => openTarget({ kind: "draft", draftId }),
+    [openTarget],
   );
   const openFileLink = useCallback(
     (target: InlinePathTarget, disposition: OpenFileDisposition) => {
-      pane.openFileInWorkspace({
+      pane?.openFileInWorkspace({
         location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
         disposition,
       });
@@ -822,6 +769,31 @@ function SidebarBotChatSession(props: TasksSidebarBotChatProps) {
     [bot, client, libraryServers, onSelectAgent, paseo, serverId, workspaceId],
   );
 
+  let chatContent: React.ReactNode;
+  if (currentAgentId) {
+    chatContent = pane ? (
+      <AgentConversationPanel />
+    ) : (
+      <ThemedLoadingSpinner uniProps={spinnerColor} />
+    );
+  } else {
+    chatContent = (
+      <NativeBotChatDraft
+        serverId={serverId}
+        botId={bot.id}
+        draftId={activeDraftId ?? undefined}
+        workspaceId={workspaceId || null}
+        cwd={cwd}
+        provider={bot.provider}
+        model={bot.model}
+        modeId={bot.modeId}
+        thinkingOptionId={bot.thinkingOptionId}
+        active={active && !panel}
+        onStart={startDraft}
+      />
+    );
+  }
+
   return (
     <SidebarBotChatEnvironment
       client={client}
@@ -836,32 +808,14 @@ function SidebarBotChatSession(props: TasksSidebarBotChatProps) {
         openDraft={openForkDraft}
         draftIdPrefix={botChatDraftId(bot.id, workspaceId || cwd || "standalone")}
       >
-        <SheetPaneHostProvider value={sheetPaneHost}>
-          <BotChatPanelLayer
-            panes={panelPanes}
-            active={active}
-            onBack={closePanel}
-            testID="tasks-sidebar-bot-chat-layer"
-          >
-            {currentAgentId ? (
-              <AgentConversationPanel />
-            ) : (
-              <NativeBotChatDraft
-                serverId={serverId}
-                botId={bot.id}
-                draftId={activeDraftId ?? undefined}
-                workspaceId={workspaceId || null}
-                cwd={cwd}
-                provider={bot.provider}
-                model={bot.model}
-                modeId={bot.modeId}
-                thinkingOptionId={bot.thinkingOptionId}
-                active={active && !panel}
-                onStart={startDraft}
-              />
-            )}
-          </BotChatPanelLayer>
-        </SheetPaneHostProvider>
+        <BotChatPanelLayer
+          panes={panelPanes}
+          active={active}
+          onBack={closePanel}
+          testID="tasks-sidebar-bot-chat-layer"
+        >
+          {chatContent}
+        </BotChatPanelLayer>
       </BotChatForkProvider>
     </SidebarBotChatEnvironment>
   );

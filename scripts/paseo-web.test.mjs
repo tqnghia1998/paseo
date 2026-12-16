@@ -67,7 +67,7 @@ test("mock planner catalog includes configured providers over the daemon connect
 test("runner keeps cleanup capability out of external commands and Bash sessions", () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "paseo-runner-token-"));
   const token = "cleanup-regression-canary";
-  const require = createRequire(import.meta.url);
+  const require = createRequire(new URL("../packages/server/package.json", import.meta.url));
   try {
     copyFileSync(
       path.join(import.meta.dirname, "paseo-web.js"),

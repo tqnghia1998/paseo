@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useCallback, useMemo, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -14,6 +14,11 @@ import { getPanelRegistration } from "@/panels/panel-registry";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
 import { buildDeterministicWorkspaceTabId } from "@/workspace-tabs/identity";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { buildWorkspacePaneContentModel } from "@/screens/workspace/workspace-pane-content";
+import { SheetPaneHostProvider, type SheetPaneHost } from "@/screens/workspace/sheet-pane/host";
+import { WorkspaceProvider, WorkspaceScreenModelProvider } from "@/workspace/context";
+import { createWorkspaceHostPort, createWorkspaceScreenModel } from "@/workspace/screen-model";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 
 // Vibing supplies terminals, the browser and setup itself; drafts are Bots chats.
 type UnshownKind = "new_tab" | "draft" | "terminal" | "browser" | "setup";
@@ -123,6 +128,64 @@ export function useBotChatPanelStack(chatKey: string | null) {
 
 export type BotChatPanelPane = PaneContextValue & { target: BotChatPanelTarget };
 
+/** Embedded panes use native chat and sheet content without mounting a workspace screen. */
+export function BotChatPaneProviders({
+  pane,
+  active,
+  focused,
+  children,
+}: {
+  pane: PaneContextValue;
+  active: boolean;
+  focused: boolean;
+  children: ReactNode;
+}) {
+  const { workspace } = pane;
+  const model = useMemo(
+    () =>
+      createWorkspaceScreenModel(workspace, createWorkspaceHostPort({ onUserAction: () => {} })),
+    [workspace],
+  );
+  useEffect(() => () => model.dispose(), [model]);
+  const focus = useMemo(
+    () => createPaneFocusContextValue({ isWorkspaceFocused: active, isPaneFocused: focused }),
+    [active, focused],
+  );
+  const sheetHost = useMemo<SheetPaneHost>(
+    () => ({
+      isWorkspaceFocused: active,
+      buildContent: (tab, closeCurrentTab) =>
+        buildWorkspacePaneContentModel({
+          workspace,
+          tab,
+          host: "sheet",
+          onOpenTab: pane.openTab,
+          onOpenPreferredTarget: pane.openPreferredTarget,
+          onOpenTargetToSide: pane.openTargetToSide,
+          onCloseCurrentTab: closeCurrentTab,
+          onRetargetCurrentTab: pane.openTab,
+          onSetCurrentTabState: (state) =>
+            useWorkspaceLayoutStore.getState().setTabState(workspace.key, tab.tabId, state),
+          onOpenWorkspaceFile: pane.openFileInWorkspace,
+          onOpenImportSheet: pane.openImportSheet,
+        }),
+    }),
+    [active, pane, workspace],
+  );
+
+  return (
+    <WorkspaceProvider workspace={workspace}>
+      <WorkspaceScreenModelProvider model={model}>
+        <SheetPaneHostProvider value={sheetHost}>
+          <PaneProvider value={pane}>
+            <PaneFocusProvider value={focus}>{children}</PaneFocusProvider>
+          </PaneProvider>
+        </SheetPaneHostProvider>
+      </WorkspaceScreenModelProvider>
+    </WorkspaceProvider>
+  );
+}
+
 /**
  * The chat with the panel opened from it on top. The chat, and a diff closed with Back, stay
  * mounted underneath, keeping drafts, scroll position and review comments.
@@ -166,23 +229,17 @@ function BotChatPanelView({
   const registration = getPanelRegistration(pane.target.kind);
   if (!registration) throw new Error(`No panel registration for kind: ${pane.target.kind}`);
   const descriptor = registration.useDescriptor(pane.target as never, {
-    serverId: pane.serverId,
-    workspaceId: pane.workspaceId,
+    serverId: pane.workspace.serverId,
+    workspaceId: pane.workspace.workspaceId,
     tabId: pane.tabId,
   });
-  const focus = useMemo(
-    () => createPaneFocusContextValue({ isWorkspaceFocused: active, isPaneFocused: active }),
-    [active],
-  );
   const Panel = registration.component;
   return (
     <View style={styles.container} testID="bots-panel">
       <BackHeader title={descriptor.label} onBack={onBack} />
-      <PaneProvider value={pane}>
-        <PaneFocusProvider value={focus}>
-          <Panel />
-        </PaneFocusProvider>
-      </PaneProvider>
+      <BotChatPaneProviders pane={pane} active={active} focused={active}>
+        <Panel />
+      </BotChatPaneProviders>
     </View>
   );
 }

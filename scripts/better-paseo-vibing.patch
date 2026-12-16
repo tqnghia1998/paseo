@@ -1,5 +1,5 @@
 diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
-index 60b7f6e8..8b1c0c39 100644
+index 60b7f6e8aa4f381e1970e9804b3230b9bc8c99d4..8b1c0c396b26072477b14eb9fd27e96bd5127287 100644
 --- a/client/components/markdown/render/local-link.tsx
 +++ b/client/components/markdown/render/local-link.tsx
 @@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
@@ -20,7 +20,7 @@ index 60b7f6e8..8b1c0c39 100644
              .then((result) => {
                if (result.errorKind === "missing") return copyLabel();
 diff --git a/client/components/use-link-card.ts b/client/components/use-link-card.ts
-index 96005a2c..1a3710f6 100644
+index 96005a2c1333478f3d38f2d83f38e603a6870949..1a3710f62066442e1f7bf0daf52795982692d67d 100644
 --- a/client/components/use-link-card.ts
 +++ b/client/components/use-link-card.ts
 @@ -5,7 +5,8 @@ import { usePaseo, useRpc } from "@getpaseo/plugin/client";
@@ -64,7 +64,7 @@ index 96005a2c..1a3710f6 100644
    // own: a settings change never releases the pane, so an open card stays.
    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per pane; the effect below keeps it current
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index 3d231a2c..f56b1327 100644
+index 486c07f2caf4c32a260a355db1a3938c2ed8ca30..657695c550f3058879c91bdb7a73630a3de3f8e4 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
 @@ -5,7 +5,7 @@ import * as pluginClient from "@getpaseo/plugin/client";
@@ -74,9 +74,9 @@ index 3d231a2c..f56b1327 100644
 -import { copyOpenerFallback, fileOpenError } from "../i18n/file-open-error";
 +import { copyOpenerFallback, fileOpenError, tryOpenInEmbeddedHost } from "../i18n/file-open-error";
  import { BlockPlacementContext, DETAILS_FONT_SIZE_REFERENCE, DetailsShellContext, type BlockEntry, type DetailsShellValue, type DetailsZoom } from "./contracts";
- import { registerBlock } from "./block-registry";
- import { beginDetailsOpen, detailsApi } from "./details-store";
-@@ -373,12 +373,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+ import { createZoomControls } from "./shell/zoom-controls";
+ import { PageFrame } from "./page-frame";
+@@ -378,12 +378,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    if (knownPath !== undefined && !(sidebar && /\.xcresult[\\/]?$/i.test(knownPath)) && !previewTarget(knownPath, cwd, canDocumentPdf || canLayoutPdf)) return null;
    return (target, onMissing, onUnreadable, options) => {
      if (sidebar && /\.xcresult[\\/]?$/i.test(target)) {
@@ -92,7 +92,7 @@ index 3d231a2c..f56b1327 100644
      const absolutePath = home && targetPath.startsWith("~/") ? home + targetPath.slice(1) : targetPath;
      if (sidebar) {
 diff --git a/client/i18n/file-open-error.ts b/client/i18n/file-open-error.ts
-index cedb81c0..d67b2136 100644
+index cedb81c0bf517127df6841e0a701fbb4f5468151..d67b2136f6583d4106263d1b941dfd26a6061b8b 100644
 --- a/client/i18n/file-open-error.ts
 +++ b/client/i18n/file-open-error.ts
 @@ -47,6 +47,41 @@ export function copyOpenerFallback(
@@ -151,7 +151,7 @@ index cedb81c0..d67b2136 100644
        if (result.errorKind === "missing" && onMissing) return onMissing();
        if (result.error && !copyOpenerFallback(result, cwd, path, toast)) toast.error(fileOpenError(result));
 diff --git a/client/tasks/board/board-screen.tsx b/client/tasks/board/board-screen.tsx
-index f539876d..4561192e 100644
+index f539876d4166ca2d9bc0da39a30ff109414f823d..4561192edfe2b6d74290849ccac7010f296da68a 100644
 --- a/client/tasks/board/board-screen.tsx
 +++ b/client/tasks/board/board-screen.tsx
 @@ -23,6 +23,12 @@ import { BoardProjectIcons } from "../cards/project-icon";
@@ -186,7 +186,7 @@ index f539876d..4561192e 100644
      <TasksTypography theme={props.theme}>
        <View {...pluginRoot} style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
 diff --git a/client/tasks/board/desktop-board.tsx b/client/tasks/board/desktop-board.tsx
-index 91956ccd..3faf3d97 100644
+index 91956ccdbfe89d55559bbe671a22517c4f89f467..3faf3d97afcccc46777d8bacb9ac13e02678dede 100644
 --- a/client/tasks/board/desktop-board.tsx
 +++ b/client/tasks/board/desktop-board.tsx
 @@ -26,7 +26,7 @@ import { SWITCH_MS } from "../../ui/switch-track";
@@ -473,7 +473,7 @@ index 91956ccd..3faf3d97 100644
        onAccessibilityAction={(event) => {
          const action = event.nativeEvent.actionName;
 diff --git a/client/tasks/board/details-sidebar.tsx b/client/tasks/board/details-sidebar.tsx
-index 61f22142..7411952f 100644
+index 61f2214286393bfc61503f8e82e87c8b24eec218..7411952f8731c144e480e37201e627017ff8c8df 100644
 --- a/client/tasks/board/details-sidebar.tsx
 +++ b/client/tasks/board/details-sidebar.tsx
 @@ -17,9 +17,8 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
@@ -791,7 +791,7 @@ index 61f22142..7411952f 100644
  export function sidebarCard(board: BoardController, id: string | null): TaskCard | undefined {
    return id ? board.cardById(id) : undefined;
 diff --git a/client/tasks/board/filter-bar.tsx b/client/tasks/board/filter-bar.tsx
-index 6e5e9382..818d9b32 100644
+index 6e5e9382c7b48b2f779b55b83465e4057c02068f..818d9b324338ec96079e813ce439b9168e3d5286 100644
 --- a/client/tasks/board/filter-bar.tsx
 +++ b/client/tasks/board/filter-bar.tsx
 @@ -573,10 +573,10 @@ function DesktopFilterBarView(props: {
@@ -863,7 +863,7 @@ index 6e5e9382..818d9b32 100644
              />
            </MenuButton>
 diff --git a/client/tasks/board/filter-options.ts b/client/tasks/board/filter-options.ts
-index d6df2045..a482ad7a 100644
+index d6df20459730980100efd7c81f6a4693ddb781cb..a482ad7a1180b72a53dc76d40540bcdd725e758d 100644
 --- a/client/tasks/board/filter-options.ts
 +++ b/client/tasks/board/filter-options.ts
 @@ -280,19 +280,18 @@ export type ChipGroupKind = "workspace" | "label" | "agent" | "host";
@@ -924,7 +924,7 @@ index d6df2045..a482ad7a 100644
  
  /**
 diff --git a/client/tasks/board/filter-sheet.tsx b/client/tasks/board/filter-sheet.tsx
-index f7b07fc5..8277f746 100644
+index f7b07fc57311cf6640bac7b868bd8be31d9009fa..8277f746e18cfc5067d709f79a5537cefcf05093 100644
 --- a/client/tasks/board/filter-sheet.tsx
 +++ b/client/tasks/board/filter-sheet.tsx
 @@ -183,40 +183,40 @@ export function FilterSheetBody(props: {
@@ -994,7 +994,7 @@ index f7b07fc5..8277f746 100644
            {workspacesOpen && shown.workspaceGroups.length > 0 ? (
              <SheetSearch
 diff --git a/client/tasks/board/phone-board.tsx b/client/tasks/board/phone-board.tsx
-index 810cbc1a..77e933fd 100644
+index 810cbc1a13ca3f76a2093ae5c668b5c823f9ad0e..77e933fd2ba868a2e692f5c240b372e69f05eb7c 100644
 --- a/client/tasks/board/phone-board.tsx
 +++ b/client/tasks/board/phone-board.tsx
 @@ -51,7 +51,7 @@ import { PhoneSearch } from "./phone-search";
@@ -1015,7 +1015,7 @@ index 810cbc1a..77e933fd 100644
    const { screen, board, rootRef } = props;
    const theme = screen.theme;
 diff --git a/client/tasks/board/sidebar-model.ts b/client/tasks/board/sidebar-model.ts
-index 88355383..1be8f406 100644
+index 88355383313d2723bc44b4b4f8e9607be3fcc06f..1be8f4060ed1f08589f48e8a4d76a92c874a6d6d 100644
 --- a/client/tasks/board/sidebar-model.ts
 +++ b/client/tasks/board/sidebar-model.ts
 @@ -13,8 +13,12 @@ import { deviceSidebarSource, LEGACY_SIDEBAR_KEY } from "../device-settings";
@@ -1110,7 +1110,7 @@ index 88355383..1be8f406 100644
        ? { floatingWidth: tabletSidebarWidth(Number.POSITIVE_INFINITY, parsed.floatingWidth) }
        : {}),
 diff --git a/client/tasks/board/strings.ts b/client/tasks/board/strings.ts
-index 66f5336f..b6851566 100644
+index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab560deff314 100644
 --- a/client/tasks/board/strings.ts
 +++ b/client/tasks/board/strings.ts
 @@ -6,39 +6,39 @@ import type { TasksLanguage } from "../i18n";
@@ -1563,7 +1563,7 @@ index 66f5336f..b6851566 100644
  };
  
 diff --git a/client/tasks/cards/card-menu.tsx b/client/tasks/cards/card-menu.tsx
-index 48363151..74a1878d 100644
+index 48363151338b6b2fc2734fdb5818c961a5c9f6ee..74a1878d67ad647b537e009373af42e0a673d5c8 100644
 --- a/client/tasks/cards/card-menu.tsx
 +++ b/client/tasks/cards/card-menu.tsx
 @@ -76,12 +76,12 @@ export function cardMenuSections(card: TaskCard, strings: ReturnType<typeof card
@@ -1585,7 +1585,7 @@ index 48363151..74a1878d 100644
    const filterItems = filters
      ? filterRows.flatMap(([by, label, icon, shortcut, detail]) => {
 diff --git a/client/tasks/cards/strings.ts b/client/tasks/cards/strings.ts
-index 6efbe5b6..64dc82ed 100644
+index 50a8fb9d16010beee4348747953bd3ae15f8ed24..97c5feda93341ea58ff83ddf5ea509fd48caf937 100644
 --- a/client/tasks/cards/strings.ts
 +++ b/client/tasks/cards/strings.ts
 @@ -15,7 +15,7 @@ const en = {
@@ -1897,7 +1897,7 @@ index 6efbe5b6..64dc82ed 100644
      cachedHint: (count) => `缓存 ${count}`,
      createdAgo: (when) => `${when}创建`,
 diff --git a/client/tasks/chunk/entry.ts b/client/tasks/chunk/entry.ts
-index e689460d..3fd522b1 100644
+index e689460d609c3795ab4a17035d4ce49a9b79fa9c..3fd522b16101fa1dd1a88ffdd22058934537faf4 100644
 --- a/client/tasks/chunk/entry.ts
 +++ b/client/tasks/chunk/entry.ts
 @@ -1,7 +1,7 @@
@@ -1928,7 +1928,7 @@ index e689460d..3fd522b1 100644
      setSessionTokensLoader(null);
      setSessionTokensWatcher(null);
 diff --git a/client/tasks/contribute.tsx b/client/tasks/contribute.tsx
-index 61d204e..9a5049f 100644
+index 61d204ea35d1f032a692b2e56ebb4c22f0a1b28e..9a5049f6ddb41267f49e71454b55b0ef812b70ef 100644
 --- a/client/tasks/contribute.tsx
 +++ b/client/tasks/contribute.tsx
 @@ -75,6 +75,11 @@ export function contributeTasks(client: PluginClientContext): () => void {
@@ -1960,7 +1960,7 @@ index 61d204e..9a5049f 100644
        return () => { removeCommand(); removeBinding(); removeAction(); };
      }
 diff --git a/client/tasks/data/index.ts b/client/tasks/data/index.ts
-index aefd566f..339f1f00 100644
+index aefd566faacee76fe1bb1870404e3635b79ea5df..339f1f0050b53fc86988747f93632b29ef7e9ac0 100644
 --- a/client/tasks/data/index.ts
 +++ b/client/tasks/data/index.ts
 @@ -18,7 +18,7 @@ import type {
@@ -2259,7 +2259,7 @@ index aefd566f..339f1f00 100644
        }
        notify();
 diff --git a/client/tasks/shortcut-model.ts b/client/tasks/shortcut-model.ts
-index a16750b6..ab8e17ce 100644
+index a16750b615d2652726839cef900757e929130323..ab8e17ce52998166df4057d79e98358376b0aaaa 100644
 --- a/client/tasks/shortcut-model.ts
 +++ b/client/tasks/shortcut-model.ts
 @@ -1,4 +1,4 @@
@@ -2269,7 +2269,7 @@ index a16750b6..ab8e17ce 100644
  
  type ShortcutInput = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 diff --git a/client/tools/transform.ts b/client/tools/transform.ts
-index 68ae6879..e9f3f692 100644
+index 68ae6879b93731a0c6162dbec2aaf133cf629170..e9f3f6925c25ce013bab174d07f7e15fad523231 100644
 --- a/client/tools/transform.ts
 +++ b/client/tools/transform.ts
 @@ -30,6 +30,126 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
@@ -2418,7 +2418,7 @@ index 68ae6879..e9f3f692 100644
    if (leavesToolToOtherPlugins(input.item, preferences.passThroughTools)) return undefined;
    if (!showToolAtLevel(input.item, preferences.timelineLevel, standardFoldActive(preferences))) return { items: [] };
 diff --git a/server/tasks/provider-subagents.ts b/server/tasks/provider-subagents.ts
-index f7ee1018..a1d501a7 100644
+index f7ee1018993066a22281fcd540f842047bef772d..a1d501a7368340aae2218f26af9261872bcb8987 100644
 --- a/server/tasks/provider-subagents.ts
 +++ b/server/tasks/provider-subagents.ts
 @@ -45,6 +45,8 @@ export interface SeedDaemon {
@@ -2455,7 +2455,7 @@ index f7ee1018..a1d501a7 100644
    if (!entry) return null;
    try {
 diff --git a/server/tasks/register.ts b/server/tasks/register.ts
-index 253fbf5a..987d125b 100644
+index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bce36044f4 100644
 --- a/server/tasks/register.ts
 +++ b/server/tasks/register.ts
 @@ -1,7 +1,7 @@
@@ -2718,7 +2718,7 @@ index 253fbf5a..987d125b 100644
    return () => {
      disposed = true;
 diff --git a/server/update-check.ts b/server/update-check.ts
-index 293d9b09..61b06dd8 100644
+index 293d9b0985e15e658146fdbf1f397c0ee22a187e..61b06dd8a1c391b808dfbf8f38b0058cf0f50f44 100644
 --- a/server/update-check.ts
 +++ b/server/update-check.ts
 @@ -105,10 +105,6 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
@@ -2744,7 +2744,7 @@ index 293d9b09..61b06dd8 100644
        let notes: Notes = { status: "unavailable" };
        let versions: Versions = { status: "unavailable" };
 diff --git a/shared/tasks-rpc.ts b/shared/tasks-rpc.ts
-index 5dcf1caa..f2b40916 100644
+index 5dcf1caa7246631f8f057c1af23d0cc552657761..f2b40916185e6a30ce13f0b052d5f2873c3ca4f9 100644
 --- a/shared/tasks-rpc.ts
 +++ b/shared/tasks-rpc.ts
 @@ -296,6 +296,24 @@ export const tasksLabelsRpc = defineRpc({
@@ -2773,7 +2773,7 @@ index 5dcf1caa..f2b40916 100644
   * Projects' icons as Paseo's sidebar draws them: the uploaded image, or the
   * one the daemon found in the repository. `PaseoApi` has no icon call on
 diff --git a/test/unit/file-link-opener.test.ts b/test/unit/file-link-opener.test.ts
-index 5edfbe93..a41535dc 100644
+index 5edfbe93a245bebdb54ecc1d76e3cff83f809304..a41535dc77c872c28d5c3184eb0b035ae8cd8eef 100644
 --- a/test/unit/file-link-opener.test.ts
 +++ b/test/unit/file-link-opener.test.ts
 @@ -45,3 +45,46 @@ it("only offers the selected file opener on the local daemon and opens the origi
@@ -2824,7 +2824,7 @@ index 5edfbe93..a41535dc 100644
 +  vi.unstubAllGlobals();
 +});
 diff --git a/test/unit/tasks-board-enabled.test.ts b/test/unit/tasks-board-enabled.test.ts
-index 1dbe782c..e8394414 100644
+index 1dbe782c693e9314d31780211f90f4a382ec80f6..40fb87dbfa3ea76b68e1a651fb985704d32fdc91 100644
 --- a/test/unit/tasks-board-enabled.test.ts
 +++ b/test/unit/tasks-board-enabled.test.ts
 @@ -255,7 +255,7 @@ describe("Tasks board screen, opt-in", () => {
@@ -2899,11 +2899,13 @@ index 1dbe782c..e8394414 100644
    });
  
    it("waits for the startup read when the carried settings no longer say the board is on", async () => {
-@@ -411,7 +411,7 @@ describe("Tasks registrations, opt-in", () => {
+@@ -410,8 +410,8 @@ describe("Tasks registrations, opt-in", () => {
+     vi.stubGlobal("__rnMockOS", "web");
      vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0 Electron/39.0 Safari/537.36" });
      const target = new EventTarget();
-     vi.stubGlobal("window", target);
+-    vi.stubGlobal("window", target);
 -    const press = () => target.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { code: "KeyY", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, repeat: false, isComposing: false }));
++    vi.stubGlobal("window", Object.assign(target, { parent: target, name: "" }));
 +    const press = () => target.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { code: "KeyB", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: false }));
      resetTasksEnabled();
      const plugin = client(() => Promise.resolve({ status: "ready", revision: "1", values: { enabled: true } }));
@@ -2947,7 +2949,7 @@ index 1dbe782c..e8394414 100644
    });
  });
 diff --git a/test/unit/tasks-board-menu.test.ts b/test/unit/tasks-board-menu.test.ts
-index b02e0be5..54ff39c6 100644
+index b02e0be58c186ac73e41ed7f37931fba0990184d..54ff39c6fd9b48d6939ce8518bca04215c1bb42e 100644
 --- a/test/unit/tasks-board-menu.test.ts
 +++ b/test/unit/tasks-board-menu.test.ts
 @@ -73,7 +73,7 @@ describe("the sort menu's structure", () => {
@@ -2960,7 +2962,7 @@ index b02e0be5..54ff39c6 100644
    });
  
 diff --git a/test/unit/tasks-board-render.test.ts b/test/unit/tasks-board-render.test.ts
-index ab50bc90..36414917 100644
+index ab50bc9038ab15fc75117b00591f60c5e8df8cc2..364149177523b214cf53d5d8046d6b80ab86052e 100644
 --- a/test/unit/tasks-board-render.test.ts
 +++ b/test/unit/tasks-board-render.test.ts
 @@ -650,7 +650,7 @@ describe("a real ExitPlanMode request on the board", () => {
@@ -3481,7 +3483,7 @@ index ab50bc90..36414917 100644
      expect(folded.length).toBeGreaterThan(0);
      act(() => folded[0]!.props.onPress());
 diff --git a/test/unit/tasks-board.test.ts b/test/unit/tasks-board.test.ts
-index 33173302..f6abc2ad 100644
+index 33173302b4d6e8fa43abe765c188a18db94c0225..f6abc2ad4bca2cb2c15144f76dc63dfd98d93a1b 100644
 --- a/test/unit/tasks-board.test.ts
 +++ b/test/unit/tasks-board.test.ts
 @@ -559,7 +559,7 @@ describe("filter options", () => {
@@ -3575,7 +3577,7 @@ index 33173302..f6abc2ad 100644
  });
  
 diff --git a/test/unit/tasks-card-action-layout.test.ts b/test/unit/tasks-card-action-layout.test.ts
-index 59badf25..13a8da1d 100644
+index 59badf25a8532a967e2bd382db6c572b8822fa78..13a8da1dc1dc66caa29fc6b4b98c8166a5e00983 100644
 --- a/test/unit/tasks-card-action-layout.test.ts
 +++ b/test/unit/tasks-card-action-layout.test.ts
 @@ -206,7 +206,7 @@ const row = () => renderer!.root.find((node) => typeof node.type === "string" &&
@@ -3627,7 +3629,7 @@ index 59badf25..13a8da1d 100644
    { name: "a running Stop alone", card: () => sample("sample-running"), expected: { zh: ["停止"], en: ["Stop"] } },
  ];
 diff --git a/test/unit/tasks-card-hints.test.ts b/test/unit/tasks-card-hints.test.ts
-index 3c31a685..8ca5d9c9 100644
+index 3c31a6855240010a5c3f9a111fa6ab2ca66a9c84..8ca5d9c9e48236d6a6e5dd432493ad5dc5dce656 100644
 --- a/test/unit/tasks-card-hints.test.ts
 +++ b/test/unit/tasks-card-hints.test.ts
 @@ -87,8 +87,8 @@ describe("footer time hints", () => {
@@ -3643,7 +3645,7 @@ index 3c31a685..8ca5d9c9 100644
    });
  });
 diff --git a/test/unit/tasks-cards-web.test.ts b/test/unit/tasks-cards-web.test.ts
-index 10f37f89..f72f0781 100644
+index 10f37f89c26db1a46cf30f3273c2a1f12cebc0a6..f72f0781f8fc58f4cdae500104daf7c04c5fe129 100644
 --- a/test/unit/tasks-cards-web.test.ts
 +++ b/test/unit/tasks-cards-web.test.ts
 @@ -583,7 +583,7 @@ describe("TaskCardView on web", () => {
@@ -3826,10 +3828,10 @@ index 10f37f89..f72f0781 100644
        await act(async () => row.props.onLayout({ nativeEvent: { layout: { width: 900 } } }));
        expect(keys()).not.toEqual(expect.arrayContaining(["action-open-parent", "action-open"]));
 diff --git a/test/unit/tasks-cards.test.ts b/test/unit/tasks-cards.test.ts
-index 320e0b5c..979a896b 100644
+index 74a39f2d9b9f238dc1f373696ff71f8705688a10..47749094d3c9fff7956a51d1e1ad02086ae081e1 100644
 --- a/test/unit/tasks-cards.test.ts
 +++ b/test/unit/tasks-cards.test.ts
-@@ -424,7 +424,7 @@ describe("unavailable task operations", () => {
+@@ -425,7 +425,7 @@ describe("unavailable task operations", () => {
  
    it("hides writes the task cannot take from the menu and drops the groups they empty", () => {
      const card = { ...sampleCards(NOW)[0]!, availability: unavailableTask({ code: "directory_missing", detail: "/removed/worktree" }) };
@@ -3838,7 +3840,7 @@ index 320e0b5c..979a896b 100644
      const keys = (sections: ReturnType<typeof cardMenuSections>) => sections.flatMap((section) => section.items.map((item) => item.key));
      const stop = vi.fn();
      const withStop = cardMenuSections(card, cardStrings("en"), { ...all, stop });
-@@ -1336,7 +1336,7 @@ describe("TaskCardView rows", () => {
+@@ -1337,7 +1337,7 @@ describe("TaskCardView rows", () => {
      const footer = hostByTestId(tree.root, "task-card-footer");
      // Native shows Open all the time, on its own row under the footer.
      expect(texts(footer)).toEqual([RUNNING_START, "12m 30s"]);
@@ -3847,7 +3849,7 @@ index 320e0b5c..979a896b 100644
      expect(icons(hostByTestId(footer, "task-card-started"))).toEqual(["Clock"]);
      expect(icons(hostByTestId(footer, "task-card-timer"))).toEqual(["Hourglass"]);
      expect(texts(tree.root).some((text) => text.includes("未提交"))).toBe(false);
-@@ -1388,7 +1388,7 @@ describe("TaskCardView rows", () => {
+@@ -1389,7 +1389,7 @@ describe("TaskCardView rows", () => {
      expect(pills(tree.root)).toEqual([
        ["pill-model", "GPT-5.5 Codex"],
      ]);
@@ -3856,7 +3858,7 @@ index 320e0b5c..979a896b 100644
      expect(hostByTestId(tree.root, "pill-model").findAll((node) => (node.type as unknown) === "Image")).toHaveLength(0);
      // No jump arrow on the title row: Open sits on the row under the footer.
      expect(icons(hostByTestId(tree.root, "task-card-title-row"))).not.toContain("ArrowUpRight");
-@@ -1559,13 +1559,13 @@ describe("TaskCardView rows", () => {
+@@ -1560,13 +1560,13 @@ describe("TaskCardView rows", () => {
      expect(flat(separator.props.style).flexShrink).toBe(0);
      // Non-breaking spaces around the separator: a web text box drops a leading space.
      expect(String(separator.props.children)).toBe("\u00a0\u203a\u00a0");
@@ -3872,7 +3874,7 @@ index 320e0b5c..979a896b 100644
      );
      await act(async () => reveal.props.onPress());
      expect(onReveal).toHaveBeenCalledWith("sample-running");
-@@ -1573,7 +1573,7 @@ describe("TaskCardView rows", () => {
+@@ -1574,7 +1574,7 @@ describe("TaskCardView rows", () => {
      const orphan = { ...sample("sample-child-1"), parent: { id: "gone", title: null, missing: true, archived: true } };
      await act(async () => tree.update(cardElement(orphan, { onReveal, fields: fields("minimal") })));
      // Its title unknown: the generic name, and the Archived tag beside it.
@@ -3881,7 +3883,7 @@ index 320e0b5c..979a896b 100644
      expect(icons(hostByTestId(tree.root, "task-card-meta-archived"))).toEqual(["Archive"]);
      const named = { ...orphan, parent: { ...orphan.parent, title: "多设备连接" } };
      await act(async () => tree.update(cardElement(named, { onReveal, fields: fields("minimal") })));
-@@ -1581,7 +1581,7 @@ describe("TaskCardView rows", () => {
+@@ -1582,7 +1582,7 @@ describe("TaskCardView rows", () => {
      // A parent whose workspace is archived says so instead.
      const parked = { ...orphan, parent: { id: "parked", title: "整理推送链路", missing: true, archived: false, archivedAs: "workspace" as const } };
      await act(async () => tree.update(cardElement(parked, { onReveal, fields: fields("minimal") })));
@@ -3890,7 +3892,7 @@ index 320e0b5c..979a896b 100644
      // On the board in the archived lane: still tagged, the link still reveals it.
      const inLane = { ...orphan, parent: { id: "lane", title: "多设备连接", missing: false, archived: false, archivedAs: "agent" as const } };
      await act(async () => tree.update(cardElement(inLane, { onReveal, fields: fields("minimal") })));
-@@ -1599,7 +1599,7 @@ describe("TaskCardView rows", () => {
+@@ -1600,7 +1600,7 @@ describe("TaskCardView rows", () => {
        // Restored: on the board, not archived.
        { parent: { missing: false, archived: false }, zh: "多设备连接", en: "多设备连接" },
        // Unreadable: no title, archive unknown.
@@ -3899,7 +3901,7 @@ index 320e0b5c..979a896b 100644
      ];
      for (const { parent, zh, en } of cases) {
        await act(async () => tree.update(cardElement(inferred(parent), { onReveal, fields: fields("minimal") })));
-@@ -1621,11 +1621,11 @@ describe("TaskCardView rows", () => {
+@@ -1622,11 +1622,11 @@ describe("TaskCardView rows", () => {
      try {
        const web = await render(cardElement(inferred({ archivedAs: "agent" }), { onReveal, fields: fields("minimal") }));
        expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("历史关联根据归档时间推测，可能有误");
@@ -3914,7 +3916,7 @@ index 320e0b5c..979a896b 100644
        await act(async () => web.update(cardElement(inferred({ archived: null }), { onReveal, fields: fields("minimal"), language: "en" })));
        expect(hostByTestId(web.root, "task-card-meta-history").props.dataSet?.bctip).toContain("Parent archive status unknown");
        await act(async () => web.update(cardElement(orphan, { onReveal, fields: fields("minimal"), language: "en" })));
-@@ -1967,8 +1967,8 @@ describe("TaskCardView rows", () => {
+@@ -1968,8 +1968,8 @@ describe("TaskCardView rows", () => {
  
    // A mode change, a real ExitPlanMode and an unknown request take a tool permission's section.
    it.each([
@@ -3925,7 +3927,7 @@ index 320e0b5c..979a896b 100644
      { kind: "other", divider: "待回答", answers: ["去回答"], controls: [] },
    ] as const)("draws a $kind request's summary, its answers and the remaining count in its section", async ({ kind, divider, answers, controls }) => {
      const base = sample("sample-input");
-@@ -2056,7 +2056,7 @@ describe("TaskCardView rows", () => {
+@@ -2057,7 +2057,7 @@ describe("TaskCardView rows", () => {
      const request = hostByTestId(tree.root, "task-card-permission");
      expect(rows(tree.root, card.id)).not.toContain("task-card-footer");
      expect(rows(tree.root, card.id).indexOf("task-card-control-row")).toBeLessThan(rows(tree.root, card.id).indexOf("task-card-permission"));
@@ -3934,7 +3936,7 @@ index 320e0b5c..979a896b 100644
      // The divider says it waits for approval, and how long; the request's text loses its icon, as a question's does.
      expect(texts(hostByTestId(request, "task-card-question-divider"))).toEqual(["待授权", "·", "4m"]);
      expect(hostByTestId(request, "task-card-answer-row").findAll((node) => node.props.testID === "task-card-footer")).toHaveLength(0);
-@@ -2639,7 +2639,7 @@ describe("TaskCardView actions", () => {
+@@ -2640,7 +2640,7 @@ describe("TaskCardView actions", () => {
    it("puts Open under the footer, its arrow after the label, and opens on a press of the card", async () => {
      const onOpen = vi.fn();
      const tree = await render(cardElement(sample("sample-done"), { onOpen }));
@@ -3943,7 +3945,7 @@ index 320e0b5c..979a896b 100644
      expect(icons(open)).toEqual(["ArrowUpRight"]);
      expect(icons(tree.root).filter((name) => name === "ArrowUpRight")).toHaveLength(1);
      expect(flat(open.props.style)).toMatchObject({ height: 28, borderRadius: 6 });
-@@ -2648,7 +2648,7 @@ describe("TaskCardView actions", () => {
+@@ -2649,7 +2649,7 @@ describe("TaskCardView actions", () => {
      expect(onOpen.mock.calls).toEqual([["sample-done"], ["sample-done"]]);
  
      await act(async () => tree.update(cardElement(sample("sample-done"), { onOpen: undefined })));
@@ -3952,7 +3954,7 @@ index 320e0b5c..979a896b 100644
      expect(hostByTestId(tree.root, "task-card-sample-done").props.onPress).toBeUndefined();
    });
  
-@@ -2656,11 +2656,11 @@ describe("TaskCardView actions", () => {
+@@ -2657,11 +2657,11 @@ describe("TaskCardView actions", () => {
      const onOpen = vi.fn();
      const archived = { ...sample("sample-done"), lane: "archived" as const, status: "archived" as const, archived: "agent" as const };
      const tree = await render(cardElement(archived, { onOpen }));
@@ -3966,7 +3968,7 @@ index 320e0b5c..979a896b 100644
      expect(onOpen).toHaveBeenCalledWith("sample-done");
    });
  
-@@ -2668,7 +2668,7 @@ describe("TaskCardView actions", () => {
+@@ -2669,7 +2669,7 @@ describe("TaskCardView actions", () => {
      const onArchive = vi.fn();
      const done = sample("sample-done");
      const tree = await render(cardElement(done, { onOpen: vi.fn(), onArchive }));
@@ -3975,7 +3977,7 @@ index 320e0b5c..979a896b 100644
      expect(icons(hostByTestId(tree.root, "task-card-archive"))).toEqual(["Archive"]);
      // A yellow outline and label with no fill; Open stays a plain outline.
      const yellow = taskTokens(LIGHT).card;
-@@ -2684,7 +2684,7 @@ describe("TaskCardView actions", () => {
+@@ -2685,7 +2685,7 @@ describe("TaskCardView actions", () => {
      expect(onArchive).toHaveBeenCalledWith("sample-done");
  
      await act(async () => tree.update(cardElement(done, { compact: true, onOpen: vi.fn(), onArchive })));
@@ -3984,7 +3986,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(hostByTestId(tree.root, "task-card-archive").props.style).flexGrow).toBe(0);
      expect(flat(hostByTestId(tree.root, "task-card-open-tab").props.style).flexGrow).toBe(1);
  
-@@ -2700,12 +2700,12 @@ describe("TaskCardView actions", () => {
+@@ -2701,12 +2701,12 @@ describe("TaskCardView actions", () => {
      for (const id of ["sample-unread", "sample-failed"]) {
        const review = { ...sample(id), readable: true };
        const tree = await render(cardElement(review, { onOpen: vi.fn(), onArchive, onRead: vi.fn() }));
@@ -3999,7 +4001,7 @@ index 320e0b5c..979a896b 100644
        await act(async () => tree.unmount());
      }
    });
-@@ -2714,7 +2714,7 @@ describe("TaskCardView actions", () => {
+@@ -2715,7 +2715,7 @@ describe("TaskCardView actions", () => {
      const onUnread = vi.fn();
      const done = sample("sample-done");
      const tree = await render(cardElement(done, { onOpen: vi.fn(), onArchive: vi.fn(), onUnread }));
@@ -4008,7 +4010,7 @@ index 320e0b5c..979a896b 100644
      expect(hostByTestId(tree.root, "task-card-unread").findAll((node) => typeof node.type === "string" && node.props.testID === "unread-icon")).toHaveLength(1);
      const lane = taskTokens(LIGHT).status.success;
      expect(flat(hostByTestId(tree.root, "task-card-unread").props.style)).toMatchObject({ backgroundColor: "transparent", borderColor: lane });
-@@ -2723,7 +2723,7 @@ describe("TaskCardView actions", () => {
+@@ -2724,7 +2724,7 @@ describe("TaskCardView actions", () => {
      expect(onUnread).toHaveBeenCalledWith(done);
  
      await act(async () => tree.update(cardElement(done, { compact: true, onOpen: vi.fn(), onArchive: vi.fn(), onUnread })));
@@ -4017,7 +4019,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(hostByTestId(tree.root, "task-card-unread").props.style).flexGrow).toBe(0);
  
      await act(async () => tree.update(cardElement(sample("sample-running"), { onUnread })));
-@@ -2769,14 +2769,14 @@ describe("TaskCardView actions", () => {
+@@ -2770,14 +2770,14 @@ describe("TaskCardView actions", () => {
      const row = hostByTestId(tree.root, "task-card-control-row");
      expect(flat(row.props.style)).toMatchObject({ flexDirection: "row", justifyContent: "flex-end" });
      // A subtask's Open parent sits before Open.
@@ -4034,7 +4036,7 @@ index 320e0b5c..979a896b 100644
    });
  
    it("keeps Open visible next to the question dialog button without hover", async () => {
-@@ -2786,9 +2786,9 @@ describe("TaskCardView actions", () => {
+@@ -2787,9 +2787,9 @@ describe("TaskCardView actions", () => {
      const tree = await render(cardElement(card, { onOpen, permissionButtons: permissionButtons(card.permission, "zh", true) }));
      const row = hostByTestId(tree.root, "task-card-answer-actions");
      expect(texts(row)).toContain("查看问题");
@@ -4046,7 +4048,7 @@ index 320e0b5c..979a896b 100644
      const question = hostByTestId(tree.root, "task-card-permission");
      // The divider centers the label and wait together between its lines.
      const divider = hostByTestId(question, "task-card-question-divider");
-@@ -2810,47 +2810,47 @@ describe("TaskCardView actions", () => {
+@@ -2811,47 +2811,47 @@ describe("TaskCardView actions", () => {
    it("ends a phone card's action bar with Open, its arrow after the label", async () => {
      const onOpen = vi.fn();
      const running = await render(cardElement(sample("sample-running"), { compact: true, onOpen, onStop: () => {} }));
@@ -4107,7 +4109,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(hostByTestId(toolCard.root, "task-card-stop").props.style)).toMatchObject({ flexGrow: 0 });
      await act(async () => toolCard.unmount());
      const question = { ...input, permission: { requestId: "q", kind: "question" as const, title: "Which database?", summary: null, actions: [], remaining: 0 } };
-@@ -2935,7 +2935,7 @@ describe("TaskCardView actions", () => {
+@@ -2936,7 +2936,7 @@ describe("TaskCardView actions", () => {
      // A phone puts it in the action bar, at Stop's touch size.
      const phone = await render(cardElement(card, { onRead, compact: true }));
      const bar = phone.root.find((node) => node.props.testID === "task-card-actions");
@@ -4116,7 +4118,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(byLabel(bar, "标为已读").props.style)).toMatchObject({ flexGrow: 0 });
      expect(flat(byLabel(bar, "标为已读").props.style)).toMatchObject({ minHeight: 32, borderRadius: 7 });
    });
-@@ -2955,7 +2955,7 @@ describe("TaskCardView actions", () => {
+@@ -2956,7 +2956,7 @@ describe("TaskCardView actions", () => {
      // The parent's menu leads "stop only this" with the same icon.
      await act(async () => byLabel(tree.root, "停止选项").props.onPress());
      const [only] = tree.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
@@ -4125,7 +4127,7 @@ index 320e0b5c..979a896b 100644
      expect(icons(only!)).toEqual(["Power"]);
      await act(async () => tree.unmount());
      renderer = null;
-@@ -2989,10 +2989,10 @@ describe("TaskCardView actions", () => {
+@@ -2990,10 +2990,10 @@ describe("TaskCardView actions", () => {
      const card = sample("sample-running");
      const tree = await render(cardElement(card, { onStop }));
      await act(async () => byLabel(tree.root, "停止选项").props.onPress());
@@ -4138,7 +4140,7 @@ index 320e0b5c..979a896b 100644
          .props.onPress(),
      );
      expect(onStop).toHaveBeenCalledWith(card, { withChildren: true });
-@@ -3118,7 +3118,7 @@ describe("TaskCardView actions", () => {
+@@ -3119,7 +3119,7 @@ describe("TaskCardView actions", () => {
        parent: { id: "parent", title: "Parent", missing: false, archived: false } };
      const onRead = vi.fn();
      const tree = await render(cardElement(card, { compact: true, onRead, onOpen: vi.fn() }));
@@ -4147,7 +4149,7 @@ index 320e0b5c..979a896b 100644
      act(() => hostByTestId(tree.root, "task-card-read").props.onPress());
      expect(onRead).toHaveBeenCalledWith(card);
    });
-@@ -3165,7 +3165,7 @@ describe("TaskCardView actions", () => {
+@@ -3166,7 +3166,7 @@ describe("TaskCardView actions", () => {
      byLabel(tree.root, "mac studio run check 运行中").props.onPress();
      expect(onReveal).toHaveBeenCalledWith("sub-1", base.id, undefined, base.id);
      expect(onOpen).not.toHaveBeenCalled();
@@ -4156,7 +4158,7 @@ index 320e0b5c..979a896b 100644
      expect(onOpen).toHaveBeenCalledWith(base.id);
    });
  
-@@ -3208,12 +3208,12 @@ describe("TaskCardView actions", () => {
+@@ -3209,12 +3209,12 @@ describe("TaskCardView actions", () => {
      expect(onSelect).toHaveBeenCalledWith(card);
      expect(onOpen).not.toHaveBeenCalled();
      // A subagent has no tab of its own, so its Open would be its parent's: Open parent alone.
@@ -4172,7 +4174,7 @@ index 320e0b5c..979a896b 100644
      await act(async () => tree.update(cardElement(card, { onOpen, onSelect, onDetails, onStop })));
      expect(texts(hostByTestId(tree.root, "task-card-meta-parent"))).toEqual([base.title]);
      // Its id is a tool call's: the menu copies no session ID.
-@@ -3222,7 +3222,7 @@ describe("TaskCardView actions", () => {
+@@ -3223,7 +3223,7 @@ describe("TaskCardView actions", () => {
      const items = cardMenuSections(card, cardStrings("zh"), { copy: () => {}, open: () => {}, openParent: () => {}, revealParent: () => {}, children: 0 })[0]!.items;
      expect(items.map((item) => item.icon)).toEqual(["ArrowUpRight", "CornerLeftUp", "LocateFixed"]);
      const open = items.map((item) => item.label);
@@ -4181,7 +4183,7 @@ index 320e0b5c..979a896b 100644
    });
  
    it("offers host focus only for an openable online remote main task", () => {
-@@ -3249,7 +3249,7 @@ describe("TaskCardView actions", () => {
+@@ -3250,7 +3250,7 @@ describe("TaskCardView actions", () => {
      const sections = cardMenuSections(card, cardStrings("zh"), { copy() {}, stop, children: 2, childrenOnly: true });
      const items = sections.find((section) => section.key === "actions")!.items;
      expect(items).toHaveLength(1);
@@ -4190,7 +4192,7 @@ index 320e0b5c..979a896b 100644
      expect(items[0]!.submenu).toBeUndefined();
      items[0]!.onSelect?.();
      expect(stop).toHaveBeenCalledWith(true);
-@@ -3261,22 +3261,24 @@ describe("TaskCardView actions", () => {
+@@ -3262,22 +3262,24 @@ describe("TaskCardView actions", () => {
      const sections = cardMenuSections(card, cardStrings("zh"), {
        copy: () => {},
        children: 0,
@@ -4224,7 +4226,7 @@ index 320e0b5c..979a896b 100644
      // Without the board's filters (a static preview), no Filter group.
      expect(cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0 }).some((section) => section.key === "filter")).toBe(false);
    });
-@@ -3430,7 +3432,7 @@ describe("TaskCardView actions", () => {
+@@ -3431,7 +3433,7 @@ describe("TaskCardView actions", () => {
      ]);
      expect(hostByTestId(groups[0]!, "status-running")).toBeDefined();
      expect(hostByTestId(groups[1]!, "status-done")).toBeDefined();
@@ -4233,7 +4235,7 @@ index 320e0b5c..979a896b 100644
    });
  });
  
-@@ -3987,7 +3989,7 @@ describe("TaskDetailCards", () => {
+@@ -3988,7 +3990,7 @@ describe("TaskDetailCards", () => {
      const onOpen = vi.fn();
      const tree = await render(details(sample("sample-running"), { onOpen, sessionTokens: { total: 15_322_587, cached: 14_943_278 } }));
      const header = hostByTestId(tree.root, "detail-header");
@@ -4242,7 +4244,7 @@ index 320e0b5c..979a896b 100644
      // The turn's block: its clock, the session's tokens so far and the context ring (86% is past the warning line).
      const turn = hostByTestId(tree.root, "detail-turn");
      expect(texts(turn)).toEqual(["本轮计时", "12:30", "上一轮 18m", "累计 token", "15.3M", "缓存占 98%", "上下文", "86%", "172k / 200k"]);
-@@ -4146,7 +4148,7 @@ describe("TaskDetailCards", () => {
+@@ -4147,7 +4149,7 @@ describe("TaskDetailCards", () => {
      await act(async () => tree.update(details(inferred({}), { onJump, unarchive })));
      expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联", "取消归档"]);
      expect(icons(hostByTestId(tree.root, "detail-parent-tag"))).toEqual(["Archive"]);
@@ -4251,7 +4253,7 @@ index 320e0b5c..979a896b 100644
      await act(async () => tree.update(details(inferred({ missing: false, archived: false }), { onJump, unarchive })));
      expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联"]);
      expect(icons(hostByTestId(tree.root, "detail-parent-tag"))).toEqual(["Info"]);
-@@ -4155,14 +4157,14 @@ describe("TaskDetailCards", () => {
+@@ -4156,14 +4158,14 @@ describe("TaskDetailCards", () => {
      await act(async () => tree.update(details(inferred({ archived: false }), { onJump, onOpen: vi.fn(), unarchive })));
      expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联", "不在看板上"]);
      await act(async () => tree.update(details(inferred({ title: null, archived: null }), { onJump, unarchive }, "en")));
@@ -4269,7 +4271,7 @@ index 320e0b5c..979a896b 100644
        await act(async () => web.update(details(inferred({ missing: false, archived: false }), { onJump }, "en")));
        expect(hostByTestId(web.root, "detail-parent-tag").props.dataSet?.bctip).toContain("Parent is not currently archived");
      } finally {
-@@ -5129,7 +5131,7 @@ describe("TaskDetailCards", () => {
+@@ -5200,7 +5202,7 @@ describe("TaskDetailCards", () => {
      const bar = (card: TaskCard, more: Record<string, unknown> = {}) =>
        React.createElement(DetailActionBar, { card, theme: LIGHT, language: "zh", strings, onOpen: vi.fn(), ...more });
      const running = await render(bar(sample("sample-running"), { stop: { phase: "idle", onPress: vi.fn() } }));
@@ -4278,7 +4280,7 @@ index 320e0b5c..979a896b 100644
      // Open uses the theme's accent outline, while the surface stays unchanged.
      const look = taskTokens(LIGHT).card;
      expect(flat(hostByTestId(running.root, "detail-bar-open").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: look.primaryBorder, borderWidth: 0.5 });
-@@ -5139,7 +5141,7 @@ describe("TaskDetailCards", () => {
+@@ -5210,7 +5212,7 @@ describe("TaskDetailCards", () => {
      const asking = await render(bar(card, { onPermission: vi.fn(), permissionButtons: permissionButtons(card.permission!, "zh") }));
      const labels = asking.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel);
      // Deny, then allow, then the tab shrunk to a square at the right.
@@ -4287,7 +4289,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(byLabel(asking.root, "允许").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: look.primaryBorder });
      expect(flat(byLabel(asking.root, "拒绝").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: taskTokens(LIGHT).danger });
      await act(async () => asking.unmount());
-@@ -5176,14 +5178,14 @@ describe("TaskDetailCards", () => {
+@@ -5247,14 +5249,14 @@ describe("TaskDetailCards", () => {
      // A done task: Archive as wide as its label, then Open taking the rest.
      const archive = { pending: vi.fn(() => false), press: vi.fn() };
      const done = await render(bar(sample("sample-done"), { archive }));
@@ -4304,7 +4306,7 @@ index 320e0b5c..979a896b 100644
      const columns = done.root.findAll((node) => typeof node.type === "string" && ["detail-bar-unread", "detail-bar-archive", "detail-bar-open"].includes(node.props.testID));
      expect(columns.map((node) => node.props.testID)).toEqual(["detail-bar-unread", "detail-bar-archive", "detail-bar-open"]);
      expect(hostByTestId(done.root, "detail-bar-unread").findAll((node) => typeof node.type === "string" && node.props.testID === "unread-icon")).toHaveLength(1);
-@@ -5194,7 +5196,7 @@ describe("TaskDetailCards", () => {
+@@ -5265,7 +5267,7 @@ describe("TaskDetailCards", () => {
    it.each(["zh", "en"] as const)("names children-only stops consistently in the details and phone bar in %s", async (language) => {
      const card = { ...sample("sample-running"), stoppable: false, waitingOnSubtasks: true };
      const onPress = vi.fn();
@@ -4313,7 +4315,7 @@ index 320e0b5c..979a896b 100644
      for (const surface of ["header", "bar"] as const) {
        const element = (phase: StopPhase) => surface === "header"
          ? details(card, { stop: { phase, onPress } }, language)
-@@ -5279,9 +5281,9 @@ describe("TaskDetailCards", () => {
+@@ -5350,9 +5352,9 @@ describe("TaskDetailCards", () => {
    it("leads the desktop header's actions with Open and ends the touch header's with it", async () => {
      const more = { onOpen: vi.fn(), stop: { phase: "idle", onPress: vi.fn() } };
      const desk = await render(details(sample("sample-running"), more));
@@ -4325,7 +4327,7 @@ index 320e0b5c..979a896b 100644
    });
  
    it("offers the card's Mark read in the details header and the phone's bar", async () => {
-@@ -5289,7 +5291,7 @@ describe("TaskDetailCards", () => {
+@@ -5360,7 +5362,7 @@ describe("TaskDetailCards", () => {
      const unread: TaskCard = { ...sample("sample-unread"), readable: true, openTab: false };
      const markRead = { pending: vi.fn(() => false), press: vi.fn() };
      const desk = await render(details(unread, { onOpen: vi.fn(), markRead }));
@@ -4334,7 +4336,7 @@ index 320e0b5c..979a896b 100644
      expect(icons(hostByTestId(desk.root, "detail-read"))).toEqual(["CheckCheck"]);
      // The unread green, as on the card; a failed card's stays plain.
      expect(flat(hostByTestId(desk.root, "detail-read").props.style)).toMatchObject({ borderColor: tokens.card.readBorder });
-@@ -5297,7 +5299,7 @@ describe("TaskDetailCards", () => {
+@@ -5368,7 +5370,7 @@ describe("TaskDetailCards", () => {
      expect(markRead.press).toHaveBeenCalledWith(unread);
      const failed: TaskCard = { ...unread, status: "failed" };
      await act(async () => desk.update(details(failed, { onOpen: vi.fn(), markRead, touch: true })));
@@ -4343,7 +4345,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(hostByTestId(desk.root, "detail-read").props.style)).toMatchObject({ borderColor: tokens.card.buttonBorder });
      // Not readable, or nothing to mark it with: no button.
      await act(async () => desk.update(details({ ...unread, readable: false }, { onOpen: vi.fn(), markRead })));
-@@ -5307,7 +5309,7 @@ describe("TaskDetailCards", () => {
+@@ -5378,7 +5380,7 @@ describe("TaskDetailCards", () => {
      const bar = (card: TaskCard, more: Record<string, unknown> = {}) =>
        React.createElement(DetailActionBar, { card, theme: LIGHT, language: "zh", strings: BOARD_STRINGS.zh.sidebar, onOpen: vi.fn(), markRead, ...more });
      const phone = await render(bar(unread));
@@ -4352,7 +4354,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(hostByTestId(phone.root, "detail-bar-read").props.style)).toMatchObject({ flexGrow: 0, borderColor: tokens.card.readBorder });
      // Working: the same label, dimmed, a spinner where the icon was, no second press.
      markRead.pending.mockReturnValue(true);
-@@ -5322,16 +5324,16 @@ describe("TaskDetailCards", () => {
+@@ -5393,16 +5395,16 @@ describe("TaskDetailCards", () => {
      const child: TaskCard = { ...sample("sample-child-1"), openTab: false };
      const parentId = child.parent!.id;
      const desk = await render(details(child, { onOpen }));
@@ -4372,7 +4374,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(hostByTestId(desk.root, "detail-open-parent").props.style)).toMatchObject({ flexGrow: 1 });
      // Its parent archived, it has nothing to open.
      await act(async () => desk.update(details({ ...subagent, parent: { ...child.parent!, archived: true } }, { onOpen })));
-@@ -5339,11 +5341,11 @@ describe("TaskDetailCards", () => {
+@@ -5410,11 +5412,11 @@ describe("TaskDetailCards", () => {
      // An archived parent's tab would not stay: no Open parent, as on the card.
      const archivedParent: TaskCard = { ...child, parent: { ...child.parent!, archived: true } };
      await act(async () => desk.update(details(archivedParent, { onOpen })));
@@ -4386,7 +4388,7 @@ index 320e0b5c..979a896b 100644
      expect(flat(hostByTestId(bar.root, "detail-bar-open-parent").props.style)).toMatchObject({ borderColor: taskTokens(LIGHT).card.primaryBorder });
      await act(async () => hostByTestId(bar.root, "detail-bar-open-parent").props.onPress());
      expect(onOpen).toHaveBeenLastCalledWith(parentId);
-@@ -5461,7 +5463,7 @@ describe("TaskDetailCards", () => {
+@@ -5532,7 +5534,7 @@ describe("TaskDetailCards", () => {
    it("shows hints and hover feedback on the detail chips", async () => {
      const card = { ...sample("sample-input"), labels: [{ name: "linear", color: null }] };
      const tree = await render(details(card));
@@ -4395,7 +4397,7 @@ index 320e0b5c..979a896b 100644
        const chip = hostByTestId(tree.root, id);
        expect(tree.root.findAll((node) => node.props.testID === id && node.props.tip === tip)).toHaveLength(1);
        const background = flat(chip.props.style).backgroundColor;
-@@ -5536,7 +5538,7 @@ describe("overlays in the board's menu chrome", () => {
+@@ -5607,7 +5609,7 @@ describe("overlays in the board's menu chrome", () => {
        // The menu panel's edge is its own half-point colour (`menuChrome().edge`).
        expect(flat(panel.props.style)).toMatchObject({ ...chromeOf(theme), borderColor: menuChrome(theme).edge });
        const rows = menu.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
@@ -4404,7 +4406,7 @@ index 320e0b5c..979a896b 100644
        for (const row of rows) expect(flat(row.props.style)).toMatchObject({ height: 30, borderRadius: 6, marginHorizontal: 4 });
        // Leading marks: Stop's Power; the parent and child task hierarchy.
        expect(icons(rows[0]!)).toEqual(["Power"]);
-@@ -5558,7 +5560,7 @@ describe("overlays in the board's menu chrome", () => {
+@@ -5629,7 +5631,7 @@ describe("overlays in the board's menu chrome", () => {
      await act(async () => byLabel(tree.root, "归档选项").props.onPress());
      const menu = hostByTestId(tree.root, "task-card-archive-split-menu");
      const rows = menu.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
@@ -4413,7 +4415,7 @@ index 320e0b5c..979a896b 100644
      await act(async () => rows[1]!.props.onPress());
      expect(onArchive).toHaveBeenLastCalledWith(card.id, "tree");
    });
-@@ -5885,8 +5887,8 @@ describe("formatters", () => {
+@@ -5956,8 +5958,8 @@ describe("formatters", () => {
  
    it("summarises subtasks", () => {
      const children = sample("sample-running").children;
@@ -4424,7 +4426,7 @@ index 320e0b5c..979a896b 100644
    });
  
    it("derives the prototype's tokens from the host colours", () => {
-@@ -6003,16 +6005,16 @@ describe("responsive task actions", () => {
+@@ -6074,16 +6076,16 @@ describe("responsive task actions", () => {
          label.props.onLayout({ nativeEvent: { layout: { width: texts(label).join("").includes("父") ? 120 : 50 } } });
        }
      });
@@ -4447,7 +4449,7 @@ index 320e0b5c..979a896b 100644
      expect(texts(byLabel(tree.root, "停止"))).toEqual(["停止"]);
    });
  
-@@ -6064,10 +6066,10 @@ describe("TaskCardView long-press menu", () => {
+@@ -6135,10 +6137,10 @@ describe("TaskCardView long-press menu", () => {
      expect(onSelect).not.toHaveBeenCalled();
      expect(onDetails).not.toHaveBeenCalled();
      expect(rows(tree.root).map((row) => row.props.accessibilityLabel)).toEqual([
@@ -4460,7 +4462,7 @@ index 320e0b5c..979a896b 100644
      expect(onStop).toHaveBeenCalledWith(card, { withChildren: true, dialog: true });
      expect(tree.root.findAll((node) => typeof node.type === "string" && node.props.testID === "task-card-menu")).toHaveLength(0);
    });
-@@ -6077,7 +6079,7 @@ describe("TaskCardView long-press menu", () => {
+@@ -6148,7 +6150,7 @@ describe("TaskCardView long-press menu", () => {
      const tree = await render(cardElement(sample("sample-running"), { compact }));
      const open = () => hostByTestId(tree.root, "task-card-sample-running").props.onLongPress({ nativeEvent: { pageX: 140, pageY: 280 } });
      await act(async () => open());
@@ -4470,7 +4472,7 @@ index 320e0b5c..979a896b 100644
      await act(async () => open());
      await act(async () => {
 diff --git a/test/unit/tasks-chunk-schedule.test.ts b/test/unit/tasks-chunk-schedule.test.ts
-index d482244e..e7ac707c 100644
+index d482244eb5f31a9054b45c9e3f6dbc6c273750b4..f4282878a3949c517385bda690a48c5103475baa 100644
 --- a/test/unit/tasks-chunk-schedule.test.ts
 +++ b/test/unit/tasks-chunk-schedule.test.ts
 @@ -164,7 +164,7 @@ describe("Tasks chunk timing, components", () => {
@@ -4482,7 +4484,7 @@ index d482244e..e7ac707c 100644
      expect(row.props.icon).toBe("SquareKanban");
    });
  
-@@ -205,7 +205,7 @@ describe("Tasks chunk timing, components", () => {
+@@ -205,14 +205,35 @@ describe("Tasks chunk timing, components", () => {
        tree = TestRenderer.create(React.createElement(TasksSidebarEntry, sidebarProps()));
      });
      expect(ChunkRow).toHaveBeenCalled();
@@ -4491,7 +4493,36 @@ index d482244e..e7ac707c 100644
      expect(source.requestChunkLater).not.toHaveBeenCalled();
    });
  });
-@@ -227,7 +227,7 @@ it("switches between one native Tasks action and the existing device binding wit
+ 
++it.each(["paseo-workspace:example", "paseo-chief"])("keeps the board command but leaves the shortcut to %s", async (name) => {
++  vi.stubGlobal("__rnMockOS", "web");
++  vi.stubGlobal("window", Object.assign(new EventTarget(), { parent: {}, name }));
++  const { value, commands } = plugin(true);
++  const addAction = vi.fn();
++  const addKeybinding = vi.fn();
++  const cleanup = contributeTasks({ ...value, addAction, addKeybinding } as never);
++  try {
++    await flush();
++    expect(addAction).not.toHaveBeenCalled();
++    expect(addKeybinding).not.toHaveBeenCalled();
++    expect(commands).toHaveLength(1);
++    commands[0]!.onSelect(value);
++    expect(value.openScreen).toHaveBeenCalledWith({ screenId: "tasks", params: expect.any(Object) });
++  } finally {
++    cleanup();
++    vi.unstubAllGlobals();
++  }
++});
++
+ it("switches between one native Tasks action and the existing device binding without duplicates", async () => {
+   vi.stubGlobal("__rnMockOS", "web");
+-  vi.stubGlobal("window", new EventTarget());
++  const target = new EventTarget();
++  vi.stubGlobal("window", Object.assign(target, { parent: target, name: "" }));
+   const { deviceTasksStore } = await import("../../client/tasks/device-preferences");
+   const store = deviceTasksStore();
+   const { deviceBoardPreferences } = await import("../../client/tasks/device-store");
+@@ -227,7 +248,7 @@ it("switches between one native Tasks action and the existing device binding wit
    const cleanup = contributeTasks(client as never);
    try {
      await flush();
@@ -4500,7 +4531,7 @@ index d482244e..e7ac707c 100644
      expect(hooks.get("command")).toMatchObject({ id: "open-tasks", action: "tasks.open" });
      expect(hooks.get("command")).not.toHaveProperty("onSelect");
      const openScreen = vi.fn();
-@@ -242,8 +242,8 @@ it("switches between one native Tasks action and the existing device binding wit
+@@ -242,8 +263,8 @@ it("switches between one native Tasks action and the existing device binding wit
        expect([...hooks.keys()]).toEqual(["command"]);
        expect(hooks.get("command")!.onSelect).toBeTypeOf("function");
      }
@@ -4512,7 +4543,7 @@ index d482244e..e7ac707c 100644
      expect(hooks.size).toBe(0);
      setTasksEnabled(true);
 diff --git a/test/unit/tasks-data.test.ts b/test/unit/tasks-data.test.ts
-index 3a89cd72..c4e67455 100644
+index 3a89cd729c7e0a64b5da6d92cb0bea30e7af92c6..c4e674552837c09dace691e127f0e9202f530a54 100644
 --- a/test/unit/tasks-data.test.ts
 +++ b/test/unit/tasks-data.test.ts
 @@ -4698,7 +4698,10 @@ describe("Tasks data store", () => {
@@ -4561,7 +4592,7 @@ index 3a89cd72..c4e67455 100644
            { name: "infra", color: "#6cae96" },
            { name: "unlisted", color: fallbackLabelColor("unlisted") },
 diff --git a/test/unit/tasks-filter-scrollbar.test.tsx b/test/unit/tasks-filter-scrollbar.test.tsx
-index 48c74c4d..1d542131 100644
+index 48c74c4d9dca812e0241f1760a75cc5e59508550..1d542131d928bf1f2acea2b3614ee98aa41b938b 100644
 --- a/test/unit/tasks-filter-scrollbar.test.tsx
 +++ b/test/unit/tasks-filter-scrollbar.test.tsx
 @@ -310,8 +310,8 @@ describe("project filter", () => {
@@ -4576,7 +4607,7 @@ index 48c74c4d..1d542131 100644
      const input = find("filter-sheet-project-header").find((node) => typeof node.type === "string" && node.props.accessibilityLabel === BOARD_STRINGS.zh.sheetSearch);
      act(() => input.props.onChangeText("payments"));
 diff --git a/test/unit/tasks-open-shortcut.test.ts b/test/unit/tasks-open-shortcut.test.ts
-index 3ec234d7..f4a7bbc0 100644
+index 3ec234d7cfe05271be0c5cd7ef930db7f1280660..f4a7bbc00254e95b45bdcd812d93259d25f58a66 100644
 --- a/test/unit/tasks-open-shortcut.test.ts
 +++ b/test/unit/tasks-open-shortcut.test.ts
 @@ -13,7 +13,7 @@ let listeners: Set<(event: KeyboardEvent) => void>;
@@ -4600,7 +4631,7 @@ index 3ec234d7..f4a7bbc0 100644
    it.each(["", "KeyY", "Shift+KeyY", "Mod+Mod+KeyY", "Mod+KeyUnknown", 4, {}])("rejects invalid stored shortcuts: %s", (value) => {
      expect(validTasksShortcut(value)).toBe(false);
 diff --git a/test/unit/tasks-prefetch.test.ts b/test/unit/tasks-prefetch.test.ts
-index 89499ecf..3ba3e980 100644
+index 89499ecf3ca8343a48831ae5f606200258ad5175..3ba3e980605d0677f239b6a0be0fabf7ad98d227 100644
 --- a/test/unit/tasks-prefetch.test.ts
 +++ b/test/unit/tasks-prefetch.test.ts
 @@ -243,7 +243,7 @@ describe("Tasks board prefetch", () => {
@@ -4622,7 +4653,7 @@ index 89499ecf..3ba3e980 100644
      await closeBoard();
      await advance(BOARD_LINGER_MS - 1);
 diff --git a/test/unit/tasks-rename.test.tsx b/test/unit/tasks-rename.test.tsx
-index 14cd333a..4caa167e 100644
+index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4db5b6027b 100644
 --- a/test/unit/tasks-rename.test.tsx
 +++ b/test/unit/tasks-rename.test.tsx
 @@ -436,7 +436,7 @@ describe("task card rename entry", () => {
@@ -4662,7 +4693,7 @@ index 14cd333a..4caa167e 100644
            ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(20, 40, width, height) }
            : null,
 diff --git a/test/unit/tasks-search-coverage.test.tsx b/test/unit/tasks-search-coverage.test.tsx
-index 94bba014..70be4f90 100644
+index 94bba014e897c279b84b9f367b4adaba51e6edd9..70be4f9072a717b171d1795467855c083e313a22 100644
 --- a/test/unit/tasks-search-coverage.test.tsx
 +++ b/test/unit/tasks-search-coverage.test.tsx
 @@ -56,7 +56,7 @@ it("folds the loaded count into the field as a bare badge and leaves notices out
@@ -4687,7 +4718,7 @@ index 94bba014..70be4f90 100644
    expect(button.props.hitSlop).toEqual({ top: 6, bottom: 6, left: 6, right: 6 });
    expect(button.props.style.minHeight).toBe(32);
 diff --git a/test/unit/tasks-server.test.ts b/test/unit/tasks-server.test.ts
-index f8d96385..2eb067d4 100644
+index f8d963854fa17b54f06b8e716b29ed47c2dc2ef6..2eb067d431f15ba93893816a9a1c2c6803927bd7 100644
 --- a/test/unit/tasks-server.test.ts
 +++ b/test/unit/tasks-server.test.ts
 @@ -1,7 +1,7 @@
@@ -5090,7 +5121,7 @@ index f8d96385..2eb067d4 100644
      expect(clearAgentAttention).toHaveBeenCalledWith(["agent-a", "agent-b"]);
      expect(close).toHaveBeenCalledTimes(1);
 diff --git a/test/unit/tasks-settings-page.test.ts b/test/unit/tasks-settings-page.test.ts
-index 1fbc6c38..ad75fce3 100644
+index 1fbc6c38545e679dbc79df5224f463e3d378fd40..ad75fce36e1eea5be36c4fcbd3ff23a603f01eb3 100644
 --- a/test/unit/tasks-settings-page.test.ts
 +++ b/test/unit/tasks-settings-page.test.ts
 @@ -181,14 +181,14 @@ it("records, cancels, clears and restores the device shortcut without saving hos
@@ -5139,7 +5170,7 @@ index 1fbc6c38..ad75fce3 100644
      expect(preview.findAll((node) => typeof node.type === "string" && node.props.testID === "hidden-tasks-count")).toHaveLength(count === "none" ? 0 : 1);
    });
 diff --git a/test/unit/tasks-sidebar-model.test.ts b/test/unit/tasks-sidebar-model.test.ts
-index a647c787..1f23d213 100644
+index a647c78701318ce6e716869099a0400f8478556b..1f23d2132fe7f34afd09e3a34e231343d0409c34 100644
 --- a/test/unit/tasks-sidebar-model.test.ts
 +++ b/test/unit/tasks-sidebar-model.test.ts
 @@ -15,6 +15,7 @@ import {
@@ -5175,7 +5206,7 @@ index a647c787..1f23d213 100644
  
  describe("sidebar selection", () => {
 diff --git a/test/unit/tasks-sidebar-tips.test.tsx b/test/unit/tasks-sidebar-tips.test.tsx
-index c764a03b..5be6b5c3 100644
+index c764a03bdfd381b7c904e1d3f85557cd8c55dd90..5be6b5c3ee0034f32feda8e3773432fb8106025f 100644
 --- a/test/unit/tasks-sidebar-tips.test.tsx
 +++ b/test/unit/tasks-sidebar-tips.test.tsx
 @@ -184,6 +184,92 @@ describe("sidebar action tips", () => {
@@ -5312,7 +5343,7 @@ index c764a03b..5be6b5c3 100644
      expect(tip(filter)).toBe("Claude");
      const controlHover = detailColors(taskTokens(THEME)).rowHover;
 diff --git a/test/unit/tasks-stop-control.test.tsx b/test/unit/tasks-stop-control.test.tsx
-index 244bd6e5..efe61029 100644
+index 244bd6e5302c75f54cd9a7447f3fc8a7b538d9f1..efe610294b1cb8ffc5c627752431701cfc65107e 100644
 --- a/test/unit/tasks-stop-control.test.tsx
 +++ b/test/unit/tasks-stop-control.test.tsx
 @@ -187,7 +187,7 @@ describe("split Stop button", () => {

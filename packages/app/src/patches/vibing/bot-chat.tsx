@@ -4,12 +4,7 @@ import { queryClient } from "@/data/query-client";
 import { useIsFocused } from "expo-router";
 import { withUnistyles } from "react-native-unistyles";
 import { AgentConversationPanel } from "@/panels/agent-panel";
-import {
-  PaneProvider,
-  PaneFocusProvider,
-  createPaneFocusContextValue,
-  type PaneContextValue,
-} from "@/panels/pane-context";
+import type { PaneContextValue } from "@/panels/pane-context";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useSessionStore } from "@/stores/session-store";
@@ -29,6 +24,7 @@ import { BotWorkspaceBridge } from "./bot-workspace";
 import { BotChatForkProvider } from "./bot-chat-fork";
 import {
   BotChatPanelLayer,
+  BotChatPaneProviders,
   useBotChatPanelStack,
   type BotChatPanelEntry,
   type BotChatPanelPane,
@@ -39,10 +35,7 @@ import type { NativeBotChatProps } from "./bot-chat-types";
 import { botChatDraftId } from "./bot-chat-scope";
 import { useEmbeddedHostActive } from "./host-visibility";
 import { EmbeddedTasksSidebarBotChat } from "./tasks-sidebar-bot-chat";
-import { SheetPaneHostProvider, type SheetPaneHost } from "@/screens/workspace/sheet-pane/host";
-import { buildWorkspacePaneContentModel } from "@/screens/workspace/workspace-pane-content";
-import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
-import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { parseWorkspaceRef, workspaceRef } from "@/workspace/ref";
 
 const spinnerColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
@@ -76,33 +69,6 @@ export function NativeBotChat(props: NativeBotChatProps) {
   );
 }
 
-function BotChatPaneEnvironment({
-  pane,
-  active,
-  panelOpen,
-  children,
-}: {
-  pane: PaneContextValue;
-  active: boolean;
-  panelOpen: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <DiffDocumentWorkspaceCacheProvider>
-      <PaneProvider value={pane}>
-        <PaneFocusProvider
-          value={createPaneFocusContextValue({
-            isWorkspaceFocused: active,
-            isPaneFocused: active && !panelOpen,
-          })}
-        >
-          {children}
-        </PaneFocusProvider>
-      </PaneProvider>
-    </DiffDocumentWorkspaceCacheProvider>
-  );
-}
-
 function NativeBotChatContent(props: NativeBotChatProps) {
   const { serverId, agentId, botId, onSelectChat } = props;
   const focused = useIsFocused();
@@ -115,7 +81,11 @@ function NativeBotChatContent(props: NativeBotChatProps) {
       (session?.agents.get(agentId) ?? session?.agentDetails.get(agentId))?.workspaceId ?? null
     );
   });
-  const workspaceId = props.workspaceId || cachedWorkspaceId || "";
+  const workspace = parseWorkspaceRef({
+    serverId,
+    workspaceId: props.workspaceId || cachedWorkspaceId,
+  });
+  const workspaceId = workspace?.workspaceId ?? "";
   const cachedCwd = useSessionStore((state) => {
     if (!agentId) return "";
     const session = state.sessions[serverId];
@@ -176,11 +146,12 @@ function NativeBotChatContent(props: NativeBotChatProps) {
     return registerEmbeddedTargetOpener({ serverId, agentId, open: openTarget });
   }, [active, agentId, openTarget, serverId]);
   const { pane, panelPanes } = useMemo(() => {
+    if (!workspace) return { pane: null, panelPanes: [] };
     const openTab: PaneContextValue["openTab"] = (target) => {
-      if (!openTarget(target)) navigateToWorkspace({ serverId, workspaceId, target });
+      if (!openTarget(target)) navigateToWorkspace({ ...workspace, target });
     };
     const shared = {
-      serverId,
+      workspace,
       host: "main" as const,
       openTab,
       openPreferredTarget: openTab,
@@ -191,10 +162,12 @@ function NativeBotChatContent(props: NativeBotChatProps) {
     };
     const panePanel = (entry: BotChatPanelEntry): BotChatPanelPane => ({
       ...shared,
-      workspaceId:
-        (entry.target.kind === "agent" && entry.target.agentId === panelAgentId
-          ? panelAgentWorkspaceId
-          : null) || workspaceId,
+      workspace:
+        entry.target.kind === "agent" &&
+        entry.target.agentId === panelAgentId &&
+        panelAgentWorkspaceId
+          ? workspaceRef(workspace.serverId, panelAgentWorkspaceId)
+          : workspace,
       tabId: `${owner}:${entry.id}`,
       target: entry.target,
       state: entry.state,
@@ -205,7 +178,6 @@ function NativeBotChatContent(props: NativeBotChatProps) {
     return {
       pane: {
         ...shared,
-        workspaceId,
         tabId: agentId ?? owner,
         target: agentId ? { kind: "agent", agentId } : { kind: "draft", draftId: owner },
         // A started draft becomes this bot's chat.
@@ -229,45 +201,18 @@ function NativeBotChatContent(props: NativeBotChatProps) {
     panelAgentId,
     panelAgentWorkspaceId,
     panels.retained,
-    serverId,
     setEntryState,
-    workspaceId,
+    workspace,
   ]);
-  const sheetPaneHost = useMemo<SheetPaneHost | null>(() => {
-    const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
-    if (!workspaceKey) return null;
-    return {
-      workspaceKey,
-      serverId,
-      workspaceId,
-      isWorkspaceFocused: active,
-      buildContent: (tab, closeCurrentTab) =>
-        buildWorkspacePaneContentModel({
-          tab,
-          normalizedServerId: serverId,
-          normalizedWorkspaceId: workspaceId,
-          host: "sheet",
-          onOpenTab: pane.openTab,
-          onOpenPreferredTarget: pane.openPreferredTarget,
-          onOpenTargetToSide: pane.openTargetToSide,
-          onCloseCurrentTab: closeCurrentTab,
-          onRetargetCurrentTab: pane.openTab,
-          onSetCurrentTabState: (state) =>
-            useWorkspaceLayoutStore.getState().setTabState(workspaceKey, tab.tabId, state),
-          onOpenWorkspaceFile: pane.openFileInWorkspace,
-          onOpenImportSheet: pane.openImportSheet,
-        }),
-    };
-  }, [active, pane, serverId, workspaceId]);
   const openForkDraft = useCallback(
     (draftId: string) => {
-      pane.openTab({ kind: "draft", draftId });
+      openTarget({ kind: "draft", draftId });
     },
-    [pane],
+    [openTarget],
   );
   const openFileLink = useCallback(
     (target: InlinePathTarget, disposition: OpenFileDisposition) => {
-      pane.openFileInWorkspace({
+      pane?.openFileInWorkspace({
         location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
         disposition,
       });
@@ -279,18 +224,16 @@ function NativeBotChatContent(props: NativeBotChatProps) {
       openDraft={openForkDraft}
       draftIdPrefix={botChatDraftId(botId, workspaceId)}
     >
-      <SheetPaneHostProvider value={sheetPaneHost}>
-        <BotChatPanelLayer
-          panes={panelPanes}
-          active={active}
-          onBack={closePanel}
-          testID="bots-native-chat"
-        >
-          {!agentId && <NativeBotChatDraft {...props} active={active && !panel} />}
-          {agentId && workspaceId && <AgentConversationPanel />}
-          {agentId && !workspaceId && <ThemedLoadingSpinner uniProps={spinnerColor} />}
-        </BotChatPanelLayer>
-      </SheetPaneHostProvider>
+      <BotChatPanelLayer
+        panes={panelPanes}
+        active={active}
+        onBack={closePanel}
+        testID="bots-native-chat"
+      >
+        {!agentId && <NativeBotChatDraft {...props} active={active && !panel} />}
+        {agentId && workspaceId && <AgentConversationPanel />}
+        {agentId && !workspaceId && <ThemedLoadingSpinner uniProps={spinnerColor} />}
+      </BotChatPanelLayer>
     </BotChatForkProvider>
   );
   return (
@@ -301,9 +244,15 @@ function NativeBotChatContent(props: NativeBotChatProps) {
       onOpenWorkspaceFile={openFileLink}
     >
       <RetainedPanelActivity active={active}>
-            <BotChatPaneEnvironment pane={pane} active={active} panelOpen={!!panel}>
-          {content}
-        </BotChatPaneEnvironment>
+        <DiffDocumentWorkspaceCacheProvider>
+          {pane ? (
+            <BotChatPaneProviders pane={pane} active={active} focused={active && !panel}>
+              {content}
+            </BotChatPaneProviders>
+          ) : (
+            content
+          )}
+        </DiffDocumentWorkspaceCacheProvider>
       </RetainedPanelActivity>
     </AssistantFileLinkResolverProvider>
   );

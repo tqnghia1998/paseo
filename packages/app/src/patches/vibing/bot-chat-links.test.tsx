@@ -207,7 +207,7 @@ it("syncs a child agent's timeline while it is open, even from another workspace
   render(<NativeBotChat {...props} />);
   openInWorkspace(child);
   expect(visibleTarget()).toBe(JSON.stringify(child));
-  expect(panelFor(child).workspaceId).toBe("other-workspace");
+  expect(panelFor(child).workspace.workspaceId).toBe("other-workspace");
   expect(fake.prepare).toHaveBeenCalledWith("host", "child");
   expect(fake.visible).toHaveBeenLastCalledWith(expect.any(String), ["child"]);
   fireEvent.click(screen.getByText("back from Child agent"));
