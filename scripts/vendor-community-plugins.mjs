@@ -68,6 +68,11 @@ for (const plugin of plugins) {
     execFileSync("git", ["-C", checkout, "checkout", "--detach", "-q", "FETCH_HEAD"]);
     if (plugin.patch)
       execFileSync("git", ["-C", checkout, "apply", path.join(root, "scripts", plugin.patch)]);
+    if (plugin.id === "paseo-bots")
+      await cp(
+        path.join(root, "packages/app/src/patches/vibing/embedded-confirm-dialog.ts"),
+        path.join(source, "client/embedded-confirm-dialog.ts"),
+      );
     const metadata = JSON.parse(await readFile(path.join(source, "package.json"), "utf8"));
     const hasDependencies = Object.keys(metadata.dependencies ?? {}).length > 0;
     if (hasDependencies && !plugin.bundleDependencies)

@@ -2493,10 +2493,16 @@ index 6a892d2..a5c77e4 100644
        mutedColor: theme?.foregroundMuted ?? "#a1a1aa",
        boxShadow: dark ? "0 4px 8px rgba(0, 0, 0, 0.20)" : "0 4px 16px rgba(0, 0, 0, 0.04)",
 diff --git a/client/web.ts b/client/web.ts
-index f353016..865fb1d 100644
+index f353016..2195c06 100644
 --- a/client/web.ts
 +++ b/client/web.ts
-@@ -80,6 +80,7 @@ interface DomCanvas {
+@@ -1,4 +1,5 @@
+ import { Platform } from "react-native";
++import { confirmInFrame, isFramedWebView } from "./embedded-confirm-dialog";
+ 
+ // Web-only DOM helpers for the composer and avatars: file picking, clipboard images, drag and
+ // drop, picture scaling, textarea measuring and focus. Pickers are no-ops off the web.
+@@ -80,6 +81,7 @@ interface DomCanvas {
    toDataURL(type: string, quality: number): string;
  }
  declare const document: {
@@ -2504,7 +2510,7 @@ index f353016..865fb1d 100644
    createElement(tag: "input"): DomInput;
    createElement(tag: "textarea"): DomTextArea;
    createElement(tag: "div"): DomDiv;
-@@ -95,6 +96,7 @@ declare const document: {
+@@ -95,6 +97,7 @@ declare const document: {
  };
  declare const window: { innerWidth: number; innerHeight: number; getComputedStyle(element: unknown): DomStyle; matchMedia?(query: string): { matches: boolean } };
  declare const localStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void } | undefined;
@@ -2512,7 +2518,7 @@ index f353016..865fb1d 100644
  declare class FileReader {
    result: string | null;
    onload: (() => void) | null;
-@@ -256,6 +258,24 @@ export interface FileHandle {
+@@ -256,6 +259,24 @@ export interface FileHandle {
  /** Native has no file picker available to plugins; web uses a hidden file input like Paseo's own composer. */
  export const canPickFiles = web;
  
@@ -2537,6 +2543,20 @@ index f353016..865fb1d 100644
  function readBase64(file: DomFile): Promise<string> {
    return new Promise((resolve, reject) => {
      const reader = new FileReader();
+@@ -687,11 +708,11 @@ export interface WebConfirmInput {
+   destructive: boolean;
+ }
+ 
+-/** Paseo's confirmDialog on the web: the Electron dialog on desktop, confirm() in a browser. False off the web. */
+ export async function confirmOnWeb(input: WebConfirmInput): Promise<boolean> {
+   if (!web) return false;
+-  (document.activeElement as { blur?: () => void } | null)?.blur?.();
+   const ask = webHost.paseoDesktop?.dialog?.ask;
++  if (typeof ask !== "function" && isFramedWebView()) return confirmInFrame(input);
++  (document.activeElement as { blur?: () => void } | null)?.blur?.();
+   if (typeof ask === "function") {
+     return ask(input.message, { title: input.title, okLabel: input.confirmLabel, cancelLabel: input.cancelLabel, kind: input.destructive ? "warning" : "info" });
+   }
 diff --git a/index.client.tsx b/index.client.tsx
 index 5f2972c..d4334f7 100644
 --- a/index.client.tsx

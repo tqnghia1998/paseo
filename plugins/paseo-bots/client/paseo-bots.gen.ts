@@ -4630,6 +4630,92 @@ import { Alert, Platform as Platform4 } from "react-native";
 
 // client/web.ts
 import { Platform as Platform3 } from "react-native";
+
+// client/embedded-confirm-dialog.ts
+var STYLE_ID = "paseo-embedded-confirm-style";
+var DIALOG_CLASS = "paseo-embedded-confirm";
+var styles = `
+  .paseo-embedded-confirm {
+    box-sizing: border-box;
+    width: min(420px, calc(100% - 32px));
+    padding: 20px;
+    border: 1px solid var(--colors-border, ButtonBorder);
+    border-radius: 12px;
+    background: var(--colors-surface2, Canvas);
+    color: var(--colors-foreground, CanvasText);
+    font: 14px/1.5 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+  }
+  .paseo-embedded-confirm::backdrop { background: rgb(0 0 0 / 45%); }
+  .paseo-embedded-confirm h2 { margin: 0; font-size: 16px; }
+  .paseo-embedded-confirm p { margin: 8px 0 16px; white-space: pre-wrap; }
+  .paseo-embedded-confirm form {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .paseo-embedded-confirm button {
+    border: 1px solid var(--colors-border, ButtonBorder);
+    border-radius: 8px;
+    padding: 5px 12px;
+    background: var(--colors-surface1, ButtonFace);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .paseo-embedded-confirm [data-destructive] {
+    color: var(--colors-statusDanger, currentColor);
+  }
+`;
+function isFramedWebView() {
+  return typeof window !== "undefined" && window.parent !== window;
+}
+async function confirmInFrame(input) {
+  if (!document.getElementById(STYLE_ID)) {
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = styles;
+    document.head.append(style);
+  }
+  const dialog = document.createElement("dialog");
+  dialog.className = DIALOG_CLASS;
+  const id = `paseo-embedded-confirm-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
+  const title = document.createElement("h2");
+  title.id = `${id}-title`;
+  title.textContent = input.title;
+  const message2 = document.createElement("p");
+  message2.id = `${id}-message`;
+  message2.textContent = input.message;
+  dialog.setAttribute("aria-labelledby", title.id);
+  dialog.setAttribute("aria-describedby", message2.id);
+  const form = document.createElement("form");
+  form.method = "dialog";
+  const cancel = document.createElement("button");
+  cancel.value = "cancel";
+  cancel.autofocus = true;
+  cancel.textContent = input.cancelLabel;
+  const submit = document.createElement("button");
+  submit.value = "confirm";
+  submit.textContent = input.confirmLabel;
+  submit.toggleAttribute("data-destructive", input.destructive === true);
+  form.append(cancel, submit);
+  dialog.append(title, message2, form);
+  const closed = new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), {
+      once: true
+    });
+  });
+  document.body.append(dialog);
+  try {
+    dialog.showModal();
+    return await closed;
+  } finally {
+    dialog.remove();
+  }
+}
+
+// client/web.ts
 var web = Platform3.OS === "web";
 function scrollWebListToEnd(list3, animated = false) {
   if (!web || !list3) return;
@@ -5097,8 +5183,9 @@ function ensureStyle(id, css) {
 var webHost = globalThis;
 async function confirmOnWeb(input) {
   if (!web) return false;
-  document.activeElement?.blur?.();
   const ask = webHost.paseoDesktop?.dialog?.ask;
+  if (typeof ask !== "function" && isFramedWebView()) return confirmInFrame(input);
+  document.activeElement?.blur?.();
   if (typeof ask === "function") {
     return ask(input.message, { title: input.title, okLabel: input.confirmLabel, cancelLabel: input.cancelLabel, kind: input.destructive ? "warning" : "info" });
   }
@@ -11351,25 +11438,25 @@ var ToolCallDetailsContent = memo3(function ToolCallDetailsContent2({ colors: co
   const resolvedMax = fillAvailableHeight ? void 0 : maxHeight ?? 300;
   const fullBleed = detail?.type === "edit" || detail?.type === "shell" || detail?.type === "write";
   const fill = fillAvailableHeight && ["shell", "edit", "write", "read", "sub_agent"].includes(detail?.type ?? "");
-  const styles2 = {
+  const styles3 = {
     mono: monoText(colors2),
     scrollArea: { borderWidth: 1, borderColor: colors2.border, borderRadius: 4, backgroundColor: colors2.surface2, ...resolvedMax !== void 0 ? { maxHeight: resolvedMax } : {}, ...fill ? { flex: 1, minHeight: 0 } : {} },
     maxHeight: resolvedMax,
     fill
   };
-  const sections = buildSections(t, colors2, toolName, detail, styles2);
-  if (errorText3) sections.push(/* @__PURE__ */ jsx13(ErrorSection, { colors: colors2, text: errorText3, styles: styles2 }, "error"));
+  const sections = buildSections(t, colors2, toolName, detail, styles3);
+  if (errorText3) sections.push(/* @__PURE__ */ jsx13(ErrorSection, { colors: colors2, text: errorText3, styles: styles3 }, "error"));
   if (sections.length === 0) {
     if (showLoadingSkeleton) return /* @__PURE__ */ jsx13(LoadingSkeleton, { colors: colors2 });
     return /* @__PURE__ */ jsx13(Text10, { style: { color: colors2.foregroundMuted, fontSize: ui(14), fontStyle: "italic" }, children: t("details.none") });
   }
   return /* @__PURE__ */ jsx13(View12, { style: { gap: fullBleed ? 8 : 16, padding: 0, ...fill ? { flex: 1, minHeight: 0 } : {} }, children: sections });
 });
-function CodeSurface({ colors: colors2, styles: styles2, children: children3 }) {
-  return /* @__PURE__ */ jsx13(View12, { style: { backgroundColor: colors2.surface1, overflow: "hidden", ...styles2.fill ? { flex: 1, minHeight: 0 } : {} }, children: /* @__PURE__ */ jsx13(
+function CodeSurface({ colors: colors2, styles: styles3, children: children3 }) {
+  return /* @__PURE__ */ jsx13(View12, { style: { backgroundColor: colors2.surface1, overflow: "hidden", ...styles3.fill ? { flex: 1, minHeight: 0 } : {} }, children: /* @__PURE__ */ jsx13(
     ScrollView4,
     {
-      style: styles2.maxHeight !== void 0 ? { maxHeight: styles2.maxHeight } : styles2.fill ? { flex: 1 } : void 0,
+      style: styles3.maxHeight !== void 0 ? { maxHeight: styles3.maxHeight } : styles3.fill ? { flex: 1 } : void 0,
       contentContainerStyle: { flexGrow: 1, paddingBottom: EXTRA_BOTTOM },
       nestedScrollEnabled: true,
       showsVerticalScrollIndicator: true,
@@ -11377,18 +11464,18 @@ function CodeSurface({ colors: colors2, styles: styles2, children: children3 }) 
     }
   ) });
 }
-function ScrollableText({ colors: colors2, text: text4, styles: styles2, startLine }) {
+function ScrollableText({ colors: colors2, text: text4, styles: styles3, startLine }) {
   const lines = useMemo6(() => startLine !== void 0 ? text4.replace(/\n$/, "").split("\n") : null, [text4, startLine]);
   const gutter = lines ? Math.max(2, String(startLine + lines.length - 1).length) * Math.ceil(code() * 0.62) + 12 : 0;
-  return /* @__PURE__ */ jsx13(ScrollView4, { style: styles2.scrollArea, contentContainerStyle: { padding: PAD }, nestedScrollEnabled: true, showsVerticalScrollIndicator: true, children: /* @__PURE__ */ jsx13(ScrollView4, { horizontal: true, nestedScrollEnabled: true, showsHorizontalScrollIndicator: true, children: lines ? /* @__PURE__ */ jsx13(View12, { children: lines.map((line, index) => /* @__PURE__ */ jsxs12(View12, { style: { flexDirection: "row", minHeight: CODE_LINE }, children: [
-    /* @__PURE__ */ jsx13(Text10, { ...MONO_PROPS, style: [styles2.mono, { width: gutter, color: colors2.foregroundMuted, opacity: 0.6, flexShrink: 0, ...isWeb2 ? { userSelect: "none" } : {} }], children: startLine + index }),
-    /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles2.mono, children: line })
-  ] }, index)) }) : /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles2.mono, children: text4 }) }) });
+  return /* @__PURE__ */ jsx13(ScrollView4, { style: styles3.scrollArea, contentContainerStyle: { padding: PAD }, nestedScrollEnabled: true, showsVerticalScrollIndicator: true, children: /* @__PURE__ */ jsx13(ScrollView4, { horizontal: true, nestedScrollEnabled: true, showsHorizontalScrollIndicator: true, children: lines ? /* @__PURE__ */ jsx13(View12, { children: lines.map((line, index) => /* @__PURE__ */ jsxs12(View12, { style: { flexDirection: "row", minHeight: CODE_LINE }, children: [
+    /* @__PURE__ */ jsx13(Text10, { ...MONO_PROPS, style: [styles3.mono, { width: gutter, color: colors2.foregroundMuted, opacity: 0.6, flexShrink: 0, ...isWeb2 ? { userSelect: "none" } : {} }], children: startLine + index }),
+    /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles3.mono, children: line })
+  ] }, index)) }) : /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles3.mono, children: text4 }) }) });
 }
-function PlainTextSection({ colors: colors2, text: text4, styles: styles2 }) {
-  return /* @__PURE__ */ jsx13(View12, { style: { gap: 8 }, children: /* @__PURE__ */ jsx13(ScrollView4, { style: { ...styles2.scrollArea, flex: void 0 }, contentContainerStyle: { padding: PAD }, nestedScrollEnabled: true, showsVerticalScrollIndicator: true, children: /* @__PURE__ */ jsx13(Text10, { selectable: true, style: { fontSize: ui(14), lineHeight: 22, color: colors2.foreground, ...isWeb2 ? { overflowWrap: "anywhere" } : {} }, children: text4 }) }) });
+function PlainTextSection({ colors: colors2, text: text4, styles: styles3 }) {
+  return /* @__PURE__ */ jsx13(View12, { style: { gap: 8 }, children: /* @__PURE__ */ jsx13(ScrollView4, { style: { ...styles3.scrollArea, flex: void 0 }, contentContainerStyle: { padding: PAD }, nestedScrollEnabled: true, showsVerticalScrollIndicator: true, children: /* @__PURE__ */ jsx13(Text10, { selectable: true, style: { fontSize: ui(14), lineHeight: 22, color: colors2.foreground, ...isWeb2 ? { overflowWrap: "anywhere" } : {} }, children: text4 }) }) });
 }
-function DiffView({ colors: colors2, lines, styles: styles2 }) {
+function DiffView({ colors: colors2, lines, styles: styles3 }) {
   const lineStyle = (line) => {
     switch (line.type) {
       case "add":
@@ -11405,14 +11492,14 @@ function DiffView({ colors: colors2, lines, styles: styles2 }) {
   return /* @__PURE__ */ jsx13(
     ScrollView4,
     {
-      style: styles2.maxHeight !== void 0 ? { maxHeight: styles2.maxHeight } : styles2.fill ? { flex: 1 } : void 0,
+      style: styles3.maxHeight !== void 0 ? { maxHeight: styles3.maxHeight } : styles3.fill ? { flex: 1 } : void 0,
       contentContainerStyle: { flexGrow: 1, paddingBottom: EXTRA_BOTTOM },
       nestedScrollEnabled: true,
       showsVerticalScrollIndicator: true,
       children: /* @__PURE__ */ jsx13(ScrollView4, { horizontal: true, nestedScrollEnabled: true, showsHorizontalScrollIndicator: true, contentContainerStyle: { flexDirection: "column", paddingRight: EXTRA_RIGHT }, children: /* @__PURE__ */ jsx13(View12, { style: { alignSelf: "flex-start", padding: PAD }, children: lines.map((line, index) => {
         const style = lineStyle(line);
         const highlight = line.type === "add" ? "rgba(46, 160, 67, 0.4)" : "rgba(248, 81, 73, 0.35)";
-        return /* @__PURE__ */ jsx13(View12, { style: [{ minWidth: "100%", paddingVertical: 4 }, style.box], children: /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles2.mono, style.text], children: line.segments ? [
+        return /* @__PURE__ */ jsx13(View12, { style: [{ minWidth: "100%", paddingVertical: 4 }, style.box], children: /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles3.mono, style.text], children: line.segments ? [
           line.content[0],
           ...line.segments.map((segment, part) => /* @__PURE__ */ jsx13(Text10, { style: segment.changed ? { backgroundColor: highlight } : void 0, children: segment.text }, part))
         ] : line.content }) }, index);
@@ -11427,15 +11514,15 @@ function stringify(value) {
     return String(value);
   }
 }
-function buildSections(t, colors2, _toolName, detail, styles2) {
+function buildSections(t, colors2, _toolName, detail, styles3) {
   if (!detail) return [];
-  const mono = styles2.mono;
+  const mono = styles3.mono;
   switch (detail.type) {
     case "shell": {
       const command = detail.command.replace(/\n+$/, "");
       const output = (detail.output ?? "").replace(/^\n+/, "");
       return [
-        /* @__PURE__ */ jsx13(CodeSurface, { colors: colors2, styles: styles2, children: /* @__PURE__ */ jsxs12(Text10, { selectable: true, ...MONO_PROPS, style: mono, children: [
+        /* @__PURE__ */ jsx13(CodeSurface, { colors: colors2, styles: styles3, children: /* @__PURE__ */ jsxs12(Text10, { selectable: true, ...MONO_PROPS, style: mono, children: [
           /* @__PURE__ */ jsx13(Text10, { style: { color: colors2.foregroundMuted }, children: "$ " }),
           command,
           output ? `
@@ -11447,24 +11534,24 @@ ${output}` : ""
     case "worktree_setup": {
       const log = detail.log.replace(/^\n+/, "");
       return [
-        /* @__PURE__ */ jsx13(CodeSurface, { colors: colors2, styles: styles2, children: /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: mono, children: log || t("details.preparingWorktree", { branch: detail.branchName, path: detail.worktreePath }) }) }, "worktree")
+        /* @__PURE__ */ jsx13(CodeSurface, { colors: colors2, styles: styles3, children: /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: mono, children: log || t("details.preparingWorktree", { branch: detail.branchName, path: detail.worktreePath }) }) }, "worktree")
       ];
     }
     case "sub_agent":
-      return [/* @__PURE__ */ jsx13(SubAgentSection, { colors: colors2, detail, styles: styles2 }, "sub-agent")];
+      return [/* @__PURE__ */ jsx13(SubAgentSection, { colors: colors2, detail, styles: styles3 }, "sub-agent")];
     case "edit": {
       const lines = detail.unifiedDiff ? parseUnifiedDiff(detail.unifiedDiff) : buildLineDiff(detail.oldString ?? "", detail.newString ?? "");
       return [
-        /* @__PURE__ */ jsx13(View12, { style: { backgroundColor: colors2.surface1, overflow: "hidden", ...styles2.fill ? { flex: 1, minHeight: 0 } : {} }, children: /* @__PURE__ */ jsx13(DiffView, { colors: colors2, lines, styles: styles2 }) }, "edit")
+        /* @__PURE__ */ jsx13(View12, { style: { backgroundColor: colors2.surface1, overflow: "hidden", ...styles3.fill ? { flex: 1, minHeight: 0 } : {} }, children: /* @__PURE__ */ jsx13(DiffView, { colors: colors2, lines, styles: styles3 }) }, "edit")
       ];
     }
     case "write":
-      return detail.content ? [/* @__PURE__ */ jsx13(ScrollableText, { colors: colors2, text: detail.content, styles: styles2 }, "write")] : [];
+      return detail.content ? [/* @__PURE__ */ jsx13(ScrollableText, { colors: colors2, text: detail.content, styles: styles3 }, "write")] : [];
     case "read":
-      return detail.content ? [/* @__PURE__ */ jsx13(ScrollableText, { colors: colors2, text: detail.content, styles: styles2, startLine: detail.offset ?? 1 }, "read")] : [];
+      return detail.content ? [/* @__PURE__ */ jsx13(ScrollableText, { colors: colors2, text: detail.content, styles: styles3, startLine: detail.offset ?? 1 }, "read")] : [];
     case "search": {
       const out = [];
-      if (detail.content) out.push(/* @__PURE__ */ jsx13(ScrollableText, { colors: colors2, text: detail.content, styles: { ...styles2, scrollArea: { ...styles2.scrollArea, flex: void 0 } } }, "content"));
+      if (detail.content) out.push(/* @__PURE__ */ jsx13(ScrollableText, { colors: colors2, text: detail.content, styles: { ...styles3, scrollArea: { ...styles3.scrollArea, flex: void 0 } } }, "content"));
       const lists = [
         ["files", detail.filePaths?.length ? detail.filePaths.join("\n") : void 0],
         ["web", detail.webResults?.length ? detail.webResults.map((entry) => `${entry.title}
@@ -11482,11 +11569,11 @@ ${entry.url}`).join("\n\n") : void 0],
     case "fetch":
       return [/* @__PURE__ */ jsx13(ScrollableText, { colors: colors2, text: detail.result ? `${detail.url}
 
-${detail.result}` : detail.url, styles: styles2 }, "fetch")];
+${detail.result}` : detail.url, styles: styles3 }, "fetch")];
     case "plain_text":
-      return detail.text ? [/* @__PURE__ */ jsx13(PlainTextSection, { colors: colors2, text: detail.text, styles: styles2 }, "plain")] : [];
+      return detail.text ? [/* @__PURE__ */ jsx13(PlainTextSection, { colors: colors2, text: detail.text, styles: styles3 }, "plain")] : [];
     case "unknown": {
-      if (typeof detail.input === "string" && detail.output === null) return [/* @__PURE__ */ jsx13(PlainTextSection, { colors: colors2, text: detail.input, styles: styles2 }, "plain")];
+      if (typeof detail.input === "string" && detail.output === null) return [/* @__PURE__ */ jsx13(PlainTextSection, { colors: colors2, text: detail.input, styles: styles3 }, "plain")];
       const out = [];
       for (const [section2, title, value] of [
         ["input", t("details.input"), detail.input],
@@ -11506,7 +11593,7 @@ ${detail.result}` : detail.url, styles: styles2 }, "fetch")];
       return [];
   }
 }
-function SubAgentSection({ colors: colors2, detail, styles: styles2 }) {
+function SubAgentSection({ colors: colors2, detail, styles: styles3 }) {
   const t = useStrings(chatStrings);
   const parsed = useMemo6(() => {
     const actions = [];
@@ -11522,20 +11609,20 @@ function SubAgentSection({ colors: colors2, detail, styles: styles2 }) {
   }, [detail.log]);
   const header = detail.subAgentType && detail.description ? `${detail.subAgentType}: ${detail.description}` : detail.subAgentType ?? detail.description ?? t("details.subAgent");
   const toolName = (name) => name.replace(/[._-]+/g, " ").split(" ").filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1)).join(" ");
-  return /* @__PURE__ */ jsxs12(CodeSurface, { colors: colors2, styles: styles2, children: [
-    detail.childSessionId ? /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles2.mono, { color: colors2.foregroundMuted, marginBottom: 8 }], children: t("details.session", { id: detail.childSessionId }) }) : null,
+  return /* @__PURE__ */ jsxs12(CodeSurface, { colors: colors2, styles: styles3, children: [
+    detail.childSessionId ? /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles3.mono, { color: colors2.foregroundMuted, marginBottom: 8 }], children: t("details.session", { id: detail.childSessionId }) }) : null,
     parsed.actions.length > 0 ? /* @__PURE__ */ jsx13(View12, { style: { gap: 4, marginBottom: 8 }, children: parsed.actions.map((action) => /* @__PURE__ */ jsxs12(View12, { style: { flexDirection: "row", alignItems: "center", gap: 8 }, children: [
-      /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles2.mono, { color: colors2.foregroundMuted }], children: toolName(action.tool) }),
-      action.summary ? /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles2.mono, children: action.summary }) : null
+      /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles3.mono, { color: colors2.foregroundMuted }], children: toolName(action.tool) }),
+      action.summary ? /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles3.mono, children: action.summary }) : null
     ] }, action.index)) }) : null,
-    parsed.log || parsed.actions.length === 0 ? /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles2.mono, children: parsed.log || header }) : null
+    parsed.log || parsed.actions.length === 0 ? /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: styles3.mono, children: parsed.log || header }) : null
   ] });
 }
-function ErrorSection({ colors: colors2, text: text4, styles: styles2 }) {
+function ErrorSection({ colors: colors2, text: text4, styles: styles3 }) {
   const t = useStrings(chatStrings);
   return /* @__PURE__ */ jsxs12(View12, { style: { gap: 8 }, children: [
     /* @__PURE__ */ jsx13(Text10, { style: { color: colors2.statusDanger, fontSize: ui(12), fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.5 }, children: t("details.error") }),
-    /* @__PURE__ */ jsx13(ScrollView4, { horizontal: true, nestedScrollEnabled: true, showsHorizontalScrollIndicator: true, style: { borderWidth: 1, borderColor: colors2.statusDanger, borderRadius: 4, backgroundColor: colors2.surface2 }, contentContainerStyle: { padding: PAD }, children: /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles2.mono, { color: colors2.statusDanger }], children: text4 }) })
+    /* @__PURE__ */ jsx13(ScrollView4, { horizontal: true, nestedScrollEnabled: true, showsHorizontalScrollIndicator: true, style: { borderWidth: 1, borderColor: colors2.statusDanger, borderRadius: 4, backgroundColor: colors2.surface2 }, contentContainerStyle: { padding: PAD }, children: /* @__PURE__ */ jsx13(Text10, { selectable: true, ...MONO_PROPS, style: [styles3.mono, { color: colors2.statusDanger }], children: text4 }) })
   ] });
 }
 function LoadingSkeleton({ colors: colors2 }) {
@@ -25317,23 +25404,23 @@ function ImageLightbox({
     setView(current2.zoom > fit + 1e-3 ? null : zoomable ? { zoom: clampZoom(1, fit), x: 0, y: 0 } : view);
   };
   const hint = web5 ? `Scroll to zoom${current2.zoom > fit ? " \xB7 drag to move" : ""}${zoomable ? " \xB7 click for 100%" : ""} \xB7 Esc to close` : zoomable ? actual ? "Tap to fit" : "Tap to zoom" : "";
-  return /* @__PURE__ */ jsx28(Modal6, { transparent: true, animationType: "fade", visible: true, onRequestClose: onClose, statusBarTranslucent: true, children: /* @__PURE__ */ jsxs26(View25, { style: styles.backdrop, children: [
-    /* @__PURE__ */ jsxs26(View25, { style: styles.header, children: [
-      /* @__PURE__ */ jsxs26(Text21, { numberOfLines: 1, style: styles.title, children: [
+  return /* @__PURE__ */ jsx28(Modal6, { transparent: true, animationType: "fade", visible: true, onRequestClose: onClose, statusBarTranslucent: true, children: /* @__PURE__ */ jsxs26(View25, { style: styles2.backdrop, children: [
+    /* @__PURE__ */ jsxs26(View25, { style: styles2.header, children: [
+      /* @__PURE__ */ jsxs26(Text21, { numberOfLines: 1, style: styles2.title, children: [
         title,
         natural !== null ? `   ${natural.width} \xD7 ${natural.height}` : ""
       ] }),
-      natural !== null ? /* @__PURE__ */ jsxs26(Text21, { style: styles.percent, children: [
+      natural !== null ? /* @__PURE__ */ jsxs26(Text21, { style: styles2.percent, children: [
         Math.round(scale * 100),
         "%"
       ] }) : null,
-      /* @__PURE__ */ jsx28(Pressable14, { accessibilityRole: "button", accessibilityLabel: "Close", hitSlop: 16, onPress: onClose, style: styles.close, children: /* @__PURE__ */ jsx28(Text21, { style: styles.closeText, children: "\u2715" }) })
+      /* @__PURE__ */ jsx28(Pressable14, { accessibilityRole: "button", accessibilityLabel: "Close", hitSlop: 16, onPress: onClose, style: styles2.close, children: /* @__PURE__ */ jsx28(Text21, { style: styles2.closeText, children: "\u2715" }) })
     ] }),
     web5 ? /* @__PURE__ */ jsxs26(
       View25,
       {
         ref: stageRef,
-        style: styles.webStage,
+        style: styles2.webStage,
         onLayout: (e) => setStage({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height }),
         children: [
           /* @__PURE__ */ jsx28(Pressable14, { accessibilityRole: "button", accessibilityLabel: "Close", onPress: closeFromStage, style: StyleSheet.absoluteFill }),
@@ -25351,13 +25438,13 @@ function ImageLightbox({
               },
               children: /* @__PURE__ */ jsx28(Image4, { source: { uri }, resizeMode: "contain", style: shown })
             }
-          ) : /* @__PURE__ */ jsx28(Text21, { style: [styles.percent, styles.loading], children: "Loading\u2026" })
+          ) : /* @__PURE__ */ jsx28(Text21, { style: [styles2.percent, styles2.loading], children: "Loading\u2026" })
         ]
       }
     ) : /* @__PURE__ */ jsx28(
       ScrollView5,
       {
-        style: styles.stage,
+        style: styles2.stage,
         contentContainerStyle: { minHeight: stageHeight, minWidth: stageWidth, alignItems: "center", justifyContent: "center" },
         horizontal: actual,
         maximumZoomScale: 4,
@@ -25382,7 +25469,7 @@ function ImageLightbox({
                     onPress: () => {
                       if (zoomable) setActual((value) => !value);
                     },
-                    children: shown !== null ? /* @__PURE__ */ jsx28(Image4, { source: { uri }, resizeMode: "contain", style: shown }) : /* @__PURE__ */ jsx28(Text21, { style: styles.percent, children: "Loading\u2026" })
+                    children: shown !== null ? /* @__PURE__ */ jsx28(Image4, { source: { uri }, resizeMode: "contain", style: shown }) : /* @__PURE__ */ jsx28(Text21, { style: styles2.percent, children: "Loading\u2026" })
                   }
                 )
               }
@@ -25391,10 +25478,10 @@ function ImageLightbox({
         )
       }
     ),
-    /* @__PURE__ */ jsx28(Text21, { style: styles.hint, children: hint })
+    /* @__PURE__ */ jsx28(Text21, { style: styles2.hint, children: hint })
   ] }) });
 }
-var styles = StyleSheet.create({
+var styles2 = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.94)" },
   header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
   title: { flex: 1, color: "#f4f4f5", fontSize: 13, fontWeight: "600" },
@@ -36306,8 +36393,8 @@ function LibraryView({ colors: colors2, layout, values, commit, target, onTarget
 // shared/uuid.ts
 function newUuid() {
   const bytes = new Uint8Array(16);
-  const crypto = globalThis.crypto;
-  if (crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  const crypto2 = globalThis.crypto;
+  if (crypto2?.getRandomValues) crypto2.getRandomValues(bytes);
   else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
   bytes[6] = bytes[6] & 15 | 64;
   bytes[8] = bytes[8] & 63 | 128;

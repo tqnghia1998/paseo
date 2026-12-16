@@ -87735,6 +87735,7 @@ function contributeTasks(client2) {
   let language = resolveTasksLanguage();
   const actions3 = client2;
   const native2 = Platform154.OS === "web" && typeof actions3.addAction === "function" && typeof actions3.addKeybinding === "function";
+  const inVibingFrame = Platform154.OS === "web" && typeof window !== "undefined" && window.parent !== window && (window.name.startsWith("paseo-workspace:") || window.name === "paseo-chief");
   setHostShortcuts(native2);
   const open = (context) => {
     const chunk = chunkNow();
@@ -87745,6 +87746,12 @@ function contributeTasks(client2) {
   const registerCommands = (useHost) => {
     const command = { id: "open-tasks", keywords: KEYWORDS };
     const label2 = { title: BOARD_STRINGS[language].openBoard, icon: "SquareKanban", context: "global" };
+    if (inVibingFrame) {
+      const removeCommand2 = client2.addCommandCenterItem({ ...command, ...label2, onSelect: open });
+      return () => {
+        void removeCommand2();
+      };
+    }
     if (useHost) {
       const action2 = "tasks.open";
       const removeAction = actions3.addAction({ ...label2, id: action2, run: open });

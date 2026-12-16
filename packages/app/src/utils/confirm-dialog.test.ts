@@ -43,6 +43,8 @@ function clearDialogGlobals(): void {
 describe("confirmDialog", () => {
   afterEach(() => {
     vi.doUnmock("react-native");
+    vi.doUnmock("@/patches/vibing/embedded-confirm-dialog");
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.resetModules();
     clearDialogGlobals();
@@ -95,6 +97,28 @@ describe("confirmDialog", () => {
     expect(confirmed).toBe(true);
     expect(blurMock).toHaveBeenCalledTimes(1);
     expect(browserConfirm).toHaveBeenCalledWith("Restart host\n\nThis will restart the daemon.");
+  });
+
+  it("uses the in-frame dialog when the desktop bridge is unavailable", async () => {
+    const confirmInFrame = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const browserConfirm = vi.fn();
+    vi.stubGlobal("window", { parent: {} });
+    vi.stubGlobal("confirm", browserConfirm);
+    vi.doMock("@/patches/vibing/embedded-confirm-dialog", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@/patches/vibing/embedded-confirm-dialog")>()),
+      confirmInFrame,
+    }));
+    const { confirmDialog } = await loadModuleForPlatform("web");
+    const input = { title: "Delete file?", message: "This permanently deletes the file." };
+
+    await expect(confirmDialog(input)).resolves.toBe(false);
+    await expect(confirmDialog(input)).resolves.toBe(true);
+    expect(confirmInFrame).toHaveBeenCalledWith({
+      ...input,
+      confirmLabel: "Confirm",
+      cancelLabel: "Cancel",
+    });
+    expect(browserConfirm).not.toHaveBeenCalled();
   });
 
   it("throws on web when no confirm backend exists", async () => {

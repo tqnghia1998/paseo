@@ -1928,10 +1928,29 @@ index e689460d..3fd522b1 100644
      setSessionTokensLoader(null);
      setSessionTokensWatcher(null);
 diff --git a/client/tasks/contribute.tsx b/client/tasks/contribute.tsx
-index 61d204ea..0eef6e16 100644
+index 61d204e..9a5049f 100644
 --- a/client/tasks/contribute.tsx
 +++ b/client/tasks/contribute.tsx
-@@ -88,7 +88,7 @@ export function contributeTasks(client: PluginClientContext): () => void {
+@@ -75,6 +75,11 @@ export function contributeTasks(client: PluginClientContext): () => void {
+     addCommandCenterItem(item: { id: string; action: string; keywords: string[] }): Remove;
+   };
+   const native = Platform.OS === "web" && typeof actions.addAction === "function" && typeof actions.addKeybinding === "function";
++  const inVibingFrame =
++    Platform.OS === "web" &&
++    typeof window !== "undefined" &&
++    window.parent !== window &&
++    (window.name.startsWith("paseo-workspace:") || window.name === "paseo-chief");
+   setHostShortcuts(native);
+   const open = (context: OpenContext) => {
+     const chunk = chunkNow();
+@@ -85,10 +90,14 @@ export function contributeTasks(client: PluginClientContext): () => void {
+   const registerCommands = (useHost: boolean) => {
+     const command = { id: "open-tasks", keywords: KEYWORDS };
+     const label = { title: BOARD_STRINGS[language].openBoard, icon: "SquareKanban", context: "global" as const };
++    if (inVibingFrame) {
++      const removeCommand = client.addCommandCenterItem({ ...command, ...label, onSelect: open });
++      return () => { void removeCommand(); };
++    }
      if (useHost) {
        const action = "tasks.open";
        const removeAction = actions.addAction!({ ...label, id: action, run: open });

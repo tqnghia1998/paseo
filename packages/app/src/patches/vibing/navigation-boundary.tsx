@@ -9,7 +9,6 @@ import {
 } from "./host-messages";
 import { Redirect, usePathname, type Href } from "expo-router";
 import { isEmbeddedChiefView, isEmbeddedTasksView } from "./focus-mode";
-import { useEmbeddedTasksShortcuts } from "./host-agent-open";
 import {
   embeddedWorkspaceRoute,
   getEmbeddedWorkspace,
@@ -31,7 +30,6 @@ export function EmbeddedNavigationBoundary({ children }: { children: ReactNode }
 }
 
 export function useEmbeddedSettingsHandoff(): void {
-  useEmbeddedTasksShortcuts();
   const pathname = usePathname();
   useEffect(() => {
     if (parseHostWorkspaceRouteFromPathname(pathname) || pathname.includes("/plugin/paseo-bots/"))

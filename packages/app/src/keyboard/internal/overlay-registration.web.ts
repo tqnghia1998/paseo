@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { hasOpenEmbeddedConfirmation } from "@/patches/vibing/embedded-confirm-dialog";
 import { overlays, type OverlayEntry, type KeyboardInputEvent } from "./overlays";
 import type { ResolvedOverlayRegistration } from "./overlay-contract";
 type WebOverlayKeyHandler = (event: KeyboardInputEvent) => boolean;
@@ -242,6 +243,8 @@ function handleWebOverlayFocus(event: FocusEvent): void {
  * The window listener below is the fallback for keys nobody routes through the shortcut engine.
  */
 function dispatchOverlayEntry(entry: WebOverlayEntry, event: KeyboardInputEvent): boolean {
+  if (hasOpenEmbeddedConfirmation()) return false;
+
   // Composition keys belong to the active text field. A modal must not turn an
   // IME candidate confirmation into an overlay shortcut before the browser has
   // committed the composed text.
