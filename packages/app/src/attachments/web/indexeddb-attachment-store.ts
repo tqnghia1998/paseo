@@ -10,11 +10,25 @@ import {
   parseDataUrl,
 } from "@/attachments/utils";
 
-interface StoredBlobRecord {
+// VIBING: records hold the bytes, not a Blob. In the desktop app the Bots frame is a
+// third-party iframe, and WebKit keeps its IndexedDB in memory, where a stored Blob's data is
+// lost once its JavaScript object is garbage collected: the image then failed to upload
+// ("Could not upload every image attachment"). Records from earlier versions still hold `blob`.
+interface StoredAttachmentRecord {
   id: string;
-  blob: Blob;
+  bytes?: ArrayBuffer;
+  mimeType?: string;
+  blob?: Blob;
   createdAt: number;
   fileName: string | null;
+}
+
+function recordSize(record: StoredAttachmentRecord): number {
+  return record.bytes?.byteLength ?? record.blob?.size ?? 0;
+}
+
+function recordMimeType(record: StoredAttachmentRecord): string | undefined {
+  return record.mimeType ?? record.blob?.type;
 }
 
 const DB_NAME = "paseo-attachment-bytes";
@@ -88,11 +102,11 @@ async function sourceToBlob(input: SaveAttachmentInput): Promise<{ blob: Blob; m
 
   if (source.kind === "blob") {
     const mimeType = normalizeMimeType(input.mimeType ?? source.blob.type);
-    // VIBING: a pasted or dropped File can be a reference to a file on disk, and WebKit's
-    // IndexedDB stores that reference. Once macOS moves or deletes the file (a screenshot's
-    // temporary copy), the stored image can no longer be read at send time. Store its bytes.
-    const bytes = await source.blob.arrayBuffer();
-    return { blob: new Blob([bytes], { type: mimeType }), mimeType };
+    const blob =
+      source.blob.type === mimeType
+        ? source.blob
+        : source.blob.slice(0, source.blob.size, mimeType);
+    return { blob, mimeType };
   }
 
   if (source.kind === "data_url") {
@@ -115,14 +129,21 @@ async function sourceToBlob(input: SaveAttachmentInput): Promise<{ blob: Blob; m
   };
 }
 
-async function loadBlob(db: IDBDatabase, id: string): Promise<Blob> {
-  const record = await runTx<StoredBlobRecord | undefined>(db, "readonly", (store) =>
+async function loadRecord(db: IDBDatabase, id: string): Promise<StoredAttachmentRecord> {
+  const record = await runTx<StoredAttachmentRecord | undefined>(db, "readonly", (store) =>
     store.get(id),
   );
-  if (!record?.blob) {
+  if (!record?.bytes && !record?.blob) {
     throw new Error(`Attachment ${id} was not found in IndexedDB.`);
   }
-  return record.blob;
+  return record;
+}
+
+async function loadBlob(db: IDBDatabase, id: string): Promise<Blob> {
+  const record = await loadRecord(db, id);
+  return record.bytes
+    ? new Blob([record.bytes], { type: record.mimeType ?? "" })
+    : (record.blob as Blob);
 }
 
 export function createIndexedDbAttachmentStore(): AttachmentStore {
@@ -133,12 +154,14 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
       const id = input.id ?? generateAttachmentId();
       const createdAt = Date.now();
       const { blob, mimeType } = await sourceToBlob(input);
+      // Reading now also copies a pasted File that points at a temporary file on disk.
+      const bytes = await blob.arrayBuffer();
       const fileName = input.fileName ?? null;
       const db = await openAttachmentDb();
 
       try {
         await runTx(db, "readwrite", (store) =>
-          store.put({ id, blob, createdAt, fileName } satisfies StoredBlobRecord),
+          store.put({ id, bytes, mimeType, createdAt, fileName } satisfies StoredAttachmentRecord),
         );
       } finally {
         db.close();
@@ -150,7 +173,7 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
         storageType: "web-indexeddb",
         storageKey: id,
         fileName,
-        byteSize: blob.size,
+        byteSize: bytes.byteLength,
         createdAt,
       };
     },
@@ -159,19 +182,19 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
       const db = await openAttachmentDb();
       try {
         const key = input.storageKey || input.id;
-        const record = await runTx<StoredBlobRecord | undefined>(db, "readonly", (store) =>
+        const record = await runTx<StoredAttachmentRecord | undefined>(db, "readonly", (store) =>
           store.get(key),
         );
-        if (!record?.blob) {
+        if (!record?.bytes && !record?.blob) {
           return null;
         }
         return {
           id: input.id,
-          mimeType: normalizeMimeType(input.mimeType ?? record.blob.type),
+          mimeType: normalizeMimeType(input.mimeType ?? recordMimeType(record)),
           storageType: "web-indexeddb",
           storageKey: key,
           fileName: record.fileName ?? input.fileName ?? null,
-          byteSize: record.blob.size,
+          byteSize: recordSize(record),
           createdAt: record.createdAt,
         };
       } finally {
@@ -192,8 +215,8 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
     async readBytes({ attachment }): Promise<Uint8Array> {
       const db = await openAttachmentDb();
       try {
-        const blob = await loadBlob(db, attachment.storageKey);
-        return new Uint8Array(await blob.arrayBuffer());
+        const record = await loadRecord(db, attachment.storageKey);
+        return new Uint8Array(record.bytes ?? (await (record.blob as Blob).arrayBuffer()));
       } finally {
         db.close();
       }
