@@ -88,11 +88,11 @@ async function sourceToBlob(input: SaveAttachmentInput): Promise<{ blob: Blob; m
 
   if (source.kind === "blob") {
     const mimeType = normalizeMimeType(input.mimeType ?? source.blob.type);
-    const blob =
-      source.blob.type === mimeType
-        ? source.blob
-        : source.blob.slice(0, source.blob.size, mimeType);
-    return { blob, mimeType };
+    // VIBING: a pasted or dropped File can be a reference to a file on disk, and WebKit's
+    // IndexedDB stores that reference. Once macOS moves or deletes the file (a screenshot's
+    // temporary copy), the stored image can no longer be read at send time. Store its bytes.
+    const bytes = await source.blob.arrayBuffer();
+    return { blob: new Blob([bytes], { type: mimeType }), mimeType };
   }
 
   if (source.kind === "data_url") {

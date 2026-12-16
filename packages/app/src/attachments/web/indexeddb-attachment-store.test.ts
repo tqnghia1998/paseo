@@ -133,6 +133,25 @@ describe("indexeddb attachment store", () => {
     });
   });
 
+  it("stores a copy of a pasted file's bytes, not the file itself", async () => {
+    // WebKit keeps a pasted File as a reference to its file on disk; once macOS moves or
+    // deletes that file (a screenshot's temporary copy), reading the stored File fails.
+    const store = createIndexedDbAttachmentStore();
+    const pasted = new File([new Uint8Array([9, 8, 7])], "Screenshot.png", { type: "image/png" });
+
+    const attachment = await store.save({
+      id: "att_pasted",
+      source: { kind: "blob", blob: pasted },
+    });
+
+    const stored = (storedRecord as { blob: Blob }).blob;
+    expect(stored).not.toBe(pasted);
+    expect(stored).not.toBeInstanceOf(File);
+    expect(stored.type).toBe("image/png");
+    expect(Array.from(new Uint8Array(await stored.arrayBuffer()))).toEqual([9, 8, 7]);
+    expect(attachment).toMatchObject({ mimeType: "image/png", byteSize: 3 });
+  });
+
   it("finds an existing stored Blob by attachment id without reading all bytes", async () => {
     const store = createIndexedDbAttachmentStore();
     await expect(store.find?.({ id: "att_missing" })).resolves.toBeNull();
