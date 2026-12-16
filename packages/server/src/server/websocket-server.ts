@@ -664,6 +664,7 @@ interface SocketSessionOptions {
   connectionLogger: pino.Logger;
   onMessage: (message: SessionOutboundMessage) => void;
   onMessageToSource?: (source: object, message: SessionOutboundMessage) => void | Promise<void>;
+  getServerInfo?: SessionOptions["getServerInfo"];
   onBinaryMessage?: (frame: Uint8Array) => void;
   onBinaryMessageToSource?: (source: object, frame: Uint8Array) => Promise<void>;
   getTransportBufferedAmount?: (source?: object) => number | null;
@@ -2212,6 +2213,7 @@ export class VoiceAssistantWebSocketServer {
         }
         await this.sendMessageToClientAndWait(source as WebSocketLike, wrapSessionMessage(msg));
       },
+      getServerInfo: () => (connection ? this.buildServerInfoStatusPayload(connection) : undefined),
       onBinaryMessage: (frame) => {
         if (!connection) {
           return;
@@ -2310,6 +2312,7 @@ export class VoiceAssistantWebSocketServer {
       permissions: options.permissions,
       onMessage: options.onMessage,
       onMessageToSource: options.onMessageToSource,
+      getServerInfo: options.getServerInfo,
       onBinaryMessage: options.onBinaryMessage,
       onBinaryMessageToSource: options.onBinaryMessageToSource,
       getTransportBufferedAmount: options.getTransportBufferedAmount,

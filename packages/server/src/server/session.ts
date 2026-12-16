@@ -77,6 +77,7 @@ import {
   type FirstAgentContext,
   type QueuedProviderSwitch,
   type SessionInboundMessage,
+  type ServerInfoStatusPayload,
   type SessionOutboundMessage,
   type ScriptStatusUpdateMessage,
   type StartWorkspaceScriptRequest,
@@ -597,6 +598,7 @@ export interface SessionOptions {
   clientCapabilities?: Record<string, unknown> | null;
   onMessage: (msg: SessionOutboundMessage) => void;
   onMessageToSource?: (source: object, msg: SessionOutboundMessage) => void | Promise<void>;
+  getServerInfo?: () => ServerInfoStatusPayload | undefined;
   onBinaryMessage?: (frame: Uint8Array) => void;
   onBinaryMessageToSource?: (source: object, frame: Uint8Array) => Promise<void>;
   getTransportBufferedAmount?: (source?: object) => number | null;
@@ -1038,6 +1040,7 @@ export class Session {
     string,
     { owner: OwnedSubscription; events: Set<SessionEventSubscription>; notifications: boolean }
   >();
+  private readonly getServerInfo: SessionOptions["getServerInfo"];
   private readonly terminalManager: TerminalManager | null;
   private readonly providerSnapshotManager: ProviderSnapshotManager;
   private readonly tunnelManager: TunnelManager | null;
@@ -1158,6 +1161,7 @@ export class Session {
     this.mcpServerSession = createMcpServerSession(options, this);
     this.accessSession = createAccessSession(options, this);
     this.onMessage = onMessage;
+    this.getServerInfo = options.getServerInfo;
     this.onMessageToSource = onMessageToSource
       ? (source, message) => this.observeSourceSend(() => onMessageToSource(source, message))
       : null;
@@ -4005,32 +4009,8 @@ export class Session {
         return this.handleAgentQueuePromoteRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
-      case "session.events.set_subscription.request": {
-        const owner = this.delivery.begin("events", undefined, async (id) => {
-          this.eventSubscriptions.delete(id);
-          this.refreshObservationProducers();
-          if (msg.events.includes("checkout_status_update"))
-            await this.workspaceObservation.reconcileNow();
-        });
-        this.eventSubscriptions.set(owner.id, {
-          owner,
-          events: new Set(msg.events),
-          notifications: msg.notifications === true,
-        });
-        this.emitForSource(
-          {
-            type: "session.events.set_subscription.response",
-            payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
-          },
-          source,
-        );
-        this.refreshObservationProducers();
-        if (!msg.events.includes("checkout_status_update")) return undefined;
-        return this.workspaceObservation.reconcileNow().catch(async (error) => {
-          await owner.release();
-          throw error;
-        });
-      }
+      case "session.events.set_subscription.request":
+        return this.handleEventSubscription(msg, source);
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork_context.request":
@@ -4038,6 +4018,42 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private handleEventSubscription(
+    msg: Extract<SessionInboundMessage, { type: "session.events.set_subscription.request" }>,
+    source?: object,
+  ): Promise<void> | undefined {
+    const events = new Set(msg.events);
+    const watchesCheckoutStatus = events.has("checkout_status_update");
+    const owner = this.delivery.begin("events", undefined, async (id) => {
+      this.eventSubscriptions.delete(id);
+      this.refreshObservationProducers();
+      if (watchesCheckoutStatus) await this.workspaceObservation.reconcileNow();
+    });
+    this.eventSubscriptions.set(owner.id, {
+      owner,
+      events,
+      notifications: msg.notifications === true,
+    });
+    this.emitForSource(
+      {
+        type: "session.events.set_subscription.response",
+        payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
+      },
+      source,
+    );
+    if (source && events.has("status.server_info")) {
+      // Host capabilities can change after hello and before this subscription is registered.
+      const serverInfo = this.getServerInfo?.();
+      if (serverInfo) this.publishToSource(source, { type: "status", payload: serverInfo });
+    }
+    this.refreshObservationProducers();
+    if (!watchesCheckoutStatus) return undefined;
+    return this.workspaceObservation.reconcileNow().catch(async (error) => {
+      await owner.release();
+      throw error;
+    });
   }
 
   private dispatchHubExecutionMessage(msg: SessionInboundMessage): Promise<void> | undefined {
