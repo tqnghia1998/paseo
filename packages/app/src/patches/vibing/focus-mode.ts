@@ -79,10 +79,5 @@ export function isEmbeddedShortcutAllowed(action: string): boolean {
     "paseo/shortcuts-dialog.toggle",
   ].includes(action);
   if (isEmbeddedTasksView) return appAction;
-  return (
-    appAction ||
-    composerAction ||
-    action === "paseo/command-center.toggle" ||
-    action === "paseo/command-center.files"
-  );
+  return appAction || composerAction || action === "paseo/command-center.files";
 }

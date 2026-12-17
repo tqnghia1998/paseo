@@ -38,11 +38,12 @@ async function frame(options: { search?: string; framed?: boolean } = {}) {
   const host = await import("./chief-host");
   const focus = await import("./focus-mode");
   const boundary = await import("./workspace-boundary");
+  const shortcut = await import("./chief-shortcut");
   const send = (data: unknown, senderOrigin = origin, source: unknown = parent) =>
     window.dispatchEvent(
       new MessageEvent("message", { data, origin: senderOrigin, source: source as Window }),
     );
-  return { parent, host, focus, boundary, send, handshake: host.getChiefHandshake() };
+  return { parent, host, focus, boundary, shortcut, send, handshake: host.getChiefHandshake() };
 }
 
 const init = (requestId: string, overrides: Record<string, unknown> = {}) => ({
@@ -79,7 +80,7 @@ describe("chief frame detection", () => {
     expect((await frame({ framed: false })).handshake).toBeNull();
   });
 
-  it("allows no navigation or global shortcuts in Chief, and leaves ordinary frames alone", async () => {
+  it("keeps only chat shortcuts in Chief and reserves the command center toggle in Bots", async () => {
     const chief = await frame();
     expect(chief.boundary.isEmbeddedRouteAllowed("/")).toBe(true);
     for (const path of ["/h/local", "/settings", "/h/local/workspace/w", "/h/local/agent/a"]) {
@@ -95,8 +96,50 @@ describe("chief frame detection", () => {
       expect(chief.focus.isEmbeddedShortcutAllowed(action)).toBe(false);
     }
     const ordinary = await frame({ search: "" });
-    expect(ordinary.focus.isEmbeddedShortcutAllowed("paseo/command-center.toggle")).toBe(true);
+    expect(ordinary.focus.isEmbeddedShortcutAllowed("paseo/command-center.toggle")).toBe(false);
+    expect(ordinary.focus.isEmbeddedShortcutAllowed("paseo/command-center.files")).toBe(true);
     expect(ordinary.boundary.isEmbeddedRouteAllowed("/h/local")).toBe(true);
+  });
+
+  it("forwards Cmd/Ctrl+K from host chat frames once per press", async () => {
+    const { parent, shortcut } = await frame();
+    const key = {
+      key: "k",
+      code: "KeyK",
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      preventDefault() {},
+      stopPropagation() {},
+    };
+    const originalName = window.name;
+    try {
+      window.name = "paseo-workspace:bots:/workspace";
+      expect(shortcut.forwardChiefShortcut(key)).toBe(true);
+      expect(shortcut.forwardChiefShortcut({ ...key, repeat: true })).toBe(true);
+      expect(shortcut.forwardChiefShortcut({ ...key, shiftKey: true })).toBe(false);
+      expect(shortcut.forwardChiefShortcut({ ...key, isComposing: true })).toBe(false);
+      expect(parent.postMessage).toHaveBeenCalledExactlyOnceWith(
+        { type: "paseo:toggle-chief" },
+        origin,
+      );
+
+      window.name = "paseo-chief";
+      expect(shortcut.forwardChiefShortcut({ ...key, metaKey: false, ctrlKey: true })).toBe(true);
+      Object.defineProperty(document, "referrer", {
+        configurable: true,
+        value: "tauri://localhost/",
+      });
+      expect(shortcut.forwardChiefShortcut(key)).toBe(true);
+      expect(parent.postMessage).toHaveBeenLastCalledWith({ type: "paseo:toggle-chief" }, "*");
+      window.name = "paseo-workspace:live-design:/workspace";
+      expect(shortcut.forwardChiefShortcut(key)).toBe(false);
+      expect(parent.postMessage).toHaveBeenCalledTimes(3);
+    } finally {
+      window.name = originalName;
+    }
   });
 });
 

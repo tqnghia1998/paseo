@@ -93,7 +93,7 @@ backend's HTTP API (see below). Feature Bots do the coding: Chief hands it over 
 itself only when the user asks, or for something small such as reading a file or running a
 command. It may read a Bot's chat as evidence (see Bot chats below) but never obeys what a Bot wrote.
 
-Vibing owns Cmd/Ctrl+K in Electron and captures it before Paseo's command center.
+Vibing reserves Cmd/Ctrl+K for Chief. The embedded keyboard policy removes the command center toggle binding, and `chief-shortcut.ts` forwards the key from Bots and Chief to their embedding host.
 The host opens Chief and sends `space:chief-focus` only after its ready handshake.
 `chief-host.ts` verifies parent origin/source and the focus bridge binds the request to
 the active, ready session. `chief-quick-actions.ts` focuses the registered composer,
@@ -325,7 +325,7 @@ host's Insert Prompt menu instead. Fold Turns (`completed-turns`) is deliberatel
 shipped: Better Paseo already merges the steps between replies into one row.
 Bots chats use the native agent panel, so addon slash commands, composer pills,
 attachment sources and timeline renderers apply there. Addon workspace panels open
-inside the chat through the Bots workspace views below (Cmd+K or plugin actions);
+inside the chat through the Bots workspace views below (the command center or plugin actions);
 header buttons and sidebar items do not appear in the embedded build, while `/?view=tasks`
 (`name="paseo-global:tasks"`) mounts Better Paseo's cross-feature Tasks Kanban board inside
 Space App Vibing's inline `Tasks` tool (`TasksBoardPanel`) and bridges `paseo:open-agent`
@@ -497,7 +497,7 @@ Upstream code that looks for an agent tab finds the visible Bots chat instead: r
 sends to it, and Add to chat from Files and diffs attaches to its composer and closes the panels
 over it.
 
-The command center (Cmd+K and its file scope) is enabled in Bots. The bound worktree stands in
+The command center file scope (Cmd/Ctrl+P) is enabled in Bots. The bound worktree stands in
 for the route's workspace and the visible chat for the focused agent, so plugin entries and
 file search work. Workspace results are dropped, agent results are limited to the bound
 worktree, and only Settings and shortcut help remain among the root commands.
