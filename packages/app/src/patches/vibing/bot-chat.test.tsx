@@ -19,6 +19,7 @@ import {
 const fake = vi.hoisted(() => ({
   visible: vi.fn(),
   prepare: vi.fn().mockResolvedValue(undefined),
+  handoff: vi.fn().mockReturnValue(true),
   focused: true,
   hostActive: true,
   cache: null as unknown,
@@ -126,8 +127,8 @@ vi.mock("@/runtime/host-runtime", () => ({
 }));
 vi.mock("@/stores/navigation-active-workspace-store", () => ({ navigateToWorkspace: vi.fn() }));
 vi.mock("@/hooks/use-providers-snapshot", () => ({ prefetchProvidersSnapshot: vi.fn() }));
-vi.mock("@/stores/session-store", () => ({
-  useSessionStore: (select: (state: unknown) => unknown) =>
+vi.mock("@/stores/session-store", () => {
+  const useSessionStore = (select: (state: unknown) => unknown) =>
     select({
       sessions: {
         host: {
@@ -138,8 +139,12 @@ vi.mock("@/stores/session-store", () => ({
           viewedTimelineSync: { replaceVisibleAgentIds: fake.visible },
         },
       },
-    }),
-}));
+    });
+  useSessionStore.getState = () => ({
+    handoffCreatedAgentUserMessage: fake.handoff,
+  });
+  return { useSessionStore };
+});
 import { NativeBotChat, embeddedBotChatProps } from "./bot-chat";
 
 // Expo Router owns a different navigation context from @react-navigation/native.
@@ -164,14 +169,16 @@ const props: NativeBotChatProps = {
   provider: "codex",
   active: true,
   onSelectChat: vi.fn(),
-  onStart: vi.fn(),
+  onStart: vi.fn().mockResolvedValue("forked-chat"),
 };
 beforeEach(() => {
   fake.visible.mockClear();
   fake.prepare.mockClear();
+  fake.handoff.mockClear();
   fake.focused = true;
   fake.hostActive = true;
   vi.mocked(props.onSelectChat).mockClear();
+  vi.mocked(props.onStart).mockClear();
   vi.mocked(navigateToWorkspace).mockClear();
   useWorkspaceAttachmentsStore.setState({ attachmentsByScope: {} });
 });
@@ -282,6 +289,24 @@ it("starts a forked bot chat immediately when autoSendPrompt is supplied", async
       thinkingOptionId: "high",
     },
   });
+  const sentMessage = vi.mocked(props.onStart).mock.calls[0][0];
+  expect(fake.handoff).toHaveBeenCalledWith(
+    "host",
+    "forked-chat",
+    expect.objectContaining({
+      kind: "user_message",
+      clientMessageId: sentMessage.messageId,
+      text: "Run tests in new chat",
+      attachments: [
+        {
+          type: "text",
+          title: "Chat history",
+          mimeType: "text/plain",
+          text: "Earlier conversation",
+        },
+      ],
+    }),
+  );
   expect(props.onSelectChat).not.toHaveBeenCalled();
   expect(navigateToWorkspace).not.toHaveBeenCalled();
 });

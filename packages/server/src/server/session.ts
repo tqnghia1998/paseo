@@ -214,6 +214,7 @@ import {
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
+import { attachLegacyForkChatHistory } from "../patches/vibing/fork-history-attachment.js";
 import {
   buildAgentPrompt,
   resolveAgentPrompt,
@@ -10663,7 +10664,7 @@ export class Session {
             const payloadEntry = {
               // A row keeps the provider that wrote it; older rows have none.
               provider: entry.provider ?? historyProvider,
-              item: entry.item,
+              item: attachLegacyForkChatHistory(entry.item, entry.providerPromptText),
               timestamp: entry.timestamp,
               seqStart: entry.seqStart,
               seqEnd: entry.seqEnd,

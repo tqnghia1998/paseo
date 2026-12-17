@@ -14,6 +14,7 @@ import {
   type ProviderOptions,
   type ProviderSwitchContextSummary,
   type ProviderSwitchTimelineItem,
+  type TimelineChatHistoryAttachment,
   type ToolPolicy,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
@@ -454,6 +455,7 @@ export type AgentTimelineItem =
       clientMessageId?: string;
       /** The account that sent it, stamped by the daemon and never taken from a client. */
       author?: UserMessageAuthor;
+      attachments?: TimelineChatHistoryAttachment[];
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

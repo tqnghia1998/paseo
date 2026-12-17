@@ -3052,3 +3052,84 @@ it("live canonical user_message ack keeps prompt in place past late same-turn ou
   });
   expect(twoPendingFromEmpty.tail.map((item) => item.id)).toEqual(["client-u2", "client-u3"]);
 });
+
+it("hydrates persisted chat_history attachments on user_message rows across reload", () => {
+  const historyAttachment = {
+    type: "text" as const,
+    mimeType: "text/plain" as const,
+    contextKind: "chat_history" as const,
+    title: "Chat history",
+    text: "",
+  };
+  const timestamp = new Date("2026-12-17T08:51:28.545Z");
+
+  const hydrated = hydrateStreamState(
+    [
+      {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: {
+            type: "user_message",
+            text: "Stage and commit",
+            clientMessageId: "fork-1",
+            messageId: "fork-1",
+            attachments: [historyAttachment],
+          },
+        },
+        timestamp,
+      },
+      {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: {
+            type: "user_message",
+            text: "",
+            clientMessageId: "fork-2",
+            messageId: "fork-2",
+            attachments: [historyAttachment],
+          },
+        },
+        timestamp: new Date(timestamp.getTime() + 1000),
+      },
+    ],
+    { source: "canonical" },
+  );
+
+  expect(hydrated).toHaveLength(2);
+  expect(hydrated[0]).toMatchObject({
+    kind: "user_message",
+    text: "Stage and commit",
+    attachments: [historyAttachment],
+  });
+  expect(hydrated[1]).toMatchObject({
+    kind: "user_message",
+    text: "",
+    attachments: [historyAttachment],
+  });
+
+  const live = applyStreamEvent({
+    tail: [],
+    head: [],
+    event: {
+      type: "timeline",
+      provider: "codex",
+      item: {
+        type: "user_message",
+        text: "Stage and commit",
+        clientMessageId: "fork-3",
+        messageId: "fork-3",
+        attachments: [historyAttachment],
+      },
+    },
+    timestamp,
+  });
+  expect(live.tail).toEqual([
+    expect.objectContaining({
+      kind: "user_message",
+      text: "Stage and commit",
+      attachments: [historyAttachment],
+    }),
+  ]);
+});

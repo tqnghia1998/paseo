@@ -95,10 +95,12 @@ import {
   RewindAppliedError,
   RewindNotAppliedError,
 } from "./agent-sdk-types.js";
+import { extractSubmittedChatHistoryAttachments } from "../../patches/vibing/fork-history-attachment.js";
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
 import type {
   JsonValue,
   ProviderOptions,
+  TimelineChatHistoryAttachment,
   UploadedImage,
   UserMessageAuthor,
 } from "@getpaseo/protocol/agent-types";
@@ -5720,6 +5722,7 @@ export class AgentManager {
                 uploadedImages: options.uploadedImages,
                 uploadedImagesByMessageId: options.uploadedImagesByMessageId,
                 authorsByMessageId: options.authorsByMessageId,
+                chatHistoryAttachments: extractSubmittedChatHistoryAttachments(prompt),
               },
             );
           }
@@ -5764,6 +5767,7 @@ export class AgentManager {
               uploadedImages: options.uploadedImages,
               uploadedImagesByMessageId: options.uploadedImagesByMessageId,
               authorsByMessageId: options.authorsByMessageId,
+              chatHistoryAttachments: extractSubmittedChatHistoryAttachments(prompt),
             },
           );
         }
@@ -5994,6 +5998,7 @@ export class AgentManager {
       const submittedPromptReady = this.publishAcceptedForegroundStart({
         agent,
         pendingRun,
+        submittedPrompt: prompt,
         effectivePrompt,
         turnId,
         turnStartedAt,
@@ -6045,14 +6050,23 @@ export class AgentManager {
   private publishAcceptedForegroundStart(params: {
     agent: ActiveManagedAgent;
     pendingRun: PendingForegroundRun;
+    submittedPrompt: AgentPromptInput;
     effectivePrompt: AgentPromptInput;
     turnId: string;
     turnStartedAt: Date;
     options: AgentPromptSubmissionOptions | undefined;
     promptStart: ForegroundPromptStart | undefined;
   }): Promise<void> | undefined {
-    const { agent, pendingRun, effectivePrompt, turnId, turnStartedAt, options, promptStart } =
-      params;
+    const {
+      agent,
+      pendingRun,
+      submittedPrompt,
+      effectivePrompt,
+      turnId,
+      turnStartedAt,
+      options,
+      promptStart,
+    } = params;
     const stagedSubmittedPromptEcho = options?.clientMessageId
       ? pendingRun.stagedEvents
           .map(({ event }) => event)
@@ -6069,6 +6083,7 @@ export class AgentManager {
       // turn_started and holds staged/live turn output and start settlement behind that boundary.
       submittedPromptReady = this.publishAcceptedPromptAndTurnStart({
         agent,
+        submittedPrompt,
         effectivePrompt,
         clientMessageId: options.clientMessageId,
         turnId,
@@ -6101,6 +6116,7 @@ export class AgentManager {
 
   private publishAcceptedPromptAndTurnStart(params: {
     agent: ActiveManagedAgent;
+    submittedPrompt: AgentPromptInput;
     effectivePrompt: AgentPromptInput;
     clientMessageId: string;
     turnId: string;
@@ -6110,6 +6126,7 @@ export class AgentManager {
   }): Promise<void> {
     const {
       agent,
+      submittedPrompt,
       effectivePrompt,
       clientMessageId,
       turnId,
@@ -6132,6 +6149,7 @@ export class AgentManager {
         uploadedImages: options.uploadedImages,
         uploadedImagesByMessageId: options.uploadedImagesByMessageId,
         authorsByMessageId: options.authorsByMessageId,
+        chatHistoryAttachments: extractSubmittedChatHistoryAttachments(submittedPrompt),
         providerMessageId: echoItem?.messageId,
         providerPromptText: echoItem ? echoItem.text : renderProviderPromptText(effectivePrompt),
       },
@@ -9310,15 +9328,19 @@ export class AgentManager {
       uploadedImages?: readonly UploadedImage[];
       uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
       authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+      chatHistoryAttachments?: readonly TimelineChatHistoryAttachment[];
     },
   ): Promise<void> {
     const images = options?.uploadedImages ? [...options.uploadedImages] : [];
     const perMessageImages = options?.uploadedImagesByMessageId;
+    const attachments =
+      options?.chatHistoryAttachments ?? extractSubmittedChatHistoryAttachments(prompt);
     const items = projectAgentMessages({
       type: "user_message",
       text: submittedPromptText(prompt),
       clientMessageId,
       ...(images.length > 0 && !perMessageImages ? { images } : {}),
+      ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
     });
     const providerPromptText = options?.providerPromptText ?? renderProviderPromptText(prompt);
     const writes: Promise<void>[] = [];

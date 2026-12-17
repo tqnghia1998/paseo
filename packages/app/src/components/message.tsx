@@ -85,6 +85,11 @@ import {
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import {
+  ChatHistoryViewerModal,
+  extractAgentChatHistoryPreview,
+  type ChatHistoryPreview,
+} from "@/patches/vibing/chat-history-viewer";
 import { getLiveDesignRewindText } from "@/patches/vibing/live-design";
 import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
@@ -392,14 +397,17 @@ function useAttachmentPreviewStyle(hasText: boolean) {
   );
 }
 
-// Vibing: sent Live Design context opens read-only and expands inline for chat find.
+// Vibing: sent Live Design context opens read-only and expands inline for chat find;
+// sent Chat history pills open read-only in the shared context modal sheet.
 function useLiveDesignContextAttachments(
   attachments: AgentAttachment[],
   renderFullContent: boolean,
 ) {
   const { t } = useTranslation();
   const [liveDesignContext, setLiveDesignContext] = useState<string | null>(null);
+  const [chatHistoryPreview, setChatHistoryPreview] = useState<ChatHistoryPreview | null>(null);
   const closeLiveDesignContext = useCallback(() => setLiveDesignContext(null), []);
+  const closeChatHistoryPreview = useCallback(() => setChatHistoryPreview(null), []);
   const getLiveDesignContext = useCallback(() => liveDesignContext ?? "", [liveDesignContext]);
   const liveDesignHeader = useMemo(
     () => ({
@@ -415,11 +423,16 @@ function useLiveDesignContextAttachments(
   );
   const attachmentOpenHandlers = useMemo(
     () =>
-      attachments.map((attachment) =>
-        attachment.type === "text" && attachment.title === "Live Design context"
-          ? () => setLiveDesignContext(attachment.text)
-          : undefined,
-      ),
+      attachments.map((attachment) => {
+        if (attachment.type === "text" && attachment.title === "Live Design context") {
+          return () => setLiveDesignContext(attachment.text);
+        }
+        const chatHistory = extractAgentChatHistoryPreview(attachment);
+        if (chatHistory) {
+          return () => setChatHistoryPreview(chatHistory);
+        }
+        return undefined;
+      }),
     [attachments],
   );
   const expandedContext = useMemo(
@@ -442,20 +455,24 @@ function useLiveDesignContextAttachments(
         {expandedContext}
       </Text>
     ) : null,
-    liveDesignContextViewer:
-      liveDesignContext !== null ? (
-        <AdaptiveModalSheet
-          visible
-          onClose={closeLiveDesignContext}
-          desktopMaxWidth={800}
-          testID="live-design-context-viewer"
-          header={liveDesignHeader}
-        >
-          <Text selectable style={liveDesignContextStyles.text}>
-            {liveDesignContext}
-          </Text>
-        </AdaptiveModalSheet>
-      ) : null,
+    liveDesignContextViewer: (
+      <>
+        {liveDesignContext !== null ? (
+          <AdaptiveModalSheet
+            visible
+            onClose={closeLiveDesignContext}
+            desktopMaxWidth={800}
+            testID="live-design-context-viewer"
+            header={liveDesignHeader}
+          >
+            <Text selectable style={liveDesignContextStyles.text}>
+              {liveDesignContext}
+            </Text>
+          </AdaptiveModalSheet>
+        ) : null}
+        <ChatHistoryViewerModal preview={chatHistoryPreview} onClose={closeChatHistoryPreview} />
+      </>
+    ),
   };
 }
 

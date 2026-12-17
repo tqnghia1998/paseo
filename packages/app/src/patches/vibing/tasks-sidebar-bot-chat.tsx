@@ -29,11 +29,7 @@ import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { applyLegacyDaemonWorkspaceOwnership } from "@/workspace/legacy-daemon-workspaces";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { NativeBotChatDraft } from "./bot-chat-draft";
-import {
-  BotChatForkProvider,
-  buildBotForkStartMessage,
-  type BotChatForkStartInput,
-} from "./bot-chat-fork";
+import { BotChatForkProvider, startBotForkChat, type BotChatForkStartInput } from "./bot-chat-fork";
 import {
   BotChatPanelLayer,
   BotChatPaneProviders,
@@ -775,9 +771,9 @@ function SidebarBotChatSession(props: TasksSidebarBotChatProps) {
 
   const startForkChat = useCallback(
     async (input: BotChatForkStartInput) => {
-      await startDraft(buildBotForkStartMessage(input));
+      await startBotForkChat({ serverId, fork: input, onStart: startDraft });
     },
-    [startDraft],
+    [serverId, startDraft],
   );
 
   let chatContent: React.ReactNode;

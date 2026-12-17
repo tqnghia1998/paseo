@@ -25,11 +25,7 @@ import {
 import type { Theme } from "@/styles/theme";
 import { getEmbeddedWorkspace, getEmbeddedWorkspaceDirectory } from "./workspace-boundary";
 import { BotWorkspaceBridge } from "./bot-workspace";
-import {
-  BotChatForkProvider,
-  buildBotForkStartMessage,
-  type BotChatForkStartInput,
-} from "./bot-chat-fork";
+import { BotChatForkProvider, startBotForkChat, type BotChatForkStartInput } from "./bot-chat-fork";
 import {
   BotChatPanelLayer,
   BotChatPaneProviders,
@@ -221,9 +217,9 @@ function NativeBotChatContent(props: NativeBotChatProps) {
   const { onStart } = props;
   const startForkChat = useCallback(
     async (input: BotChatForkStartInput) => {
-      await onStart(buildBotForkStartMessage(input));
+      await startBotForkChat({ serverId, fork: input, onStart });
     },
-    [onStart],
+    [onStart, serverId],
   );
   const openFileLink = useCallback(
     (target: InlinePathTarget, disposition: OpenFileDisposition) => {

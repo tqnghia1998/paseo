@@ -1,11 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AssistantMessageItem,
   PluginTimelineStreamItem,
   StreamItem,
   UserMessageItem,
 } from "@/types/stream";
-import { buildBotForkStartMessage } from "./bot-chat-fork";
+
+const mocks = vi.hoisted(() => ({
+  handoff: vi.fn().mockReturnValue(true),
+}));
+
+vi.mock("@/composer/submission/writer", () => ({
+  handoffCreatedAgentMessageSubmission: mocks.handoff,
+}));
+
+import { buildBotForkStartMessage, startBotForkChat } from "./bot-chat-fork";
 import {
   ReplyFollowupsChipMenu,
   replyFollowupsTimelineExtraProps,
@@ -238,5 +247,82 @@ describe("buildBotForkStartMessage", () => {
       thinkingOptionId: "medium",
     });
     expect(message.agentSettings).not.toHaveProperty("featureValues");
+  });
+});
+
+describe("startBotForkChat", () => {
+  beforeEach(() => {
+    mocks.handoff.mockClear();
+  });
+
+  it("hands off the initial user message with its Chat history attachment after creation", async () => {
+    const attachment = {
+      type: "text" as const,
+      title: "Chat history",
+      mimeType: "text/plain" as const,
+      contextKind: "chat_history" as const,
+      text: "<chat-history-summary>\nEarlier turns\n</chat-history-summary>",
+    };
+    const onStart = vi.fn().mockResolvedValue("agent-new");
+
+    const createdId = await startBotForkChat({
+      serverId: "host-1",
+      fork: {
+        prompt: "Stage and commit",
+        attachment,
+        agent: {
+          provider: "codex",
+          cwd: "/worktree",
+          model: "gpt-6.2",
+          currentModeId: "full-access",
+          thinkingOptionId: "high",
+          options: {},
+        },
+      },
+      onStart,
+    });
+
+    expect(createdId).toBe("agent-new");
+    expect(onStart).toHaveBeenCalledTimes(1);
+    const sentMessage = onStart.mock.calls[0][0];
+    expect(mocks.handoff).toHaveBeenCalledWith(
+      "host-1",
+      "agent-new",
+      expect.objectContaining({
+        kind: "user_message",
+        clientMessageId: sentMessage.messageId,
+        text: "Stage and commit",
+        attachments: [attachment],
+      }),
+    );
+  });
+
+  it("skips handoff when onStart does not return an agent id", async () => {
+    const onStart = vi.fn().mockResolvedValue(undefined);
+
+    const createdId = await startBotForkChat({
+      serverId: "host-1",
+      fork: {
+        prompt: "Stage and commit",
+        attachment: {
+          type: "text",
+          title: "Chat history",
+          mimeType: "text/plain",
+          text: "Earlier turns",
+        },
+        agent: {
+          provider: "codex",
+          cwd: "/worktree",
+          model: null,
+          currentModeId: null,
+          thinkingOptionId: null,
+          options: {},
+        },
+      },
+      onStart,
+    });
+
+    expect(createdId).toBeUndefined();
+    expect(mocks.handoff).not.toHaveBeenCalled();
   });
 });

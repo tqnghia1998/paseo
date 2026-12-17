@@ -932,6 +932,14 @@ export const UserMessageAuthorSchema = z.object({
   avatarRevision: z.string().nullable().optional(),
 });
 
+export const TimelineChatHistoryAttachmentSchema = z.object({
+  type: z.literal("text"),
+  mimeType: z.literal("text/plain"),
+  contextKind: z.literal("chat_history"),
+  title: z.string().nullable().optional(),
+  text: z.string(),
+});
+
 // zod-aot 0.20.4 miscompiles this as a nested discriminated union by omitting
 // the inner tool_call branch from the generated outer dispatch.
 export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknown> = z.union([
@@ -942,6 +950,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     clientMessageId: z.string().optional(),
     images: z.array(UploadedImageSchema).optional(),
     author: UserMessageAuthorSchema.optional(),
+    attachments: z.array(TimelineChatHistoryAttachmentSchema).optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),

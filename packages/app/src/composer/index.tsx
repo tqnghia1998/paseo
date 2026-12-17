@@ -193,6 +193,11 @@ import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attach
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
 import { ComposerGithubPicker } from "./github-picker";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import {
+  ChatHistoryViewerModal,
+  extractComposerChatHistoryPreview,
+  type ChatHistoryPreview,
+} from "@/patches/vibing/chat-history-viewer";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
 import { useForgeSearchQuery } from "@/git/use-forge-search-query";
@@ -1108,6 +1113,7 @@ function ComposerContentImpl({
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
+  const [chatHistoryPreview, setChatHistoryPreview] = useState<ChatHistoryPreview | null>(null);
   const attachButtonRef = useRef<View | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);
   const pluginAttachments = usePluginAttachmentPicker({
@@ -1840,6 +1846,11 @@ function ComposerContentImpl({
 
   const handleOpenAttachment = useCallback(
     (attachment: ComposerAttachment) => {
+      const chatHistory = extractComposerChatHistoryPreview(attachment);
+      if (chatHistory) {
+        setChatHistoryPreview(chatHistory);
+        return;
+      }
       openComposerAttachment({
         attachment,
         setLightboxMetadata,
@@ -2186,6 +2197,9 @@ function ComposerContentImpl({
   const handleLightboxClose = useCallback(() => {
     setLightboxMetadata(null);
   }, []);
+  const handleChatHistoryClose = useCallback(() => {
+    setChatHistoryPreview(null);
+  }, []);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
     () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
     [lightboxMetadata],
@@ -2447,6 +2461,7 @@ function ComposerContentImpl({
         }
       >
         <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
+        <ChatHistoryViewerModal preview={chatHistoryPreview} onClose={handleChatHistoryClose} />
         {/* Input area */}
         <View
           style={inputAreaContainerStyle}
