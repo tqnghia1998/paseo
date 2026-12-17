@@ -1,7 +1,7 @@
 # better-paseo
 
 Bundled from [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) at
-`d42a516863f6358b640ef50e1a5eab19c33a4873` (version 1.9.0, MIT).
+`9cef867a3765105cc54592abb38ec27c563280bf` (version 1.9.0, MIT).
 
 Regenerate with `node scripts/vendor-community-plugins.mjs better-paseo` in the Paseo fork.
 Generated code uses the host SDK, React, React Native, React Query and Zod.

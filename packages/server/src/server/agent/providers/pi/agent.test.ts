@@ -87,7 +87,7 @@ test("restricted Pi planners launch without tools or discovered resources and re
   ])
     expect(launch.argv).toContain(flag);
   expect(launch.extensionPaths).toHaveLength(1);
-  const listeners = await loadPaseoExtensionListeners(launch.extensionPaths![0]);
+  const { listeners } = await loadPaseoExtensionListeners(launch.extensionPaths![0]);
   expect(await listeners.get("tool_call")!({ toolName: "bash" })).toEqual({
     block: true,
     reason: "Tools are disabled for restricted planning.",

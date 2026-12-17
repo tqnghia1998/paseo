@@ -27,7 +27,7 @@ const plugins = [
   {
     id: "better-paseo",
     repository: "RoundRedDot/better-paseo",
-    revision: "d42a516863f6358b640ef50e1a5eab19c33a4873",
+    revision: "9cef867a3765105cc54592abb38ec27c563280bf",
     patch: "better-paseo-vibing.patch",
     bundleDependencies: true,
   },

@@ -749,6 +749,23 @@ function createPiPaseoExtensionFile({
 }: PiPaseoExtensionOptions): PiTempFile {
   const dir = mkdtempSync(join(tmpdir(), "paseo-pi-extension-"));
   const filePath = join(dir, "paseo-integration.mjs");
+  let promptHook = "";
+  if (systemPrompt) {
+    promptHook = restrictToConfiguredMcp
+      ? `pi.on("before_agent_start", () => ({ systemPrompt: ${JSON.stringify(systemPrompt)} }));`
+      : `// Returning \`systemPrompt\` makes Pi replace the whole prompt for the run and drop the
+	  // sections that extensions after this one write, such as Pi's own mcp_servers section.
+	  // Pi releases without \`systemPromptOptions\` only accept the whole prompt back.
+	  pi.on("before_agent_start", async (event) => {
+	    const append = ${JSON.stringify(systemPrompt)};
+	    const sections = event.systemPromptOptions?.sections;
+	    if (sections) {
+	      sections.paseo_system_prompt = append;
+	      return undefined;
+	    }
+	    return { systemPrompt: event.systemPrompt + "\\n\\n" + append };
+	  });`;
+  }
   writeFileSync(
     filePath,
     `
@@ -836,24 +853,7 @@ function createPiPaseoExtensionFile({
 	    }
 	  }
 
-	  ${
-      systemPrompt
-        ? restrictToConfiguredMcp
-          ? `pi.on("before_agent_start", () => ({ systemPrompt: ${JSON.stringify(systemPrompt)} }));`
-          : `// Returning \`systemPrompt\` makes Pi replace the whole prompt for the run and drop the
-	  // sections that extensions after this one write, such as Pi's own mcp_servers section.
-	  // Pi releases without \`systemPromptOptions\` only accept the whole prompt back.
-	  pi.on("before_agent_start", async (event) => {
-	    const append = ${JSON.stringify(systemPrompt)};
-	    const sections = event.systemPromptOptions?.sections;
-	    if (sections) {
-	      sections.paseo_system_prompt = append;
-	      return undefined;
-	    }
-	    return { systemPrompt: event.systemPrompt + "\\n\\n" + append };
-	  });`
-        : ""
-    }
+	  ${promptHook}
 
 	  pi.on("session_start", async (_event, ctx) => {
 	    emitEntryCapture(ctx, "session_start");

@@ -899,10 +899,11 @@ class AcpTransport {
         args: options.options.command.slice(1),
         env: process.env,
       };
-      const effectiveEnv: Record<string, string> = {};
-      for (const [key, value] of Object.entries(launch.env)) {
-        if (typeof value === "string") effectiveEnv[key] = value;
-      }
+      const effectiveEnv = Object.fromEntries(
+        Object.entries(launch.env).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      );
       Object.assign(effectiveEnv, options.env);
       effectiveLaunch = {
         command: launch.command,

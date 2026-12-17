@@ -9565,7 +9565,6 @@ export class Session {
           error: null,
         },
       });
-      await this.syncWorkspaceGitObserverForWorkspace(workspace);
       await this.emitWorkspaceUpdateForWorkspaceId(workspace.workspaceId);
       await this.workspaceObservation.reconcileNow();
       void this.workspaceGitService
