@@ -9457,17 +9457,26 @@ function StatusBadge2({ colors: colors2, tokens, bucket, backdrop }) {
   );
 }
 var RING_PERIOD_MS = 900;
+var RING_CSS = `
+@keyframes pbot-status-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-pbot-ring] { animation: pbot-status-rotate ${RING_PERIOD_MS}ms linear infinite; }
+}`;
 var ringProgress = new Animated.Value(0);
 var ringRotation = ringProgress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
 var ringUsers = 0;
 var ringLoop = null;
 function useRingClock() {
   useEffect7(() => {
+    if (Platform9.OS === "web") {
+      ensureStyle("pbot-status-rotate", RING_CSS);
+      return;
+    }
     ringUsers += 1;
     if (!ringLoop) {
       ringProgress.setValue(0);
       ringLoop = Animated.loop(
-        Animated.timing(ringProgress, { toValue: 1, duration: RING_PERIOD_MS, easing: Easing.linear, useNativeDriver: Platform9.OS !== "web" })
+        Animated.timing(ringProgress, { toValue: 1, duration: RING_PERIOD_MS, easing: Easing.linear, useNativeDriver: true })
       );
       ringLoop.start();
     }
@@ -9483,10 +9492,14 @@ function useRingClock() {
 }
 function StatusRing({ color: color2, backdrop }) {
   const rotate = useRingClock();
+  const [offset] = useState9(() => -(Date.now() % RING_PERIOD_MS));
+  const arcStyle = { position: "absolute", width: 12, height: 12 };
+  const webProps = { dataSet: { pbotRing: "" }, style: { ...arcStyle, animationDelay: `${offset}ms` } };
   const circle = { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 };
+  const arc = /* @__PURE__ */ jsx9(View8, { style: { ...circle, borderColor: "transparent", borderTopColor: color2, opacity: 0.9 } });
   return /* @__PURE__ */ jsxs8(View8, { style: { width: RING_FRAME, height: RING_FRAME, borderRadius: RING_FRAME / 2, alignItems: "center", justifyContent: "center", backgroundColor: backdrop }, children: [
     /* @__PURE__ */ jsx9(View8, { style: { ...circle, position: "absolute", borderColor: color2, opacity: 0.3 } }),
-    /* @__PURE__ */ jsx9(Animated.View, { style: { position: "absolute", width: 12, height: 12, transform: [{ rotate }] }, children: /* @__PURE__ */ jsx9(View8, { style: { ...circle, borderColor: "transparent", borderTopColor: color2, opacity: 0.9 } }) }),
+    Platform9.OS === "web" ? /* @__PURE__ */ jsx9(View8, { ...webProps, children: arc }) : /* @__PURE__ */ jsx9(Animated.View, { style: { ...arcStyle, transform: [{ rotate }] }, children: arc }),
     /* @__PURE__ */ jsx9(View8, { style: { width: 6, height: 6, borderRadius: 3, backgroundColor: color2 } })
   ] });
 }

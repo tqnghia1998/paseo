@@ -316,3 +316,44 @@ test("the plugin's remaining mode branches are the documented exceptions only", 
   const unknown = normalised.filter((line) => !known.some((pattern) => pattern.test(line)));
   assert.deepEqual(unknown, []);
 });
+
+test("Bots rings use CSS on web and share one native clock until the last unmount", () => {
+  const hook = declaration("useRingClock");
+  const platform = { OS: "web" };
+  const cleanups = [];
+  const events = [];
+  const sandbox = vm.createContext({
+    [hook.match(/Platform\d*/)[0]]: platform,
+    [hook.match(/useEffect\d*/)[0]]: (effect) => cleanups.push(effect()),
+    ensureStyle: (_, css) => events.push(css),
+    ringRotation: {},
+    ringProgress: { setValue() {} },
+    Easing: { linear: 1 },
+    Animated: {
+      timing: (_, options) => assert.equal(options.useNativeDriver, true),
+      loop: () => ({ start: () => events.push("start"), stop: () => events.push("stop") }),
+    },
+  });
+  vm.runInContext(
+    ["RING_PERIOD_MS", "RING_CSS", "ringUsers", "ringLoop"].map(declaration).join("\n") +
+      "\n" +
+      hook,
+    sandbox,
+  );
+  sandbox.useRingClock();
+  assert.equal(events.length, 1);
+  const css = events.pop();
+  assert.match(css, /prefers-reduced-motion: no-preference/);
+  assert.match(css, /\[data-pbot-ring\].*animation: pbot-status-rotate 900ms linear infinite/);
+  assert.match(css, /transform: rotate\(360deg\)/);
+  assert.match(declaration("StatusRing"), /dataSet: \{ pbotRing:/);
+  assert.equal(cleanups.pop(), undefined);
+
+  platform.OS = "ios";
+  sandbox.useRingClock();
+  sandbox.useRingClock();
+  cleanups.pop()();
+  assert.deepEqual(events, ["start"]);
+  cleanups.pop()();
+  assert.deepEqual(events, ["start", "stop"]);
+});
