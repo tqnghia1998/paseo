@@ -740,6 +740,8 @@ interface WorkspaceGitServiceOptions {
   deps?: Partial<WorkspaceGitServiceDependencies>;
   /** How long a workspace target outlives its last listener; 0 releases it immediately. */
   releaseGraceMs?: number;
+  /** Skip background git fetch timers and forge PR/MR polling; on-demand reads still work. */
+  disableBackgroundPolling?: boolean;
 }
 
 class WorkspaceGitServiceDisposedError extends Error {
@@ -1063,6 +1065,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   private readonly paseoHome: string;
   private readonly worktreesRoot: string | undefined;
   private readonly releaseGraceMs: number;
+  private readonly disableBackgroundPolling: boolean;
   private readonly fileObserver: FileObserver;
   private readonly deps: WorkspaceGitServiceDependencies;
   private readonly forgeResolver: ForgeResolver;
@@ -1137,6 +1140,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     this.paseoHome = options.paseoHome;
     this.worktreesRoot = options.worktreesRoot;
     this.releaseGraceMs = options.releaseGraceMs ?? WORKSPACE_GIT_RELEASE_GRACE_MS;
+    this.disableBackgroundPolling = options.disableBackgroundPolling === true;
     this.fileObserver = options.fileObserver ?? createFileObserver();
     this.deps = resolveWorkspaceGitServiceDeps({
       subscribe: this.fileObserver.subscribe.bind(this.fileObserver),
@@ -4470,7 +4474,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target: WorkspaceGitTarget,
     resolvedOverride?: ForgeResolution,
   ): void {
-    if (!this.isActiveForgeObservedWorkspaceTarget(target)) {
+    if (this.disableBackgroundPolling || !this.isActiveForgeObservedWorkspaceTarget(target)) {
       this.stopForgePrStatusPollForTarget(target);
       return;
     }
@@ -5846,6 +5850,9 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     consecutiveErrors: number,
     delayMs: number,
   ): void {
+    if (this.disableBackgroundPolling) {
+      return;
+    }
     if (target.fetchState.kind === "scheduled") {
       clearTimeout(target.fetchState.timer);
     }

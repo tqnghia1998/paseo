@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 // Vibing ships only these built-ins; the standalone bundler uses the same list.
 export const builtinPlugins = [
   "antigravity-provider",
-  "claude-usage-source",
   "codex-usage-source",
   "ais-switch-usage-source",
   "paseo-bots",

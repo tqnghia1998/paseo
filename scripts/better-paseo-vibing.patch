@@ -1,5 +1,5 @@
 diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
-index 60b7f6e8aa4f381e1970e9804b3230b9bc8c99d4..8b1c0c396b26072477b14eb9fd27e96bd5127287 100644
+index 60b7f6e..8b1c0c3 100644
 --- a/client/components/markdown/render/local-link.tsx
 +++ b/client/components/markdown/render/local-link.tsx
 @@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
@@ -20,7 +20,7 @@ index 60b7f6e8aa4f381e1970e9804b3230b9bc8c99d4..8b1c0c396b26072477b14eb9fd27e96b
              .then((result) => {
                if (result.errorKind === "missing") return copyLabel();
 diff --git a/client/components/use-link-card.ts b/client/components/use-link-card.ts
-index 96005a2c1333478f3d38f2d83f38e603a6870949..1a3710f62066442e1f7bf0daf52795982692d67d 100644
+index 96005a2..1a3710f 100644
 --- a/client/components/use-link-card.ts
 +++ b/client/components/use-link-card.ts
 @@ -5,7 +5,8 @@ import { usePaseo, useRpc } from "@getpaseo/plugin/client";
@@ -64,7 +64,7 @@ index 96005a2c1333478f3d38f2d83f38e603a6870949..1a3710f62066442e1f7bf0daf5279598
    // own: a settings change never releases the pane, so an open card stays.
    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per pane; the effect below keeps it current
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index 486c07f2caf4c32a260a355db1a3938c2ed8ca30..657695c550f3058879c91bdb7a73630a3de3f8e4 100644
+index 486c07f..657695c 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
 @@ -5,7 +5,7 @@ import * as pluginClient from "@getpaseo/plugin/client";
@@ -91,8 +91,50 @@ index 486c07f2caf4c32a260a355db1a3938c2ed8ca30..657695c550f3058879c91bdb7a73630a
      const { path: targetPath, lines, pdf } = fileTarget;
      const absolutePath = home && targetPath.startsWith("~/") ? home + targetPath.slice(1) : targetPath;
      if (sidebar) {
+diff --git a/client/highlight.ts b/client/highlight.ts
+index 6a499f9..8bb196b 100644
+--- a/client/highlight.ts
++++ b/client/highlight.ts
+@@ -196,33 +196,9 @@ function fetchLines(key: string, call: HighlightCall, request: HighlightRequest)
+ }
+ 
+ /**
+- * The daemon's tokens for this block, or null while none are available. Null is
+- * the caller's cue to keep drawing its own fallback: it covers the first paint,
+- * a language the daemon cannot highlight, and a call that failed.
++ * Vibing slim mode: skip daemon Shiki RPCs and render immediately with the
++ * built-in lightweight synchronous syntax highlighter (`renderSyntaxLine`).
+  */
+-export function useHighlightedLines(request: HighlightRequest): HighlightResponse {
+-  const call: HighlightCall = useRpc(highlightRpc);
+-  const { code, language, filename, dark, diffBodyCode, enabled = true } = request;
+-  const key = useMemo(() => {
+-    if (code.length === 0) return null;
+-    perfCount("highlight.cacheKey");
+-    return cacheKey(request);
+-  }, [code, language, filename, dark, diffBodyCode]);
+-  // Reading the cache during render, not in an effect, is what removes the
+-  // unhighlighted frame on a block that was tokenised once already.
+-  const cached = key !== null ? (cache.get(key) ?? null) : null;
+-  const [, bumpRevision] = useState(0);
+-
+-  useEffect(() => {
+-    if (!enabled || key === null || cache.has(key)) return;
+-    let mounted = true;
+-    void fetchLines(key, call, { code, language, filename, dark, diffBodyCode }).then(() => {
+-      if (mounted) bumpRevision((revision) => revision + 1);
+-    });
+-    return () => {
+-      mounted = false;
+-    };
+-  }, [key, call, code, language, filename, dark, diffBodyCode, enabled]);
+-
+-  return cached ?? EMPTY_RESPONSE;
++export function useHighlightedLines(_request: HighlightRequest): HighlightResponse {
++  return EMPTY_RESPONSE;
+ }
 diff --git a/client/i18n/file-open-error.ts b/client/i18n/file-open-error.ts
-index cedb81c0bf517127df6841e0a701fbb4f5468151..d67b2136f6583d4106263d1b941dfd26a6061b8b 100644
+index cedb81c..d67b213 100644
 --- a/client/i18n/file-open-error.ts
 +++ b/client/i18n/file-open-error.ts
 @@ -47,6 +47,41 @@ export function copyOpenerFallback(
@@ -150,8 +192,210 @@ index cedb81c0bf517127df6841e0a701fbb4f5468151..d67b2136f6583d4106263d1b941dfd26
      .then((result) => {
        if (result.errorKind === "missing" && onMissing) return onMissing();
        if (result.error && !copyOpenerFallback(result, cwd, path, toast)) toast.error(fileOpenError(result));
+diff --git a/client/settings-page.tsx b/client/settings-page.tsx
+index cf40ab3..77027ca 100644
+--- a/client/settings-page.tsx
++++ b/client/settings-page.tsx
+@@ -1,23 +1,12 @@
+-import { useHomeDirectory } from "./state/home-directory";
+-import { UPDATE_INDICATOR_COLOR } from "./ui/update-indicator";
+ import { useRpc } from "@getpaseo/plugin/client";
+-import { updateCheckRpc } from "../shared/update-check";
+-import { hasAgentUpdate, type AgentUpdate } from "../shared/agent-updates";
+-import { TimelineTranslationSettings } from "./translation/settings";
+-import { clearTranslationSettingsTarget, translationSettingsTarget } from "./translation/navigation";
+-import { useAgentUpdates } from "./agent-updates";
+-import { recordPluginUpdate, useKnownPluginUpdate } from "./tasks/board/update-indicator";
+-import { openTerminalRpc, updateCommand } from "../shared/open-terminal";
+-import React, { useEffect, useMemo, useRef, useState } from "react";
+-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
+-import { copyText, Icon, TextInput } from "@getpaseo/plugin/client/ui";
++import React, { useMemo, useRef, useState } from "react";
++import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+ import { DETAILS_FONT_SIZE_DEFAULT, DETAILS_FONT_SIZE_MIN, DETAILS_FONT_SIZE_MAX, PASS_THROUGH_TOOLS_MAX_LENGTH, clampDetailsFontSize } from "../shared/preferences-settings";
+ import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+-import { codeSurface, itemRootFont } from "./components/host-font-escape";
++import { itemRootFont } from "./components/host-font-escape";
+ import { radiusV2, space, buildThemeTokens, inlineCodeColor, type ExtendedThemeTokens } from "./components/theme-tokens";
+ import { ensureEmbeddedFonts } from "./components/embed-fonts";
+ import { pluginRoot } from "./components/focus-ring";
+-import { MarkdownView } from "./components/markdown/markdown-view";
+ import { useHostAppearance } from "./ui/tokens/host-appearance-shim";
+ import { useHostLanguageVersion } from "./i18n/host-language";
+ import { surfaceProps } from "./components/view-props";
+@@ -50,26 +39,16 @@ import {
+   needsHostAppearance,
+ } from "./ui/tokens/typography";
+ import { usePreferenceSettings } from "./state/preference-sync-slot";
+-import { useCopy } from "./ui/use-copy";
+ import { useWideHostColumn } from "./ui/wide-host-column";
+ import { SettingsPreview } from "./settings-preview";
+-import { selectionCodeText } from "./components/selection-actions";
+-import { CommandBand } from "./ui/command-band";
+-import { SelectableSpan, SelectableText } from "./ui/prose-text";
+-import { Group, PHONE_PREVIEW_WIDTH, PlainButton, ResetRow, Section, SectionNote, Segmented, SettingsTips, SettingRow, Toggle, controlStyles, settingsTextStyle, type PageLook } from "./settings-controls";
++import { Group, PHONE_PREVIEW_WIDTH, ResetRow, Section, SectionNote, Segmented, SettingsTips, SettingRow, Toggle, controlStyles, settingsTextStyle, type PageLook } from "./settings-controls";
+ import { FileOpenChoices } from "./settings-file-open";
+ import { installedEditorsRpc } from "../shared/file-rpc";
+ import { FILE_OPEN_APPS, type FileOpenApp } from "../shared/file-open-apps";
+-import { setSettingsTab, useSettingsTab, type SettingsTab } from "./settings-tab";
+-import { TasksSettingsPanel } from "./tasks/settings/tasks-panel";
+ import type { SyncStatus } from "./state/preference-sync";
+ import { resolveLanguage, type SettingsLanguagePreference } from "./i18n/settings-strings";
+ import { SETTINGS_STRINGS, type SettingsStrings } from "./i18n/settings-page-strings";
+ import { describeMonoSource } from "./settings-mono-source";
+-import { ProviderLogo, providerBrand } from "./components/provider-logo";
+-import { tildePath } from "./tasks/cards/format";
+-import { releaseNotesMarkdown } from "./release-notes";
+-import { selectionColorProps } from "./components/text-selection";
+ 
+ /** What the settings page says about the daemon store, or null when all is well. */
+ function storageHint(sync: SyncStatus, t: SettingsStrings): string | null {
+@@ -838,16 +817,8 @@ function VersionSection({ look, language, version, autoUpdateCheck, native, agen
+ }
+ 
+ /** Settings content mounted by Paseo under the selected host's Plugin settings. */
+-export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfaceProps) {
++export function BetterPaseoSettingsPage({ theme, layout }: PluginSurfaceProps) {
+   const preferences = useEnhancerPreferences();
+-  // The selected settings section persists across page mounts.
+-  const tab = useSettingsTab();
+-  const [translationTarget] = useState(translationSettingsTarget);
+-  useEffect(() => { if (translationTarget) clearTranslationSettingsTarget(); }, [translationTarget]);
+-  const version = useVersionCheck(host.id);
+-  const knownUpdate = useKnownPluginUpdate(host.id);
+-  const agents = useAgentUpdates(host.id);
+-  const updateAvailable = knownUpdate || hasAgentUpdate(agents.state);
+   // The settings screen reads (and, through the store, saves) the daemon
+   // record itself, so it works with no chat open.
+   const sync = usePreferenceSettings();
+@@ -974,9 +945,6 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
+           </View>} /> : null}
+       </Section>
+ 
+-      {/* Translation also serves the Tasks board, which does not depend on the chat switch. */}
+-      {!translationTarget ? <TimelineTranslationSettings look={look} /> : null}
+-
+       <Section title={t.sectionAppearance} look={look}>
+         <SettingRow
+           title={t.accentTitle}
+@@ -1411,33 +1379,15 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
+       style={[styles.container, compact ? styles.pageInset : null, { backgroundColor: tokens.v2.surface0 }]}
+     >
+       <View style={compact ? null : styles.introDesktop}>
+-        <View style={tab === "display" ? styles.tabs : null}>
+-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+-            <Segmented<SettingsTab>
+-              label={t.tabsLabel}
+-              value={tab}
+-              options={[
+-                { value: "display", label: t.tabDisplay },
+-                { value: "tasks", label: t.tabTasks },
+-                { value: "version", label: t.tabVersion, badge: updateAvailable ? t.versionBadge : undefined },
+-              ]}
+-              onChange={setSettingsTab}
+-              look={look}
+-              contentWidth
+-            />
+-          </ScrollView>
+-        </View>
+-        {tab === "display" ? (
+-          <>
+-            <Text style={[styles.title, settingsTextStyle(tokens, 2), { color: tokens.foreground, fontFamily: tokens.fontUi }]}>
+-              {t.pageTitle}
+-            </Text>
+-            <Text style={[styles.rowNote, settingsTextStyle(tokens, -1), { color: tokens.foregroundMuted, fontFamily: tokens.fontUi }]}>
+-              {t.pageIntro}
+-            </Text>
+-          </>
+-        ) : null}
+-        {hint && tab === "display" ? (
++        <>
++          <Text style={[styles.title, settingsTextStyle(tokens, 2), { color: tokens.foreground, fontFamily: tokens.fontUi }]}>
++            {t.pageTitle}
++          </Text>
++          <Text style={[styles.rowNote, settingsTextStyle(tokens, -1), { color: tokens.foregroundMuted, fontFamily: tokens.fontUi }]}>
++            {t.pageIntro}
++          </Text>
++        </>
++        {hint ? (
+           <Text
+             accessibilityRole="alert"
+             style={[
+@@ -1455,12 +1405,7 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
+         ) : null}
+       </View>
+ 
+-      {tab === "display" && translationTarget ? <TimelineTranslationSettings look={look} /> : null}
+-      {tab === "version" ? (
+-        <VersionSection key={host.id} look={look} language={resolveLanguage(preferences.language)} version={version} autoUpdateCheck={preferences.autoUpdateCheck} native={native} agents={agents} host={host} knownUpdate={knownUpdate} />
+-      ) : tab === "tasks" ? (
+-        <TasksSettingsPanel look={look} theme={theme} side={side} hostId={host?.id} layout={{ compact, platform }} />
+-      ) : side ? (
++      {side ? (
+         <View style={styles.columns}>
+           <View style={styles.optionsColumn}>
+             {options}
+diff --git a/client/settings-screen.ts b/client/settings-screen.ts
+index 7a192ec..e79fe9c 100644
+--- a/client/settings-screen.ts
++++ b/client/settings-screen.ts
+@@ -1,24 +1,17 @@
+-import { registerTranslationSettingsOpener } from "./translation/navigation";
+ import type { PluginClientContext } from "@getpaseo/plugin/client";
+-import { SETTINGS_SCREEN_TITLES } from "./i18n/settings-strings";
++import { SETTINGS_SCREEN_TITLES, resolveLanguage } from "./i18n/settings-strings";
+ import { subscribeHostLanguage } from "./i18n/host-language";
+-import { BetterPaseoSettingsPage } from "./tasks/chunk/load";
++import { getEnhancerPreferences, subscribeEnhancerPreferences } from "./preferences";
++import { BetterPaseoSettingsPage } from "./settings-page";
+ import { SETTINGS_SCREEN_ID } from "./settings-tab";
+-import { onTasksLanguageChange, resolveTasksLanguage } from "./tasks/i18n";
+ 
+ /**
+- * Registers Better Paseo's one settings screen: the chat options and the
+- * Tasks board's, as two halves of one page. Paseo lists it in the plugin's
+- * menu under Settings > Plugins and heads the page with its title, which is a
+- * plain string: it follows the language by registering again, with the same
+- * component, so an open page keeps its state. The page itself is in the
+- * Tasks chunk (`chunk/load.tsx`), fetched when it opens, so the bundle every
+- * connect loads leaves it out. Returns the cleanup.
++ * Registers Better Paseo's chat display settings screen in Vibing without
++ * pulling in the Tasks board chunk or translation navigation.
+  */
+ export function contributeSettingsScreen(client: PluginClientContext): () => void {
+-  const removeTranslationOpener = registerTranslationSettingsOpener(client.paseo, (id) => client.openSettings(id));
+   let live = true;
+-  let language = resolveTasksLanguage();
++  let language = resolveLanguage(getEnhancerPreferences().language);
+   const register = () => {
+     const remove = client.addSettingsScreen({
+       id: SETTINGS_SCREEN_ID,
+@@ -30,19 +23,17 @@ export function contributeSettingsScreen(client: PluginClientContext): () => voi
+   };
+   let remove = register();
+   const relabel = () => {
+-    const next = resolveTasksLanguage();
++    const next = resolveLanguage(getEnhancerPreferences().language);
+     if (!live || next === language) return;
+     language = next;
+     remove();
+     remove = register();
+   };
+-  const unsubscribeLanguage = onTasksLanguageChange(relabel);
+-  // iOS and Android learn the host's language from AsyncStorage after this first look.
++  const unsubscribePreferences = subscribeEnhancerPreferences(relabel);
+   const unsubscribeHostLanguage = subscribeHostLanguage(relabel);
+   return () => {
+     live = false;
+-    removeTranslationOpener();
+-    unsubscribeLanguage();
++    unsubscribePreferences();
+     unsubscribeHostLanguage();
+     remove();
+   };
 diff --git a/client/tasks/board/board-screen.tsx b/client/tasks/board/board-screen.tsx
-index f539876d4166ca2d9bc0da39a30ff109414f823d..4561192edfe2b6d74290849ccac7010f296da68a 100644
+index f539876..4561192 100644
 --- a/client/tasks/board/board-screen.tsx
 +++ b/client/tasks/board/board-screen.tsx
 @@ -23,6 +23,12 @@ import { BoardProjectIcons } from "../cards/project-icon";
@@ -186,7 +430,7 @@ index f539876d4166ca2d9bc0da39a30ff109414f823d..4561192edfe2b6d74290849ccac7010f
      <TasksTypography theme={props.theme}>
        <View {...pluginRoot} style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
 diff --git a/client/tasks/board/desktop-board.tsx b/client/tasks/board/desktop-board.tsx
-index 91956ccdbfe89d55559bbe671a22517c4f89f467..3faf3d97afcccc46777d8bacb9ac13e02678dede 100644
+index 91956cc..3faf3d9 100644
 --- a/client/tasks/board/desktop-board.tsx
 +++ b/client/tasks/board/desktop-board.tsx
 @@ -26,7 +26,7 @@ import { SWITCH_MS } from "../../ui/switch-track";
@@ -473,7 +717,7 @@ index 91956ccdbfe89d55559bbe671a22517c4f89f467..3faf3d97afcccc46777d8bacb9ac13e0
        onAccessibilityAction={(event) => {
          const action = event.nativeEvent.actionName;
 diff --git a/client/tasks/board/details-sidebar.tsx b/client/tasks/board/details-sidebar.tsx
-index 61f2214286393bfc61503f8e82e87c8b24eec218..7411952f8731c144e480e37201e627017ff8c8df 100644
+index 61f2214..7411952 100644
 --- a/client/tasks/board/details-sidebar.tsx
 +++ b/client/tasks/board/details-sidebar.tsx
 @@ -17,9 +17,8 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
@@ -791,7 +1035,7 @@ index 61f2214286393bfc61503f8e82e87c8b24eec218..7411952f8731c144e480e37201e62701
  export function sidebarCard(board: BoardController, id: string | null): TaskCard | undefined {
    return id ? board.cardById(id) : undefined;
 diff --git a/client/tasks/board/filter-bar.tsx b/client/tasks/board/filter-bar.tsx
-index 6e5e9382c7b48b2f779b55b83465e4057c02068f..818d9b324338ec96079e813ce439b9168e3d5286 100644
+index 6e5e938..818d9b3 100644
 --- a/client/tasks/board/filter-bar.tsx
 +++ b/client/tasks/board/filter-bar.tsx
 @@ -573,10 +573,10 @@ function DesktopFilterBarView(props: {
@@ -863,7 +1107,7 @@ index 6e5e9382c7b48b2f779b55b83465e4057c02068f..818d9b324338ec96079e813ce439b916
              />
            </MenuButton>
 diff --git a/client/tasks/board/filter-options.ts b/client/tasks/board/filter-options.ts
-index d6df20459730980100efd7c81f6a4693ddb781cb..a482ad7a1180b72a53dc76d40540bcdd725e758d 100644
+index d6df204..a482ad7 100644
 --- a/client/tasks/board/filter-options.ts
 +++ b/client/tasks/board/filter-options.ts
 @@ -280,19 +280,18 @@ export type ChipGroupKind = "workspace" | "label" | "agent" | "host";
@@ -924,7 +1168,7 @@ index d6df20459730980100efd7c81f6a4693ddb781cb..a482ad7a1180b72a53dc76d40540bcdd
  
  /**
 diff --git a/client/tasks/board/filter-sheet.tsx b/client/tasks/board/filter-sheet.tsx
-index f7b07fc57311cf6640bac7b868bd8be31d9009fa..8277f746e18cfc5067d709f79a5537cefcf05093 100644
+index f7b07fc..8277f74 100644
 --- a/client/tasks/board/filter-sheet.tsx
 +++ b/client/tasks/board/filter-sheet.tsx
 @@ -183,40 +183,40 @@ export function FilterSheetBody(props: {
@@ -994,7 +1238,7 @@ index f7b07fc57311cf6640bac7b868bd8be31d9009fa..8277f746e18cfc5067d709f79a5537ce
            {workspacesOpen && shown.workspaceGroups.length > 0 ? (
              <SheetSearch
 diff --git a/client/tasks/board/phone-board.tsx b/client/tasks/board/phone-board.tsx
-index 810cbc1a13ca3f76a2093ae5c668b5c823f9ad0e..77e933fd2ba868a2e692f5c240b372e69f05eb7c 100644
+index 810cbc1..77e933f 100644
 --- a/client/tasks/board/phone-board.tsx
 +++ b/client/tasks/board/phone-board.tsx
 @@ -51,7 +51,7 @@ import { PhoneSearch } from "./phone-search";
@@ -1015,7 +1259,7 @@ index 810cbc1a13ca3f76a2093ae5c668b5c823f9ad0e..77e933fd2ba868a2e692f5c240b372e6
    const { screen, board, rootRef } = props;
    const theme = screen.theme;
 diff --git a/client/tasks/board/sidebar-model.ts b/client/tasks/board/sidebar-model.ts
-index 88355383313d2723bc44b4b4f8e9607be3fcc06f..1be8f4060ed1f08589f48e8a4d76a92c874a6d6d 100644
+index 8835538..1be8f40 100644
 --- a/client/tasks/board/sidebar-model.ts
 +++ b/client/tasks/board/sidebar-model.ts
 @@ -13,8 +13,12 @@ import { deviceSidebarSource, LEGACY_SIDEBAR_KEY } from "../device-settings";
@@ -1110,7 +1354,7 @@ index 88355383313d2723bc44b4b4f8e9607be3fcc06f..1be8f4060ed1f08589f48e8a4d76a92c
        ? { floatingWidth: tabletSidebarWidth(Number.POSITIVE_INFINITY, parsed.floatingWidth) }
        : {}),
 diff --git a/client/tasks/board/strings.ts b/client/tasks/board/strings.ts
-index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab560deff314 100644
+index 66f5336..b685156 100644
 --- a/client/tasks/board/strings.ts
 +++ b/client/tasks/board/strings.ts
 @@ -6,39 +6,39 @@ import type { TasksLanguage } from "../i18n";
@@ -1563,7 +1807,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
  };
  
 diff --git a/client/tasks/cards/card-menu.tsx b/client/tasks/cards/card-menu.tsx
-index 48363151338b6b2fc2734fdb5818c961a5c9f6ee..74a1878d67ad647b537e009373af42e0a673d5c8 100644
+index 4836315..74a1878 100644
 --- a/client/tasks/cards/card-menu.tsx
 +++ b/client/tasks/cards/card-menu.tsx
 @@ -76,12 +76,12 @@ export function cardMenuSections(card: TaskCard, strings: ReturnType<typeof card
@@ -1585,7 +1829,7 @@ index 48363151338b6b2fc2734fdb5818c961a5c9f6ee..74a1878d67ad647b537e009373af42e0
    const filterItems = filters
      ? filterRows.flatMap(([by, label, icon, shortcut, detail]) => {
 diff --git a/client/tasks/cards/strings.ts b/client/tasks/cards/strings.ts
-index 50a8fb9d16010beee4348747953bd3ae15f8ed24..97c5feda93341ea58ff83ddf5ea509fd48caf937 100644
+index 50a8fb9..97c5fed 100644
 --- a/client/tasks/cards/strings.ts
 +++ b/client/tasks/cards/strings.ts
 @@ -15,7 +15,7 @@ const en = {
@@ -1897,7 +2141,7 @@ index 50a8fb9d16010beee4348747953bd3ae15f8ed24..97c5feda93341ea58ff83ddf5ea509fd
      cachedHint: (count) => `缓存 ${count}`,
      createdAgo: (when) => `${when}创建`,
 diff --git a/client/tasks/chunk/entry.ts b/client/tasks/chunk/entry.ts
-index e689460d609c3795ab4a17035d4ce49a9b79fa9c..3fd522b16101fa1dd1a88ffdd22058934537faf4 100644
+index e689460..3fd522b 100644
 --- a/client/tasks/chunk/entry.ts
 +++ b/client/tasks/chunk/entry.ts
 @@ -1,7 +1,7 @@
@@ -1928,7 +2172,7 @@ index e689460d609c3795ab4a17035d4ce49a9b79fa9c..3fd522b16101fa1dd1a88ffdd2205893
      setSessionTokensLoader(null);
      setSessionTokensWatcher(null);
 diff --git a/client/tasks/contribute.tsx b/client/tasks/contribute.tsx
-index 61d204ea35d1f032a692b2e56ebb4c22f0a1b28e..9a5049f6ddb41267f49e71454b55b0ef812b70ef 100644
+index 61d204e..9a5049f 100644
 --- a/client/tasks/contribute.tsx
 +++ b/client/tasks/contribute.tsx
 @@ -75,6 +75,11 @@ export function contributeTasks(client: PluginClientContext): () => void {
@@ -1960,7 +2204,7 @@ index 61d204ea35d1f032a692b2e56ebb4c22f0a1b28e..9a5049f6ddb41267f49e71454b55b0ef
        return () => { removeCommand(); removeBinding(); removeAction(); };
      }
 diff --git a/client/tasks/data/index.ts b/client/tasks/data/index.ts
-index aefd566faacee76fe1bb1870404e3635b79ea5df..339f1f0050b53fc86988747f93632b29ef7e9ac0 100644
+index aefd566..339f1f0 100644
 --- a/client/tasks/data/index.ts
 +++ b/client/tasks/data/index.ts
 @@ -18,7 +18,7 @@ import type {
@@ -2259,7 +2503,7 @@ index aefd566faacee76fe1bb1870404e3635b79ea5df..339f1f0050b53fc86988747f93632b29
        }
        notify();
 diff --git a/client/tasks/shortcut-model.ts b/client/tasks/shortcut-model.ts
-index a16750b615d2652726839cef900757e929130323..ab8e17ce52998166df4057d79e98358376b0aaaa 100644
+index a16750b..ab8e17c 100644
 --- a/client/tasks/shortcut-model.ts
 +++ b/client/tasks/shortcut-model.ts
 @@ -1,4 +1,4 @@
@@ -2269,7 +2513,7 @@ index a16750b615d2652726839cef900757e929130323..ab8e17ce52998166df4057d79e983583
  
  type ShortcutInput = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 diff --git a/client/tools/transform.ts b/client/tools/transform.ts
-index 68ae6879b93731a0c6162dbec2aaf133cf629170..e9f3f6925c25ce013bab174d07f7e15fad523231 100644
+index 68ae687..e9f3f69 100644
 --- a/client/tools/transform.ts
 +++ b/client/tools/transform.ts
 @@ -30,6 +30,126 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
@@ -2417,8 +2661,293 @@ index 68ae6879b93731a0c6162dbec2aaf133cf629170..e9f3f6925c25ce013bab174d07f7e15f
    // An empty result still claims the item, so handoff must precede visibility filtering.
    if (leavesToolToOtherPlugins(input.item, preferences.passThroughTools)) return undefined;
    if (!showToolAtLevel(input.item, preferences.timelineLevel, standardFoldActive(preferences))) return { items: [] };
+diff --git a/index.client.tsx b/index.client.tsx
+index 4c5cd9c..f7f7e43 100644
+--- a/index.client.tsx
++++ b/index.client.tsx
+@@ -3,19 +3,14 @@ import type { PluginClientContext, PluginTimelineTransformerContribution } from
+ import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
+ import { z } from "zod";
+ import { contributeSettingsScreen } from "./client/settings-screen";
+-import { PluginUpdateIndicator } from "./client/plugin-update-indicator";
+ import { removeEmbeddedFonts, setEmbeddedFontLoader } from "./client/components/embed-fonts";
+-import { installChatFind } from "./client/components/chat-find";
+ import { installPointerFocusRing } from "./client/components/focus-ring";
+ import { getEnhancerPreferences } from "./client/preferences";
+ import { followPreference } from "./client/state/follow-preference";
+ import { readPreferencesAtStartup, watchPreferenceChanges } from "./client/state/preference-sync-slot";
+-import { perfSlashCommand } from "./client/debug/perf-command";
+ import { installTimelineLevelControl } from "./client/timeline-level-control";
+ import { chatFooterHost } from "./client/host-chat-footer";
+ import { ChatFooterWork } from "./client/chat-footer-work";
+-import { loadMark } from "./client/debug/load-marks";
+-import { scheduleLoadTraceDump } from "./client/debug/load-trace";
+ import { transformCompaction, transformToolCallAt } from "./client/tools/transform";
+ import { hostDropsItem, isSplitTodoCopy } from "./client/tools/host-dropped";
+ import { standardFoldActive } from "./client/tools/standard-fold";
+@@ -26,8 +21,6 @@ import { externalHistoryRows } from "./client/external-history";
+ import { embeddedFontsRpc } from "./shared/font-rpc";
+ import { markBitmapsRpc } from "./shared/mark-rpc";
+ import { setMarkLoader } from "./client/components/marks";
+-import { contributeTasks } from "./client/tasks/contribute";
+-import { registerPdfFilePanel } from "./client/details/host-frames";
+ import {
+   LiveToolCallRenderer,
+   LiveReasoningRenderer,
+@@ -44,7 +37,6 @@ function toJsonValue(value: unknown): JsonValue {
+ }
+ 
+ export default function contribute(client: PluginClientContext) {
+-  loadMark("contribute.start");
+   // The daemon's preferences, asked for before anything else: iOS and Android
+   // have no local copy, and a row's settings hook would ask only once rows
+   // mount. A record that differs from the defaults reaches the transformers
+@@ -83,17 +75,11 @@ export default function contribute(client: PluginClientContext) {
+   };
+   // Brand marks are read from the daemon by id, batched per tick, as rows draw them.
+   setMarkLoader((ids) => client.rpc(markBitmapsRpc, { ids }).then((result) => result.bitmaps));
+-  // Paseo's Ctrl+F cannot reveal rows this plugin draws; this bar can.
+-  const removeChatFind = followChat(installChatFind);
+   // A clicked row, chip or button keeps no focus ring; Tab focus does.
+   const removeFocusRing = installPointerFocusRing();
+ 
+-  // Configuration lives in the host Settings area: one page, with the chat
+-  // options and the Tasks board's as its two halves.
++  // Configuration lives in the host Settings area (chat display options only in Vibing).
+   const removeSettings = contributeSettingsScreen(client);
+-  // Older hosts do not offer an installed-plugin update indicator.
+-  const indicatorHost = client as PluginClientContext & { addUpdateIndicator?: (component: typeof PluginUpdateIndicator) => () => void };
+-  const removeUpdateIndicator = indicatorHost.addUpdateIndicator?.(PluginUpdateIndicator);
+ 
+   // Live chat timeline interception: render real tool calls, reasoning, and todos with enhanced UI.
+   // Standard folds successful edits into the assistant reply's work card
+@@ -285,38 +271,20 @@ export default function contribute(client: PluginClientContext) {
+     Component: LiveNoticeRenderer,
+   });
+ 
+-  // Debug only: `/bp-perf on|off|reset|dump [label]` for hosts without a console.
+-  const removePerfCommand = client.addSlashCommand(perfSlashCommand);
+-
+   // General → Agent steps from the chat: a composer pill and `/bp-timeline`.
+   const removeTimelineLevelControl = installTimelineLevelControl(client);
+   // Paseo 0.20.3+: the running work card under the chat when no row can hold it.
+   const removeChatFooterWork = chatFooterHost(client)?.addChatFooterItem({ id: "running-work", Component: ChatFooterWork });
+-  // The Tasks board: a screen, its sidebar entry and a Command Center item;
+-  // its options are the Tasks half of the settings page (docs/tasks-board.md).
+-  const removeTasks = contributeTasks(client);
+-  // Paseo 0.21+: DocumentFrame PDF preview panel for workspace .pdf files.
+-  const removePdfFilePanel = registerPdfFilePanel(client);
+-
+-  // Bench builds send this load's timing marks to the daemon machine.
+-  const stopLoadTrace = scheduleLoadTraceDump(client);
+-  loadMark("contribute.end");
+ 
+   return () => {
+-    stopLoadTrace();
+     stopPreferenceRead();
+     stopPreferenceWatch();
+-    removePdfFilePanel?.();
+-    removeTasks();
+     removeSettings();
+-    removeUpdateIndicator?.();
+-    removePerfCommand();
+     removeTimelineLevelControl();
+     removeChatFooterWork?.();
+     removeFonts();
+     setMarkLoader(null);
+     removeFocusRing();
+-    removeChatFind();
+     removeNotificationTransformer();
+     removeToolTransformer();
+     removeCompactionTransformer();
+diff --git a/index.server.ts b/index.server.ts
+index a02b662..4579756 100644
+--- a/index.server.ts
++++ b/index.server.ts
+@@ -4,15 +4,8 @@ import type { Stats } from "node:fs";
+ import { homedir, tmpdir } from "node:os";
+ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+ import type { PluginServerContext } from "@getpaseo/plugin/server";
+-import { updateCheckRpc } from "./shared/update-check";
+-import { agentUpdatesRpc } from "./shared/agent-updates";
+-import { createAgentUpdateCheck } from "./server/agent-updates";
+ import { providerFamilyRpc } from "./shared/provider-family-rpc";
+ import { providerIsCodex } from "./server/provider-family";
+-import { openTerminalRpc, updateCommand } from "./shared/open-terminal";
+-import { createUpdateCheck, startAutomaticUpdateCheck } from "./server/update-check";
+-import { pluginDataDir } from "./server/plugin-data";
+-import { openSystemTerminal } from "./server/open-terminal";
+ import { PREFERENCES_SETTINGS, type FileOpenApp } from "./shared/preferences-settings";
+ import { homeDirectoryRpc, isHtmlPath, installedEditorsRpc, MISSING_PREFIX, revealPathRpc, type FileOpenErrorKind } from "./shared/file-rpc";
+ import { embeddedFontsRpc } from "./shared/font-rpc";
+@@ -21,22 +14,14 @@ import { replyAttachment } from "./server/image-attachments";
+ import { readCodexImage } from "./server/codex-image";
+ import { imageRpc } from "./shared/image-rpc";
+ import { fileStatRpc } from "./shared/file-stat-rpc";
+-import { isPdfPath, pdfFileRpc, previewsAsText, textFileRpc } from "./shared/text-file-rpc";
+-import { previewPdfFile, previewTextFile } from "./server/text-file";
++import { previewsAsText, textFileRpc } from "./shared/text-file-rpc";
++import { previewTextFile } from "./server/text-file";
+ import { faviconRpc } from "./shared/favicon-rpc";
+-import { createFaviconLookup } from "./server/favicon";
+ import { linkTitleRpc } from "./shared/link-title-rpc";
+-import { createLinkTitleLookup } from "./server/link-title";
+ import { markBitmapsRpc } from "./shared/mark-rpc";
+ import { isNetworkOrDevicePath } from "./shared/network-path";
+-import { perfDumpRpc } from "./shared/perf-rpc";
+ import { EMBEDDED_FONTS } from "./server/font-data";
+-import { createHighlightService } from "./server/highlight-service";
+-import { HIGHLIGHT_WORKER } from "./server/highlight-worker-source";
+ import { MARK_BITMAPS } from "./server/mark-bitmaps";
+-import { writePerfDump } from "./server/perf-dump";
+-import { registerTasksServer } from "./server/tasks/register";
+-import { registerTimelineTranslation } from "./server/translation/service";
+ import { registerTurnUsageServer } from "./server/turn-usage";
+ import { launches } from "./server/open-path";
+ import { createProjectRootsCache, findBesideCwd, findInWorkspace, type ProjectRootsProvider } from "./server/beside-path";
+@@ -209,12 +194,16 @@ async function resolveMaterializedProviderImage(target: string): Promise<string
+     return null;
+   }
+   if (!PROVIDER_IMAGE_FILENAME.test(basename(realTarget))) return null;
+-  const home = expandHome(process.env.PASEO_HOME || join(homedir(), ".paseo"));
+-  try {
+-    const realAttachments = await realpath(join(home, "paseo-attachments"));
+-    if (dirname(realTarget) === realAttachments) return realTarget;
+-  } catch {
+-    // The attachments folder does not exist yet on this host.
++  const defaultHome = join(homedir(), ".paseo");
++  const candidateHomes = [expandHome(process.env.PASEO_HOME || defaultHome)];
++  if (candidateHomes[0] !== defaultHome) candidateHomes.push(defaultHome);
++  for (const home of candidateHomes) {
++    try {
++      const realAttachments = await realpath(join(home, "paseo-attachments"));
++      if (dirname(realTarget) === realAttachments) return realTarget;
++    } catch {
++      // The attachments folder does not exist yet on this host.
++    }
+   }
+   try {
+     const realTmp = await realpath(tmpdir());
+@@ -260,32 +249,10 @@ function revealFailure(error: unknown, errorKind?: FileOpenErrorKind, errorApp?:
+   return { revealed: null, error: error instanceof Error ? error.message : String(error), ...(errorKind && { errorKind }), ...(errorApp && { errorApp }) };
+ }
+ 
+-/**
+- * `highlight.tokens`. An install tokenises in a worker thread, so a grammar
+- * that never finishes a match cannot freeze the plugin (#95); a checkout has
+- * no worker bundle and tokenises here (`server/highlight-service.ts`).
+- */
+-const highlighter = createHighlightService({ workerSource: HIGHLIGHT_WORKER });
+-
+ export default function contribute(server: PluginServerContext) {
+-  // Presentation preferences live in the daemon (host scope), so every
+-  // client — including iOS and Android, which have no localStorage — reads
+-  // and saves the same record (S5 fix round 1).
++  // Presentation preferences live in the daemon (host scope).
+   const preferences = server.registerSettings(PREFERENCES_SETTINGS);
+-  const checkUpdate = createUpdateCheck(undefined, join(pluginDataDir(), "update-check.json"));
+-  const stopAutomaticUpdateCheck = startAutomaticUpdateCheck(preferences, checkUpdate);
+-  server.handle(updateCheckRpc, ({ action }) => checkUpdate(action));
+   server.handle(providerFamilyRpc, async ({ provider }, { paseo }) => ({ codex: await providerIsCodex(provider, paseo) }));
+-  const checkAgents = createAgentUpdateCheck();
+-  server.handle(agentUpdatesRpc, async ({ action }, { paseo }) => {
+-    const settings = await preferences.read();
+-    return checkAgents(action, paseo, settings.status === "ready" && settings.values.autoUpdateCheck);
+-  });
+-  server.handle(openTerminalRpc, () => openSystemTerminal(updateCommand()));
+-  // The Tasks board's settings and its stop RPCs.
+-  const stopTasksServer = registerTasksServer(server);
+-  // Timeline translation RPCs and settings.
+-  registerTimelineTranslation(server);
+   // Each turn's token usage, kept on disk for the turn details.
+   registerTurnUsageServer(server);
+ 
+@@ -363,10 +330,8 @@ export default function contribute(server: PluginServerContext) {
+     }
+   });
+ 
+-  const lookupFavicon = createFaviconLookup();
+-  server.handle(faviconRpc, async ({ host }) => lookupFavicon(host));
+-  const lookupTitle = createLinkTitleLookup();
+-  server.handle(linkTitleRpc, async ({ url }) => lookupTitle(url));
++  server.handle(faviconRpc, async () => ({ dataUri: null }));
++  server.handle(linkTitleRpc, async () => ({ title: null }));
+ 
+   server.handle(textFileRpc, async (input, context) => {
+     const root = input.workspaceDirectory;
+@@ -403,42 +368,6 @@ export default function contribute(server: PluginServerContext) {
+     return { path: target, text: result.text, bytes: result.bytes, error: null, ...(root && { inWorkspace }) };
+   });
+ 
+-  server.handle(pdfFileRpc, async (input, context) => {
+-    const root = input.workspaceDirectory;
+-    const validWorkspaceRoot = root !== undefined && isAbsolute(root) && !isNetworkOrDevicePath(root) ? root : undefined;
+-    const resolved = await resolveSelector(input.path, input.cwd, {
+-      allowBeside: true,
+-      allowWorkspaceSearch: Boolean(validWorkspaceRoot),
+-      workspaceRoot: validWorkspaceRoot,
+-      getProjectRoots: () => getProjectRoots(context?.paseo),
+-    });
+-    if ("error" in resolved) {
+-      const errorKind = resolved.errorKind ?? (resolved.error === "No path" ? "no_path" as const : "not_local" as const);
+-      return { path: null, base64: null, bytes: null, error: resolved.error, errorKind };
+-    }
+-    const target = isAbsolute(resolved.path) ? resolved.path : resolve(input.cwd, resolved.path);
+-    const inWorkspace = validWorkspaceRoot !== undefined &&
+-      isWithinDir(validWorkspaceRoot, target) && await resolveInsideWorkspace(target, validWorkspaceRoot) !== null;
+-    if (input.metadataOnly || (inWorkspace && input.skipContentInWorkspace)) {
+-      if (!isPdfPath(target)) return { path: target, inWorkspace: false, base64: null, bytes: null, error: "Not a PDF file", errorKind: "unsupported" as const };
+-      try {
+-        const real = await realpath(target);
+-        if (real !== target && !isPdfPath(real)) return { path: target, inWorkspace: false, base64: null, bytes: null, error: "Not a PDF file", errorKind: "unsupported" as const };
+-        const entry = await stat(real);
+-        if (!entry.isFile()) return { path: target, inWorkspace: false, base64: null, bytes: null, error: "Not a file", errorKind: "not_file" as const };
+-        return { path: target, ...(root && { inWorkspace }), base64: null, bytes: entry.size, error: null };
+-      } catch (error) {
+-        const errorKind = isMissing(error) ? "missing" as const : "read_failed" as const;
+-        return { path: target, inWorkspace: false, base64: null, bytes: null, error: error instanceof Error ? error.message : String(error), errorKind };
+-      }
+-    }
+-    const result = await previewPdfFile(target);
+-    if ("error" in result) {
+-      return { path: target, ...(root && { inWorkspace }), base64: null, bytes: result.bytes ?? null, error: result.error, errorKind: result.errorKind };
+-    }
+-    return { path: target, base64: result.base64, bytes: result.bytes, error: null, ...(root && { inWorkspace }) };
+-  });
+-
+   server.handle(fileStatRpc, async (input) => {
+     const resolved = await resolveSelector(input.path, input.cwd);
+     if ("error" in resolved) return { exists: true, isFile: false, bytes: null, error: resolved.error };
+@@ -533,7 +462,8 @@ export default function contribute(server: PluginServerContext) {
+     }
+   });
+ 
+-  server.handle(highlightRpc, (input) => highlighter.highlight(input));
++  // Vibing slim mode: skip Shiki worker & grammars; clients use synchronous renderSyntaxLine.
++  server.handle(highlightRpc, async () => ({ lines: [], language: null, theme: "" }));
+ 
+   // The embedded faces, asked for only by a web reader who picks Inter.
+   server.handle(embeddedFontsRpc, async () => ({ faces: [...EMBEDDED_FONTS] }));
+@@ -548,16 +478,5 @@ export default function contribute(server: PluginServerContext) {
+     return { bitmaps };
+   });
+ 
+-  // Debug only: answers `/bp-perf dump`. Idle until a client calls it.
+-  server.handle(perfDumpRpc, async (input) => {
+-    try {
+-      return { path: await writePerfDump(input), error: null };
+-    } catch (error) {
+-      return { path: null, error: error instanceof Error ? error.message : String(error) };
+-    }
+-  });
+-
+-  // The highlighter and its cache sit at module scope on purpose, shared by
+-  // every contribution, so a single teardown must not dispose them.
+-  return () => { stopAutomaticUpdateCheck(); stopTasksServer(); };
++  return () => {};
+ }
 diff --git a/server/tasks/provider-subagents.ts b/server/tasks/provider-subagents.ts
-index f7ee1018993066a22281fcd540f842047bef772d..a1d501a7368340aae2218f26af9261872bcb8987 100644
+index f7ee101..a1d501a 100644
 --- a/server/tasks/provider-subagents.ts
 +++ b/server/tasks/provider-subagents.ts
 @@ -45,6 +45,8 @@ export interface SeedDaemon {
@@ -2455,7 +2984,7 @@ index f7ee1018993066a22281fcd540f842047bef772d..a1d501a7368340aae2218f26af926187
    if (!entry) return null;
    try {
 diff --git a/server/tasks/register.ts b/server/tasks/register.ts
-index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bce36044f4 100644
+index 253fbf5..987d125 100644
 --- a/server/tasks/register.ts
 +++ b/server/tasks/register.ts
 @@ -1,7 +1,7 @@
@@ -2718,7 +3247,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
    return () => {
      disposed = true;
 diff --git a/server/update-check.ts b/server/update-check.ts
-index 293d9b0985e15e658146fdbf1f397c0ee22a187e..61b06dd8a1c391b808dfbf8f38b0058cf0f50f44 100644
+index 293d9b0..61b06dd 100644
 --- a/server/update-check.ts
 +++ b/server/update-check.ts
 @@ -105,10 +105,6 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
@@ -2744,7 +3273,7 @@ index 293d9b0985e15e658146fdbf1f397c0ee22a187e..61b06dd8a1c391b808dfbf8f38b0058c
        let notes: Notes = { status: "unavailable" };
        let versions: Versions = { status: "unavailable" };
 diff --git a/shared/tasks-rpc.ts b/shared/tasks-rpc.ts
-index 5dcf1caa7246631f8f057c1af23d0cc552657761..f2b40916185e6a30ce13f0b052d5f2873c3ca4f9 100644
+index 5dcf1ca..f2b4091 100644
 --- a/shared/tasks-rpc.ts
 +++ b/shared/tasks-rpc.ts
 @@ -296,6 +296,24 @@ export const tasksLabelsRpc = defineRpc({
@@ -2773,7 +3302,7 @@ index 5dcf1caa7246631f8f057c1af23d0cc552657761..f2b40916185e6a30ce13f0b052d5f287
   * Projects' icons as Paseo's sidebar draws them: the uploaded image, or the
   * one the daemon found in the repository. `PaseoApi` has no icon call on
 diff --git a/test/unit/file-link-opener.test.ts b/test/unit/file-link-opener.test.ts
-index 5edfbe93a245bebdb54ecc1d76e3cff83f809304..a41535dc77c872c28d5c3184eb0b035ae8cd8eef 100644
+index 5edfbe9..a41535d 100644
 --- a/test/unit/file-link-opener.test.ts
 +++ b/test/unit/file-link-opener.test.ts
 @@ -45,3 +45,46 @@ it("only offers the selected file opener on the local daemon and opens the origi
@@ -2824,7 +3353,7 @@ index 5edfbe93a245bebdb54ecc1d76e3cff83f809304..a41535dc77c872c28d5c3184eb0b035a
 +  vi.unstubAllGlobals();
 +});
 diff --git a/test/unit/tasks-board-enabled.test.ts b/test/unit/tasks-board-enabled.test.ts
-index 1dbe782c693e9314d31780211f90f4a382ec80f6..40fb87dbfa3ea76b68e1a651fb985704d32fdc91 100644
+index 1dbe782..40fb87d 100644
 --- a/test/unit/tasks-board-enabled.test.ts
 +++ b/test/unit/tasks-board-enabled.test.ts
 @@ -255,7 +255,7 @@ describe("Tasks board screen, opt-in", () => {
@@ -2949,7 +3478,7 @@ index 1dbe782c693e9314d31780211f90f4a382ec80f6..40fb87dbfa3ea76b68e1a651fb985704
    });
  });
 diff --git a/test/unit/tasks-board-menu.test.ts b/test/unit/tasks-board-menu.test.ts
-index b02e0be58c186ac73e41ed7f37931fba0990184d..54ff39c6fd9b48d6939ce8518bca04215c1bb42e 100644
+index b02e0be..54ff39c 100644
 --- a/test/unit/tasks-board-menu.test.ts
 +++ b/test/unit/tasks-board-menu.test.ts
 @@ -73,7 +73,7 @@ describe("the sort menu's structure", () => {
@@ -2962,7 +3491,7 @@ index b02e0be58c186ac73e41ed7f37931fba0990184d..54ff39c6fd9b48d6939ce8518bca0421
    });
  
 diff --git a/test/unit/tasks-board-render.test.ts b/test/unit/tasks-board-render.test.ts
-index ab50bc9038ab15fc75117b00591f60c5e8df8cc2..364149177523b214cf53d5d8046d6b80ab86052e 100644
+index ab50bc9..3641491 100644
 --- a/test/unit/tasks-board-render.test.ts
 +++ b/test/unit/tasks-board-render.test.ts
 @@ -650,7 +650,7 @@ describe("a real ExitPlanMode request on the board", () => {
@@ -3483,7 +4012,7 @@ index ab50bc9038ab15fc75117b00591f60c5e8df8cc2..364149177523b214cf53d5d8046d6b80
      expect(folded.length).toBeGreaterThan(0);
      act(() => folded[0]!.props.onPress());
 diff --git a/test/unit/tasks-board.test.ts b/test/unit/tasks-board.test.ts
-index 33173302b4d6e8fa43abe765c188a18db94c0225..f6abc2ad4bca2cb2c15144f76dc63dfd98d93a1b 100644
+index 3317330..f6abc2a 100644
 --- a/test/unit/tasks-board.test.ts
 +++ b/test/unit/tasks-board.test.ts
 @@ -559,7 +559,7 @@ describe("filter options", () => {
@@ -3577,7 +4106,7 @@ index 33173302b4d6e8fa43abe765c188a18db94c0225..f6abc2ad4bca2cb2c15144f76dc63dfd
  });
  
 diff --git a/test/unit/tasks-card-action-layout.test.ts b/test/unit/tasks-card-action-layout.test.ts
-index 59badf25a8532a967e2bd382db6c572b8822fa78..13a8da1dc1dc66caa29fc6b4b98c8166a5e00983 100644
+index 59badf2..13a8da1 100644
 --- a/test/unit/tasks-card-action-layout.test.ts
 +++ b/test/unit/tasks-card-action-layout.test.ts
 @@ -206,7 +206,7 @@ const row = () => renderer!.root.find((node) => typeof node.type === "string" &&
@@ -3629,7 +4158,7 @@ index 59badf25a8532a967e2bd382db6c572b8822fa78..13a8da1dc1dc66caa29fc6b4b98c8166
    { name: "a running Stop alone", card: () => sample("sample-running"), expected: { zh: ["停止"], en: ["Stop"] } },
  ];
 diff --git a/test/unit/tasks-card-hints.test.ts b/test/unit/tasks-card-hints.test.ts
-index 3c31a6855240010a5c3f9a111fa6ab2ca66a9c84..8ca5d9c9e48236d6a6e5dd432493ad5dc5dce656 100644
+index 3c31a68..8ca5d9c 100644
 --- a/test/unit/tasks-card-hints.test.ts
 +++ b/test/unit/tasks-card-hints.test.ts
 @@ -87,8 +87,8 @@ describe("footer time hints", () => {
@@ -3645,7 +4174,7 @@ index 3c31a6855240010a5c3f9a111fa6ab2ca66a9c84..8ca5d9c9e48236d6a6e5dd432493ad5d
    });
  });
 diff --git a/test/unit/tasks-cards-web.test.ts b/test/unit/tasks-cards-web.test.ts
-index 10f37f89c26db1a46cf30f3273c2a1f12cebc0a6..f72f0781f8fc58f4cdae500104daf7c04c5fe129 100644
+index 10f37f8..f72f078 100644
 --- a/test/unit/tasks-cards-web.test.ts
 +++ b/test/unit/tasks-cards-web.test.ts
 @@ -583,7 +583,7 @@ describe("TaskCardView on web", () => {
@@ -3828,7 +4357,7 @@ index 10f37f89c26db1a46cf30f3273c2a1f12cebc0a6..f72f0781f8fc58f4cdae500104daf7c0
        await act(async () => row.props.onLayout({ nativeEvent: { layout: { width: 900 } } }));
        expect(keys()).not.toEqual(expect.arrayContaining(["action-open-parent", "action-open"]));
 diff --git a/test/unit/tasks-cards.test.ts b/test/unit/tasks-cards.test.ts
-index 74a39f2d9b9f238dc1f373696ff71f8705688a10..47749094d3c9fff7956a51d1e1ad02086ae081e1 100644
+index 74a39f2..4774909 100644
 --- a/test/unit/tasks-cards.test.ts
 +++ b/test/unit/tasks-cards.test.ts
 @@ -425,7 +425,7 @@ describe("unavailable task operations", () => {
@@ -4472,7 +5001,7 @@ index 74a39f2d9b9f238dc1f373696ff71f8705688a10..47749094d3c9fff7956a51d1e1ad0208
      await act(async () => open());
      await act(async () => {
 diff --git a/test/unit/tasks-chunk-schedule.test.ts b/test/unit/tasks-chunk-schedule.test.ts
-index d482244eb5f31a9054b45c9e3f6dbc6c273750b4..f4282878a3949c517385bda690a48c5103475baa 100644
+index d482244..f428287 100644
 --- a/test/unit/tasks-chunk-schedule.test.ts
 +++ b/test/unit/tasks-chunk-schedule.test.ts
 @@ -164,7 +164,7 @@ describe("Tasks chunk timing, components", () => {
@@ -4543,7 +5072,7 @@ index d482244eb5f31a9054b45c9e3f6dbc6c273750b4..f4282878a3949c517385bda690a48c51
      expect(hooks.size).toBe(0);
      setTasksEnabled(true);
 diff --git a/test/unit/tasks-data.test.ts b/test/unit/tasks-data.test.ts
-index 3a89cd729c7e0a64b5da6d92cb0bea30e7af92c6..c4e674552837c09dace691e127f0e9202f530a54 100644
+index 3a89cd7..c4e6745 100644
 --- a/test/unit/tasks-data.test.ts
 +++ b/test/unit/tasks-data.test.ts
 @@ -4698,7 +4698,10 @@ describe("Tasks data store", () => {
@@ -4592,7 +5121,7 @@ index 3a89cd729c7e0a64b5da6d92cb0bea30e7af92c6..c4e674552837c09dace691e127f0e920
            { name: "infra", color: "#6cae96" },
            { name: "unlisted", color: fallbackLabelColor("unlisted") },
 diff --git a/test/unit/tasks-filter-scrollbar.test.tsx b/test/unit/tasks-filter-scrollbar.test.tsx
-index 48c74c4d9dca812e0241f1760a75cc5e59508550..1d542131d928bf1f2acea2b3614ee98aa41b938b 100644
+index 48c74c4..1d54213 100644
 --- a/test/unit/tasks-filter-scrollbar.test.tsx
 +++ b/test/unit/tasks-filter-scrollbar.test.tsx
 @@ -310,8 +310,8 @@ describe("project filter", () => {
@@ -4607,7 +5136,7 @@ index 48c74c4d9dca812e0241f1760a75cc5e59508550..1d542131d928bf1f2acea2b3614ee98a
      const input = find("filter-sheet-project-header").find((node) => typeof node.type === "string" && node.props.accessibilityLabel === BOARD_STRINGS.zh.sheetSearch);
      act(() => input.props.onChangeText("payments"));
 diff --git a/test/unit/tasks-open-shortcut.test.ts b/test/unit/tasks-open-shortcut.test.ts
-index 3ec234d7cfe05271be0c5cd7ef930db7f1280660..f4a7bbc00254e95b45bdcd812d93259d25f58a66 100644
+index 3ec234d..f4a7bbc 100644
 --- a/test/unit/tasks-open-shortcut.test.ts
 +++ b/test/unit/tasks-open-shortcut.test.ts
 @@ -13,7 +13,7 @@ let listeners: Set<(event: KeyboardEvent) => void>;
@@ -4631,7 +5160,7 @@ index 3ec234d7cfe05271be0c5cd7ef930db7f1280660..f4a7bbc00254e95b45bdcd812d93259d
    it.each(["", "KeyY", "Shift+KeyY", "Mod+Mod+KeyY", "Mod+KeyUnknown", 4, {}])("rejects invalid stored shortcuts: %s", (value) => {
      expect(validTasksShortcut(value)).toBe(false);
 diff --git a/test/unit/tasks-prefetch.test.ts b/test/unit/tasks-prefetch.test.ts
-index 89499ecf3ca8343a48831ae5f606200258ad5175..3ba3e980605d0677f239b6a0be0fabf7ad98d227 100644
+index 89499ec..3ba3e98 100644
 --- a/test/unit/tasks-prefetch.test.ts
 +++ b/test/unit/tasks-prefetch.test.ts
 @@ -243,7 +243,7 @@ describe("Tasks board prefetch", () => {
@@ -4653,7 +5182,7 @@ index 89499ecf3ca8343a48831ae5f606200258ad5175..3ba3e980605d0677f239b6a0be0fabf7
      await closeBoard();
      await advance(BOARD_LINGER_MS - 1);
 diff --git a/test/unit/tasks-rename.test.tsx b/test/unit/tasks-rename.test.tsx
-index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4db5b6027b 100644
+index 14cd333..4caa167 100644
 --- a/test/unit/tasks-rename.test.tsx
 +++ b/test/unit/tasks-rename.test.tsx
 @@ -436,7 +436,7 @@ describe("task card rename entry", () => {
@@ -4693,7 +5222,7 @@ index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4d
            ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(20, 40, width, height) }
            : null,
 diff --git a/test/unit/tasks-search-coverage.test.tsx b/test/unit/tasks-search-coverage.test.tsx
-index 94bba014e897c279b84b9f367b4adaba51e6edd9..70be4f9072a717b171d1795467855c083e313a22 100644
+index 94bba01..70be4f9 100644
 --- a/test/unit/tasks-search-coverage.test.tsx
 +++ b/test/unit/tasks-search-coverage.test.tsx
 @@ -56,7 +56,7 @@ it("folds the loaded count into the field as a bare badge and leaves notices out
@@ -4718,7 +5247,7 @@ index 94bba014e897c279b84b9f367b4adaba51e6edd9..70be4f9072a717b171d1795467855c08
    expect(button.props.hitSlop).toEqual({ top: 6, bottom: 6, left: 6, right: 6 });
    expect(button.props.style.minHeight).toBe(32);
 diff --git a/test/unit/tasks-server.test.ts b/test/unit/tasks-server.test.ts
-index f8d963854fa17b54f06b8e716b29ed47c2dc2ef6..2eb067d431f15ba93893816a9a1c2c6803927bd7 100644
+index f8d9638..2eb067d 100644
 --- a/test/unit/tasks-server.test.ts
 +++ b/test/unit/tasks-server.test.ts
 @@ -1,7 +1,7 @@
@@ -5121,7 +5650,7 @@ index f8d963854fa17b54f06b8e716b29ed47c2dc2ef6..2eb067d431f15ba93893816a9a1c2c68
      expect(clearAgentAttention).toHaveBeenCalledWith(["agent-a", "agent-b"]);
      expect(close).toHaveBeenCalledTimes(1);
 diff --git a/test/unit/tasks-settings-page.test.ts b/test/unit/tasks-settings-page.test.ts
-index 1fbc6c38545e679dbc79df5224f463e3d378fd40..ad75fce36e1eea5be36c4fcbd3ff23a603f01eb3 100644
+index 1fbc6c3..ad75fce 100644
 --- a/test/unit/tasks-settings-page.test.ts
 +++ b/test/unit/tasks-settings-page.test.ts
 @@ -181,14 +181,14 @@ it("records, cancels, clears and restores the device shortcut without saving hos
@@ -5170,7 +5699,7 @@ index 1fbc6c38545e679dbc79df5224f463e3d378fd40..ad75fce36e1eea5be36c4fcbd3ff23a6
      expect(preview.findAll((node) => typeof node.type === "string" && node.props.testID === "hidden-tasks-count")).toHaveLength(count === "none" ? 0 : 1);
    });
 diff --git a/test/unit/tasks-sidebar-model.test.ts b/test/unit/tasks-sidebar-model.test.ts
-index a647c78701318ce6e716869099a0400f8478556b..1f23d2132fe7f34afd09e3a34e231343d0409c34 100644
+index a647c78..1f23d21 100644
 --- a/test/unit/tasks-sidebar-model.test.ts
 +++ b/test/unit/tasks-sidebar-model.test.ts
 @@ -15,6 +15,7 @@ import {
@@ -5206,7 +5735,7 @@ index a647c78701318ce6e716869099a0400f8478556b..1f23d2132fe7f34afd09e3a34e231343
  
  describe("sidebar selection", () => {
 diff --git a/test/unit/tasks-sidebar-tips.test.tsx b/test/unit/tasks-sidebar-tips.test.tsx
-index c764a03bdfd381b7c904e1d3f85557cd8c55dd90..5be6b5c3ee0034f32feda8e3773432fb8106025f 100644
+index c764a03..5be6b5c 100644
 --- a/test/unit/tasks-sidebar-tips.test.tsx
 +++ b/test/unit/tasks-sidebar-tips.test.tsx
 @@ -184,6 +184,92 @@ describe("sidebar action tips", () => {
@@ -5343,7 +5872,7 @@ index c764a03bdfd381b7c904e1d3f85557cd8c55dd90..5be6b5c3ee0034f32feda8e3773432fb
      expect(tip(filter)).toBe("Claude");
      const controlHover = detailColors(taskTokens(THEME)).rowHover;
 diff --git a/test/unit/tasks-stop-control.test.tsx b/test/unit/tasks-stop-control.test.tsx
-index 244bd6e5302c75f54cd9a7447f3fc8a7b538d9f1..efe610294b1cb8ffc5c627752431701cfc65107e 100644
+index 244bd6e..efe6102 100644
 --- a/test/unit/tasks-stop-control.test.tsx
 +++ b/test/unit/tasks-stop-control.test.tsx
 @@ -187,7 +187,7 @@ describe("split Stop button", () => {

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -8,39 +7,39 @@ import esbuild from "esbuild";
 import { communityPluginIds } from "./paseo-web-plugins.mjs";
 
 const ROOT_DIR = process.cwd();
-const SHERPA_PLATFORM = process.platform === "win32" ? "win" : process.platform;
 const DEST_DIR = path.resolve(
   process.env.PASEO_WEB_DEST_DIR ??
     path.join(ROOT_DIR, "..", "space-app-vibing", "scripts", "paseo-web"),
 );
 
+// Unreferenced showcase/promo media excluded from the embedded bundle to keep app size lean.
+const EXCLUDED_PLUGIN_SUBPATHS = new Set(["paseo-bots/assets/promo", "shell-yeah/images"]);
+
+function isExcludedPluginPath(rootDir, candidate) {
+  const rel = path.relative(rootDir, candidate).split(path.sep).join("/");
+  for (const prefix of EXCLUDED_PLUGIN_SUBPATHS) {
+    if (rel === prefix || rel.startsWith(`${prefix}/`)) return true;
+  }
+  return false;
+}
+
 async function copyRunner() {
   for (const file of ["paseo-web.js", "paseo-web-plugins.mjs"])
     fs.copyFileSync(path.join(ROOT_DIR, "scripts", file), path.join(DEST_DIR, file));
-  // The planner runs beside the flattened daemon; bundle ws so it does not
-  // depend on a consumer checkout's node_modules or the native runtime archive.
-  await esbuild.build({
-    entryPoints: ["scripts/mock-planner.mjs"],
-    bundle: true,
-    platform: "node",
-    target: "node20",
-    format: "esm",
-    outfile: path.join(DEST_DIR, "mock-planner.mjs"),
-    external: ["bufferutil", "utf-8-validate"],
-    banner: {
-      js: "import { createRequire as __plannerRequire } from 'node:module'; const require = __plannerRequire(import.meta.url);",
-    },
-  });
+  fs.rmSync(path.join(DEST_DIR, "mock-planner.mjs"), { force: true });
 }
 
 function copyCommunityPlugins() {
   const destination = path.join(DEST_DIR, "community-plugins");
+  const pluginsRoot = path.join(ROOT_DIR, "plugins");
   fs.rmSync(destination, { recursive: true, force: true });
   for (const id of communityPluginIds) {
-    fs.cpSync(path.join(ROOT_DIR, "plugins", id), path.join(destination, id), {
+    fs.cpSync(path.join(pluginsRoot, id), path.join(destination, id), {
       recursive: true,
       filter: (source) =>
-        path.basename(source) !== "tsconfig.json" && !/\.test\.[cm]?[jt]sx?$/.test(source),
+        path.basename(source) !== "tsconfig.json" &&
+        !/\.test\.[cm]?[jt]sx?$/.test(source) &&
+        !isExcludedPluginPath(pluginsRoot, source),
     });
   }
 }
@@ -227,7 +226,8 @@ fs.cpSync(builtinPluginsSrc, builtinPluginsDest, {
   recursive: true,
   filter: (source) =>
     path.basename(source) !== "tsconfig.json" &&
-    shippedBuiltinEntries.has(path.relative(builtinPluginsSrc, source).split(path.sep)[0]),
+    shippedBuiltinEntries.has(path.relative(builtinPluginsSrc, source).split(path.sep)[0]) &&
+    !isExcludedPluginPath(builtinPluginsSrc, source),
 });
 
 if (serverOnly) {
@@ -235,29 +235,8 @@ if (serverOnly) {
   process.exit(0);
 }
 
-await esbuild.build({
-  entryPoints: ["packages/server/dist/server/server/speech/providers/local/worker-process.js"],
-  bundle: true,
-  platform: "node",
-  target: "node20",
-  format: "esm",
-  outfile: path.join(DEST_DIR, "worker-process.js"),
-  banner: {
-    js: `
-import { createRequire as __createRequire } from 'node:module';
-import { fileURLToPath as __fileURLToPath } from 'node:url';
-import { dirname as __dirnameFn } from 'node:path';
-const require = __createRequire(import.meta.url);
-const __filename = __fileURLToPath(import.meta.url);
-const __dirname = __dirnameFn(__filename);
-`,
-  },
-  external: ["sherpa-onnx-node"],
-});
-fs.writeFileSync(
-  path.join(DEST_DIR, "worker-process.js"),
-  fs.readFileSync(path.join(DEST_DIR, "worker-process.js"), "utf8").replace(/[\t ]+$/gm, ""),
-);
+// Local Sherpa speech worker is omitted in embedded Vibing mode.
+fs.rmSync(path.join(DEST_DIR, "worker-process.js"), { force: true });
 
 console.log("5. Copying static web-ui assets...");
 // Bundled terminal modules resolve these files beside server.mjs and the terminal worker.
@@ -334,11 +313,7 @@ const TS_PRUNED_LIB_FILES = new Set([
   "protocol.d.ts",
 ]);
 
-const sherpaPackage = "sherpa-onnx-node";
-const sherpaPlatformPackage = `sherpa-onnx-${SHERPA_PLATFORM}-${process.arch}`;
 for (const packageName of [
-  sherpaPackage,
-  sherpaPlatformPackage,
   "typescript",
   "esbuild",
   `@esbuild/${process.platform}-${process.arch}`,
@@ -365,28 +340,6 @@ for (const packageName of [
           }
         : (entryPath) => !entryPath.endsWith(".map"),
   });
-}
-
-// sherpa-onnx ships libonnxruntime.dylib and libonnxruntime.<ver>.dylib as byte-identical copies
-// (~35 MB each); replace the unversioned duplicate with a symlink so tar stores it once.
-const sherpaPlatformDir = path.join(runtimeNmTmp, sherpaPlatformPackage);
-if (fs.existsSync(sherpaPlatformDir)) {
-  const unversioned = path.join(sherpaPlatformDir, "libonnxruntime.dylib");
-  const versionedName = fs
-    .readdirSync(sherpaPlatformDir)
-    .find((name) => /^libonnxruntime\.\d+.*\.dylib$/.test(name));
-  if (versionedName && fs.existsSync(unversioned)) {
-    const versioned = path.join(sherpaPlatformDir, versionedName);
-    const hashFile = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-    if (
-      !fs.lstatSync(unversioned).isSymbolicLink() &&
-      fs.statSync(unversioned).size === fs.statSync(versioned).size &&
-      hashFile(unversioned) === hashFile(versioned)
-    ) {
-      fs.rmSync(unversioned);
-      fs.symlinkSync(versionedName, unversioned);
-    }
-  }
 }
 
 // Zero mtimes so repeated builds produce a byte-identical archive (cpSync stamps copies with

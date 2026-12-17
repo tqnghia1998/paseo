@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,22 +96,7 @@ for (const plugin of plugins) {
     }
     await rm(destination, { recursive: true, force: true });
     await mkdir(destination, { recursive: true });
-    // Activate Better Paseo's worker just as its install build does, without
-    // shipping the install command or a second copy of the highlighter.
-    if (plugin.id === "better-paseo") {
-      const { buildHighlightDependencies, highlightWorkerModule, HIGHLIGHT_DEPENDENCIES_STUB } =
-        await import(pathToFileURL(path.join(source, "scripts/build-client.mjs")).href);
-      const { code, notices } = await buildHighlightDependencies(source);
-      await writeFile(
-        path.join(source, "server/highlight-worker-source.ts"),
-        highlightWorkerModule(code),
-      );
-      await writeFile(
-        path.join(source, "server/highlight-dependencies.ts"),
-        HIGHLIGHT_DEPENDENCIES_STUB,
-      );
-      await writeFile(path.join(destination, "THIRD_PARTY_HIGHLIGHT_NOTICES.txt"), notices);
-    }
+    // Vibing slim Better Paseo omits Shiki highlighting and its worker.
     const bundledPackages = new Set();
     for (const target of ["client", "server"]) {
       const extension = target === "client" ? "tsx" : "ts";

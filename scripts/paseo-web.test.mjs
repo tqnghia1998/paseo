@@ -183,7 +183,6 @@ test("server-only packaging refreshes built-ins and workers without replacing th
     assert.deepEqual(readdirSync(builtinPluginsDir).sort(), [
       "ais-switch-usage-source",
       "antigravity-provider",
-      "claude-usage-source",
       "codex-usage-source",
       "package.json",
       "paseo-bots",
@@ -780,4 +779,123 @@ test("an update interrupted mid-swap restores the previous copy", async () => {
 test("the bundled community list excludes retired addons", async () => {
   const { communityPluginIds } = await import("./paseo-web-plugins.mjs");
   assert.deepEqual(communityPluginIds, ["better-paseo", "shell-yeah", "genui"]);
+});
+
+test("runner exports resolved --home as PASEO_HOME before importing server.mjs", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "paseo-runner-home-"));
+  const customHome = path.join(directory, "custom-home");
+  try {
+    copyFileSync(
+      path.join(import.meta.dirname, "paseo-web.js"),
+      path.join(directory, "paseo-web.mjs"),
+    );
+    copyFileSync(
+      path.join(import.meta.dirname, "paseo-web-plugins.mjs"),
+      path.join(directory, "paseo-web-plugins.mjs"),
+    );
+    writeFileSync(
+      path.join(directory, "server.mjs"),
+      `
+const envAtImport = process.env.PASEO_HOME ?? null;
+export const readPersistedConfig = () => ({});
+export const savePersistedConfig = () => {};
+export const loadConfig = (home) => ({ paseoHome: home });
+export const createRootLogger = () => ({});
+export async function createPaseoDaemon(config) {
+  console.log(JSON.stringify({ envAtImport, configHome: config.paseoHome }));
+  return {
+    start: async () => {},
+    getListenTarget: () => ({ host: "127.0.0.1", port: 0 }),
+  };
+}
+`,
+    );
+    const env = { ...process.env };
+    delete env.PASEO_HOME;
+    const output = execFileSync(
+      process.execPath,
+      [path.join(directory, "paseo-web.mjs"), "--home", customHome],
+      { env, encoding: "utf8", timeout: 10_000 },
+    );
+    const result = JSON.parse(output.split("\n")[0]);
+    assert.deepEqual(result, {
+      envAtImport: path.resolve(customHome),
+      configHome: path.resolve(customHome),
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("better-paseo file.image allows materialized provider images in PASEO_HOME and default ~/.paseo while rejecting non-hashes and symlinks", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "paseo-better-paseo-images-"));
+  const fakeUserHome = path.join(root, "user-home");
+  const customPaseoHome = path.join(root, "vibing-paseo-home");
+  const workspace = path.join(root, "workspace");
+  const outside = path.join(root, "outside");
+  try {
+    const customAttachments = path.join(customPaseoHome, "paseo-attachments");
+    const defaultAttachments = path.join(fakeUserHome, ".paseo", "paseo-attachments");
+    mkdirSync(customAttachments, { recursive: true });
+    mkdirSync(defaultAttachments, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+
+    const png1px = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const customImg = path.join(customAttachments, `${"a".repeat(64)}.png`);
+    const legacyDefaultImg = path.join(defaultAttachments, `${"b".repeat(64)}.png`);
+    const nonHashImg = path.join(defaultAttachments, "not-a-hash.png");
+    const secretImg = path.join(outside, "secret.png");
+    const symlinkImg = path.join(defaultAttachments, `${"c".repeat(64)}.png`);
+    writeFileSync(customImg, png1px);
+    writeFileSync(legacyDefaultImg, png1px);
+    writeFileSync(nonHashImg, png1px);
+    writeFileSync(secretImg, png1px);
+    symlinkSync(secretImg, symlinkImg);
+
+    const serverEntry = path.resolve(
+      import.meta.dirname,
+      "../plugins/better-paseo/server/better-paseo.gen.ts",
+    );
+    const probe = `
+import contribute from ${JSON.stringify(`file://${serverEntry}`)};
+const handlers = new Map();
+const server = {
+  registerSettings: () => ({ read: async () => ({ status: "ready", values: {} }) }),
+  handle: (rpc, fn) => handlers.set(rpc.name ?? rpc.id ?? String(rpc), fn),
+  on: () => () => {},
+};
+contribute(server);
+const imageHandler = handlers.get("file.image");
+if (!imageHandler) throw new Error("missing file.image handler");
+const cwd = ${JSON.stringify(workspace)};
+const results = {
+  custom: await imageHandler({ cwd, path: ${JSON.stringify(customImg)} }),
+  legacyDefault: await imageHandler({ cwd, path: ${JSON.stringify(legacyDefaultImg)} }),
+  nonHash: await imageHandler({ cwd, path: ${JSON.stringify(nonHashImg)} }),
+  symlink: await imageHandler({ cwd, path: ${JSON.stringify(symlinkImg)} }),
+};
+console.log(JSON.stringify(results));
+`;
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+      cwd: path.resolve(import.meta.dirname, ".."),
+      env: { ...process.env, HOME: fakeUserHome, PASEO_HOME: customPaseoHome },
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    const results = JSON.parse(output.trim().split("\n").at(-1));
+    assert.equal(results.custom.error, null);
+    assert.match(results.custom.dataUri, /^data:image\/png;base64,/);
+    assert.equal(results.legacyDefault.error, null);
+    assert.match(results.legacyDefault.dataUri, /^data:image\/png;base64,/);
+    assert.equal(results.nonHash.dataUri, null);
+    assert.equal(results.nonHash.error, "Image is outside the workspace");
+    assert.equal(results.symlink.dataUri, null);
+    assert.equal(results.symlink.error, "Image is outside the workspace");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

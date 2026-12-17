@@ -526,6 +526,10 @@ export interface PaseoDaemon {
 export interface PaseoDaemonDependencies {
   builtinPlugins?: BuiltinPluginLoader;
   lazyTerminalWorker?: boolean;
+  disableSpeech?: boolean;
+  disableScriptHealthMonitor?: boolean;
+  disableHubRelationships?: boolean;
+  disableBackgroundGitPolling?: boolean;
   speechService?: SpeechService;
   getTailscaleNetwork?: () => TailscaleNetwork;
   hubRelationshipRemote?: HubRelationshipRemote;
@@ -1152,6 +1156,7 @@ async function assemblePaseoDaemon({
     logger,
     paseoHome: config.paseoHome,
     worktreesRoot: config.worktreesRoot,
+    disableBackgroundPolling: dependencies.disableBackgroundGitPolling === true,
     deps: {
       forgeResolver,
     },
@@ -1418,6 +1423,9 @@ async function assemblePaseoDaemon({
     workspaceRegistry,
     logger,
     workspaceGitService,
+    ...(dependencies.disableBackgroundGitPolling
+      ? { rescanIntervalMs: 0, disableRootWatchers: true }
+      : {}),
     onProjectUpdate: (update) => wsServer?.publishProjectUpdate(update),
     onWorkspaceArchived: teardownArchivedWorkspaceRuntime,
     onWorkspacesChanged: async (workspaceIds) => {
@@ -1429,9 +1437,11 @@ async function assemblePaseoDaemon({
     },
   });
   await workspaceReconciliation.start();
-  void workspaceReconciliation.reconcileNow().catch((error) => {
-    logger.warn({ err: error }, "Initial workspace reconciliation failed");
-  });
+  if (!dependencies.disableBackgroundGitPolling) {
+    void workspaceReconciliation.reconcileNow().catch((error) => {
+      logger.warn({ err: error }, "Initial workspace reconciliation failed");
+    });
+  }
   const checkoutDiffManager = new CheckoutDiffManager({
     logger,
     paseoHome: config.paseoHome,
@@ -2646,7 +2656,9 @@ async function assemblePaseoDaemon({
             daemonConfigStore.onFieldChange("relay.enabled", (value) => {
               relayRuntime?.setEnabled(value === true);
             });
-            await hubRelationships.start();
+            if (!dependencies.disableHubRelationships) {
+              await hubRelationships.start();
+            }
           };
 
           logAndResolve().then(resolve, reject);
@@ -2667,8 +2679,12 @@ async function assemblePaseoDaemon({
 
       // Start speech service after listening so synchronous Sherpa native
       // model loading doesn't block the server from accepting connections.
-      speechService.start();
-      scriptHealthMonitor.start();
+      if (!dependencies.disableSpeech) {
+        speechService.start();
+      }
+      if (!dependencies.disableScriptHealthMonitor) {
+        scriptHealthMonitor.start();
+      }
     } catch (error) {
       await scheduleService.stop().catch(() => undefined);
       agentMcpTokens.clear();

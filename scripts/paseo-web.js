@@ -52,8 +52,19 @@ function parseArgs(args) {
   return { port, host, home, cleanupWorktrees };
 }
 
+function resolveHomePath(raw) {
+  if (raw === "~") return path.resolve(os.homedir());
+  const expanded = raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(2)) : raw;
+  return path.resolve(expanded);
+}
+
 const { port, host, home: customHome, cleanupWorktrees } = parseArgs(process.argv.slice(2));
-const home = customHome || path.join(os.homedir(), ".paseo-web");
+const home = resolveHomePath(customHome || path.join(os.homedir(), ".paseo-web"));
+
+// Keep process.env.PASEO_HOME aligned with --home before importing server.mjs so
+// daemon modules that read resolvePaseoHome() (e.g. provider-image-output's
+// paseo-attachments dir) match config.paseoHome and plugin workers.
+process.env.PASEO_HOME = home;
 
 // Enable persistent V8 bytecode cache before loading the 24 MB daemon bundle so
 // both server.mjs and forked worker/plugin processes skip cold JS parsing.
@@ -66,20 +77,17 @@ if (!cleanupWorktrees || fs.existsSync(home)) {
   } catch {}
 }
 
-// Enable voice features for embedded mode
-process.env.PASEO_DICTATION_ENABLED = "true";
-process.env.PASEO_VOICE_MODE_ENABLED = "true";
+// Embedded Vibing mode: loopback-only, no relay, no local speech/voice runtime.
+process.env.PASEO_DICTATION_ENABLED = "false";
+process.env.PASEO_VOICE_MODE_ENABLED = "false";
 process.env.PASEO_AUTH_REQUIRED = "false";
 process.env.PASEO_RELAY_ENABLED = "false";
 
 // Auto-extract runtime native modules if bundled as runtime-node-modules.tgz.
 const bundledNodeModulesRoot = path.join(__dirname, "node_modules");
 const bundledArchive = path.join(__dirname, "runtime-node-modules.tgz");
-const sherpaPlatform = process.platform === "win32" ? "win" : process.platform;
 const requiredRuntimePackages = [
   "node-pty",
-  "sherpa-onnx-node",
-  `sherpa-onnx-${sherpaPlatform}-${process.arch}`,
   "typescript",
   "esbuild",
   `@esbuild/${process.platform}-${process.arch}`,
@@ -111,7 +119,6 @@ const {
   createRootLogger,
   readPersistedConfig,
   savePersistedConfig,
-  getStructuredAgentResponse,
 } = await import(`file://${serverModulePath}`);
 
 if (!cleanupWorktrees)
@@ -129,15 +136,21 @@ const config = loadConfig(home, {
   },
   env: {
     PASEO_AUTH_REQUIRED: "false",
-    PASEO_DICTATION_ENABLED: "true",
+    PASEO_DICTATION_ENABLED: "false",
     PASEO_RELAY_ENABLED: "false",
-    PASEO_VOICE_MODE_ENABLED: "true",
+    PASEO_VOICE_MODE_ENABLED: "false",
     ...(fs.existsSync(webUiDist) ? { PASEO_WEB_UI_DIST_DIR: webUiDist } : {}),
   },
 });
 
 const logger = createRootLogger({ level: "info", format: "pretty" });
-const daemon = await createPaseoDaemon({ ...config, worktreeCleanupToken }, logger);
+const daemon = await createPaseoDaemon({ ...config, worktreeCleanupToken }, logger, {
+  lazyTerminalWorker: true,
+  disableSpeech: true,
+  disableScriptHealthMonitor: true,
+  disableHubRelationships: true,
+  disableBackgroundGitPolling: true,
+});
 if (cleanupWorktrees) {
   await daemon.cleanupWorktrees(cleanupWorktrees);
   await daemon.stop().catch(() => undefined);
@@ -147,18 +160,6 @@ if (cleanupWorktrees) {
 await daemon.start();
 
 const listenTarget = daemon.getListenTarget() || { host, port };
-if (process.send) {
-  const { attachMockPlannerIpc, createMockPlannerBridge, readMockPlannerCatalog } =
-    await import("./mock-planner.mjs");
-  attachMockPlannerIpc(
-    createMockPlannerBridge({
-      manager: daemon.agentManager,
-      structured: getStructuredAgentResponse,
-      providerOverrides: config.providerOverrides ?? {},
-      catalog: () => readMockPlannerCatalog(listenTarget.port, config.providerOverrides ?? {}),
-    }),
-  );
-}
 console.log(`[Paseo] Paseo Web UI is running at http://${listenTarget.host}:${listenTarget.port}`);
 
 let stopping = false;

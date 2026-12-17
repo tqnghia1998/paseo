@@ -39,7 +39,6 @@ test("the default built-in allowlist is exactly the Vibing inventory", () => {
   expect(new BuiltinPluginLoader().ids).toEqual(
     new Set([
       "antigravity-provider",
-      "claude-usage-source",
       "codex-usage-source",
       "ais-switch-usage-source",
       "paseo-bots",
@@ -144,16 +143,19 @@ test("Bots stays built-in while ordinary community plugins use native lifecycle 
       "Space App Vibing",
     );
     expect(installedCatalog.find(({ id }) => id === "better-paseo")?.clientBundle).toContain(
+      "omp-enhanced-tool-call",
+    );
+    expect(installedCatalog.find(({ id }) => id === "better-paseo")?.clientBundle).not.toContain(
       "SquareKanban",
     );
-    // Better Paseo tokenises code on the daemon with its inlined Shiki dependency.
+    // Slimmed Better Paseo skips the Shiki worker and returns unhighlighted fallback tokens.
     expect(
       await client.invokePluginRpc("better-paseo", "highlight.tokens", {
         code: "const answer = 42;",
         language: "ts",
         dark: true,
       }),
-    ).toMatchObject({ language: "typescript", lines: expect.any(Array) });
+    ).toMatchObject({ language: null, lines: [] });
     await client.removePlugin("lifecycle-fixture");
     expect((await stat(dataFile)).isFile()).toBe(true);
   } finally {

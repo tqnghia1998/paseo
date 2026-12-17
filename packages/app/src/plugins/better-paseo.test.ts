@@ -52,7 +52,7 @@ const runtime = {
 } as unknown as PluginClientRuntime;
 
 describe("bundled Better Paseo", () => {
-  it("registers the Tasks Kanban screen and timeline transformers and cleans up", async () => {
+  it("registers timeline transformers (omitting Tasks board) and cleans up", async () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const { clientBundle } = await compilePlugin({
       client: path.resolve(here, "../../../../plugins/better-paseo/index.client.ts"),
@@ -65,7 +65,7 @@ describe("bundled Better Paseo", () => {
     );
     try {
       expect(plugin.timelineTransformers.length).toBeGreaterThan(0);
-      expect(plugin.surfaces.map(({ id }) => id)).toContain("tasks");
+      expect(plugin.surfaces.map(({ id }) => id)).not.toContain("tasks");
       const assistantTransformer = plugin.timelineTransformers.find(
         ({ id }) => id === "omp-enhanced-assistant",
       ) as unknown as
