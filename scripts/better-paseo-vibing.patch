@@ -2761,7 +2761,7 @@ index 4c5cd9c..f7f7e43 100644
      removeToolTransformer();
      removeCompactionTransformer();
 diff --git a/index.server.ts b/index.server.ts
-index a02b662..4579756 100644
+index a02b662..1a71da7 100644
 --- a/index.server.ts
 +++ b/index.server.ts
 @@ -4,15 +4,8 @@ import type { Stats } from "node:fs";
@@ -2918,7 +2918,19 @@ index a02b662..4579756 100644
    server.handle(fileStatRpc, async (input) => {
      const resolved = await resolveSelector(input.path, input.cwd);
      if ("error" in resolved) return { exists: true, isFile: false, bytes: null, error: resolved.error };
-@@ -533,7 +462,8 @@ export default function contribute(server: PluginServerContext) {
+@@ -481,7 +410,10 @@ export default function contribute(server: PluginServerContext) {
+           bytes = await attachment.save(input.importPath, mime, MAX_IMAGE_BYTES);
+         }
+         const source = bytes ? "attachment:" : "codex:";
+-        bytes ??= await readCodexImage(agent, target, mime, MAX_IMAGE_BYTES, input.imageBatch, input.imageReplyAt, owner.timeline);
++        if (!bytes) {
++          const isCodex = await providerIsCodex(agent.provider, context.paseo).catch(() => agent.provider === "codex");
++          bytes = await readCodexImage(agent, target, mime, MAX_IMAGE_BYTES, input.imageBatch, input.imageReplyAt, owner.timeline, { isCodex });
++        }
+         if (!bytes) {
+           const importPath = await attachment?.offer(mime, MAX_IMAGE_BYTES);
+           return importPath ? { ...denied, importPath } : denied;
+@@ -533,7 +465,8 @@ export default function contribute(server: PluginServerContext) {
      }
    });
  
@@ -2928,7 +2940,7 @@ index a02b662..4579756 100644
  
    // The embedded faces, asked for only by a web reader who picks Inter.
    server.handle(embeddedFontsRpc, async () => ({ faces: [...EMBEDDED_FONTS] }));
-@@ -548,16 +478,5 @@ export default function contribute(server: PluginServerContext) {
+@@ -548,16 +481,5 @@ export default function contribute(server: PluginServerContext) {
      return { bitmaps };
    });
  
@@ -2946,6 +2958,254 @@ index a02b662..4579756 100644
 -  return () => { stopAutomaticUpdateCheck(); stopTasksServer(); };
 +  return () => {};
  }
+diff --git a/server/codex-image.ts b/server/codex-image.ts
+index e8f4600..6dc3082 100644
+--- a/server/codex-image.ts
++++ b/server/codex-image.ts
+@@ -1,4 +1,5 @@
+-import { open } from "node:fs/promises";
++import { open, realpath, stat } from "node:fs/promises";
++import { setTimeout as delay } from "node:timers/promises";
+ import { pathToFileURL } from "node:url";
+ import { findCodexRollout, type SessionAgent } from "./tasks/session-tokens";
+ import type { PaseoAgentTimelineHandle } from "./paseo-types";
+@@ -16,19 +17,147 @@ interface RolloutRow {
+   };
+ }
+ 
++interface CodexImageAgent extends SessionAgent {
++  status?: string;
++}
++
++export interface ReadCodexImageOptions {
++  isCodex?: boolean;
++  pollIntervalMs?: number;
++  openCallWaitMs?: number;
++  flushWaitMs?: number;
++}
++
++type RolloutScanResult =
++  | { kind: "found"; bytes: Buffer }
++  | { kind: "pending"; reason: "open_call" | "in_flight_line" }
++  | { kind: "missing" };
++
++const DEFAULT_POLL_INTERVAL_MS = 120;
++const DEFAULT_OPEN_CALL_WAIT_MS = 12_000;
++const DEFAULT_FLUSH_WAIT_MS = 2_500;
++const RECENT_LIVE_REPLY_WINDOW_MS = 10_000;
++
++function matchesImagePath(
++  candidate: string | undefined,
++  target: string,
++  url: string,
++  realTarget: string | null,
++  realUrl: string | null,
++): boolean {
++  if (!candidate) return false;
++  return (
++    candidate === url ||
++    candidate === target ||
++    (realUrl !== null && candidate === realUrl) ||
++    (realTarget !== null && candidate === realTarget)
++  );
++}
++
+ /**
+  * Codex records ImageView paths between an exec call and its output. The
+  * output carries the pixels in display order, even after a temp file moves.
+  * Never open the recorded paths. Match the complete ordered gallery first.
+  * When that gallery repeats with different bytes, require a unique event
+  * near the reply time. Paseo timestamps receipt, slightly after ImageView.
++ *
++ * During a live turn, Paseo emits the ImageView reply as soon as item/completed
++ * arrives, which is typically 150-400 ms before Codex flushes the enclosing
++ * exec call's custom_tool_call_output (with input_image base64) to the rollout
++ * file. Wait briefly while the rollout grows so live previews render inline
++ * without falsely falling back to "Image outside the workspace".
+  */
+-export async function readCodexImage(agent: SessionAgent, target: string, mime: string, limit: number, imageBatch?: readonly string[], imageReplyAt?: number, timeline?: PaseoAgentTimelineHandle): Promise<Buffer | null> {
++export async function readCodexImage(
++  agent: CodexImageAgent,
++  target: string,
++  mime: string,
++  limit: number,
++  imageBatch?: readonly string[],
++  imageReplyAt?: number,
++  timeline?: PaseoAgentTimelineHandle,
++  options?: ReadCodexImageOptions,
++): Promise<Buffer | null> {
+   const session = agent.persistence?.sessionId;
+-  if (agent.provider !== "codex" || !session) return null;
+-  const rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
+-  if (!rollout) return null;
++  const isCodex = options?.isCodex ?? agent.provider === "codex";
++  if (!isCodex || !session) return null;
++
++  const pollIntervalMs = options?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
++  const openCallWaitMs = options?.openCallWaitMs ?? DEFAULT_OPEN_CALL_WAIT_MS;
++  const flushWaitMs = options?.flushWaitMs ?? DEFAULT_FLUSH_WAIT_MS;
+   const url = pathToFileURL(target).href;
++  const realTarget = await realpath(target).catch(() => null);
++  const realUrl = realTarget && realTarget !== target ? pathToFileURL(realTarget).href : null;
++  const canWaitForOpenCall = agent.status === "running" || agent.status === undefined;
++  const recentLiveReply =
++    agent.status === "running" &&
++    imageReplyAt !== undefined &&
++    Math.abs(Date.now() - imageReplyAt) <= RECENT_LIVE_REPLY_WINDOW_MS;
++
++  const startedAt = Date.now();
++  let rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
++  let lastStamp: string | null = null;
++  let lastResult: RolloutScanResult | null = null;
++
++  for (;;) {
++    if (!rollout) {
++      if (!recentLiveReply || Date.now() - startedAt >= flushWaitMs) return null;
++      await delay(pollIntervalMs);
++      rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
++      continue;
++    }
++
++    let currentStamp: string | null = null;
++    try {
++      const info = await stat(rollout);
++      currentStamp = `${info.size}:${info.mtimeMs}`;
++    } catch {
++      rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
++      if (!rollout) return null;
++    }
++
++    if (currentStamp === null || currentStamp !== lastStamp) {
++      lastStamp = currentStamp;
++      lastResult = await scanCodexRollout(
++        rollout,
++        session,
++        target,
++        url,
++        realTarget,
++        realUrl,
++        mime,
++        limit,
++        imageBatch,
++        imageReplyAt,
++        timeline,
++      );
++      if (lastResult.kind === "found") return lastResult.bytes;
++    }
++
++    const elapsed = Date.now() - startedAt;
++    const waitLimit =
++      lastResult?.kind === "pending" && canWaitForOpenCall
++        ? openCallWaitMs
++        : recentLiveReply
++          ? flushWaitMs
++          : 0;
++    if (elapsed >= waitLimit) return null;
++    await delay(Math.min(pollIntervalMs, waitLimit - elapsed));
++  }
++}
++
++async function scanCodexRollout(
++  rollout: string,
++  session: string,
++  target: string,
++  url: string,
++  realTarget: string | null,
++  realUrl: string | null,
++  mime: string,
++  limit: number,
++  imageBatch?: readonly string[],
++  imageReplyAt?: number,
++  timeline?: PaseoAgentTimelineHandle,
++): Promise<RolloutScanResult> {
+   const file = await open(rollout, "r");
+   let call: string | undefined;
+   let count = 0;
+@@ -53,12 +182,12 @@ export async function readCodexImage(agent: SessionAgent, target: string, mime:
+         row = JSON.parse(line);
+       } catch {
+         // The last line may still be in flight.
+-        return null;
++        return { kind: "pending", reason: "in_flight_line" };
+       }
+       const part = row.payload;
+       if (!part) continue;
+       if (row.type === "response_item" && part.type === "custom_tool_call") {
+-        if (call && views.length) return null;
++        if (call && views.length) return { kind: "missing" };
+         call = !call && part.name === "exec" ? part.call_id : undefined;
+         batchMatches = !!imageBatch;
+         count = 0;
+@@ -67,16 +196,21 @@ export async function readCodexImage(agent: SessionAgent, target: string, mime:
+       }
+       if (!call) continue;
+       if (row.type === "event_msg" && part.type === "item_completed" && part.item?.type === "ImageView") {
+-        if (part.thread_id !== session) return null;
++        if (part.thread_id !== session) return { kind: "missing" };
+         if (count === 0) {
+           nearReply = imageReplyAt !== undefined && row.timestamp !== undefined &&
+             Math.abs(imageReplyAt - Date.parse(row.timestamp)) <= 1000;
+         }
+         const expected = imageBatch?.[count];
+-        if (!expected || (part.item.path !== expected && part.item.path !== pathToFileURL(expected).href)) {
++        const expectedMatches = expected !== undefined && (
++          part.item.path === expected ||
++          part.item.path === pathToFileURL(expected).href ||
++          (expected === target && matchesImagePath(part.item.path, target, url, realTarget, realUrl))
++        );
++        if (!expectedMatches) {
+           batchMatches = false;
+         }
+-        if (part.item.path === url || part.item.path === target) {
++        if (matchesImagePath(part.item.path, target, url, realTarget, realUrl)) {
+           views.push({ index: count, at: Date.parse(row.timestamp ?? "") });
+         }
+         count++;
+@@ -86,21 +220,21 @@ export async function readCodexImage(agent: SessionAgent, target: string, mime:
+       const matches = part.call_id === call;
+       call = undefined;
+       if (!views.length) continue;
+-      if (!matches || !Array.isArray(part.output)) return null;
++      if (!matches || !Array.isArray(part.output)) return { kind: "missing" };
+       const images = part.output.filter(item => item.type === "input_image");
+-      if (images.length !== count) return null;
++      if (images.length !== count) return { kind: "missing" };
+       if (views.length > 1) {
+         repeated = true;
+         if (imageReplyAt === undefined || !views.some(view => Math.abs(view.at - imageReplyAt) <= 1000)) continue;
+-        if (repeatedImage || !timeline || imageBatch?.length !== 1 || imageBatch[0] !== target) return null;
++        if (repeatedImage || !timeline || imageBatch?.length !== 1 || imageBatch[0] !== target) return { kind: "missing" };
+         const position = await repeatedViewPosition(timeline, url, views, imageReplyAt);
+-        if (position < 0) return null;
++        if (position < 0) return { kind: "missing" };
+         repeatedImage = images[views[position]!.index]?.image_url;
+-        if (!repeatedImage) return null;
++        if (!repeatedImage) return { kind: "missing" };
+         continue;
+       }
+       const bytes = decodeImage(images[views[0]!.index]?.image_url, mime, limit);
+-      if (!bytes) return null;
++      if (!bytes) return { kind: "missing" };
+       if (batchMatches && imageBatch?.length === count) {
+         if (exact && !exact.equals(bytes)) exactConflict = true;
+         if (nearReply) {
+@@ -112,10 +246,12 @@ export async function readCodexImage(agent: SessionAgent, target: string, mime:
+       if (found && !found.equals(bytes)) conflict = true;
+       found = bytes;
+     }
+-    if (views.length && call) return null;
+-    if (repeatedImage) return timed ? null : decodeImage(repeatedImage, mime, limit);
+-    if (repeated || exactConflict) return ambiguous ? null : timed;
+-    return exact ?? (conflict ? null : found);
++    if (views.length && call) return { kind: "pending", reason: "open_call" };
++    let resolved: Buffer | null = null;
++    if (repeatedImage) resolved = timed ? null : decodeImage(repeatedImage, mime, limit);
++    else if (repeated || exactConflict) resolved = ambiguous ? null : timed;
++    else resolved = exact ?? (conflict ? null : found);
++    return resolved ? { kind: "found", bytes: resolved } : { kind: "missing" };
+   } finally {
+     await file.close();
+   }
 diff --git a/server/tasks/provider-subagents.ts b/server/tasks/provider-subagents.ts
 index f7ee101..a1d501a 100644
 --- a/server/tasks/provider-subagents.ts

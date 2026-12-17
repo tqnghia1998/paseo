@@ -3,7 +3,7 @@
 
 // index.server.ts
 import { createHash as createHash2 } from "node:crypto";
-import { open as open6, realpath as realpath4, stat as stat6 } from "node:fs/promises";
+import { open as open6, realpath as realpath5, stat as stat7 } from "node:fs/promises";
 import { homedir as homedir5, tmpdir } from "node:os";
 import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join8, relative as relative2, resolve as resolve3, sep as sep2 } from "node:path";
 
@@ -362,7 +362,8 @@ function replyAttachment(agentId, at, target) {
 }
 
 // server/codex-image.ts
-import { open as open3 } from "node:fs/promises";
+import { open as open3, realpath as realpath2, stat as stat3 } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 // server/tasks/session-tokens.ts
@@ -414,12 +415,69 @@ async function findCodexRollout(createdAt, sessionId, { codexDir = process.env.C
 }
 
 // server/codex-image.ts
-async function readCodexImage(agent, target, mime, limit, imageBatch, imageReplyAt, timeline) {
+var DEFAULT_POLL_INTERVAL_MS = 120;
+var DEFAULT_OPEN_CALL_WAIT_MS = 12e3;
+var DEFAULT_FLUSH_WAIT_MS = 2500;
+var RECENT_LIVE_REPLY_WINDOW_MS = 1e4;
+function matchesImagePath(candidate, target, url, realTarget, realUrl) {
+  if (!candidate) return false;
+  return candidate === url || candidate === target || realUrl !== null && candidate === realUrl || realTarget !== null && candidate === realTarget;
+}
+async function readCodexImage(agent, target, mime, limit, imageBatch, imageReplyAt, timeline, options) {
   const session = agent.persistence?.sessionId;
-  if (agent.provider !== "codex" || !session) return null;
-  const rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
-  if (!rollout) return null;
+  const isCodex = options?.isCodex ?? agent.provider === "codex";
+  if (!isCodex || !session) return null;
+  const pollIntervalMs = options?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const openCallWaitMs = options?.openCallWaitMs ?? DEFAULT_OPEN_CALL_WAIT_MS;
+  const flushWaitMs = options?.flushWaitMs ?? DEFAULT_FLUSH_WAIT_MS;
   const url = pathToFileURL(target).href;
+  const realTarget = await realpath2(target).catch(() => null);
+  const realUrl = realTarget && realTarget !== target ? pathToFileURL(realTarget).href : null;
+  const canWaitForOpenCall = agent.status === "running" || agent.status === void 0;
+  const recentLiveReply = agent.status === "running" && imageReplyAt !== void 0 && Math.abs(Date.now() - imageReplyAt) <= RECENT_LIVE_REPLY_WINDOW_MS;
+  const startedAt = Date.now();
+  let rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
+  let lastStamp = null;
+  let lastResult = null;
+  for (; ; ) {
+    if (!rollout) {
+      if (!recentLiveReply || Date.now() - startedAt >= flushWaitMs) return null;
+      await delay(pollIntervalMs);
+      rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
+      continue;
+    }
+    let currentStamp = null;
+    try {
+      const info = await stat3(rollout);
+      currentStamp = `${info.size}:${info.mtimeMs}`;
+    } catch {
+      rollout = await findCodexRollout(agent.createdAt, session, { includeArchived: true });
+      if (!rollout) return null;
+    }
+    if (currentStamp === null || currentStamp !== lastStamp) {
+      lastStamp = currentStamp;
+      lastResult = await scanCodexRollout(
+        rollout,
+        session,
+        target,
+        url,
+        realTarget,
+        realUrl,
+        mime,
+        limit,
+        imageBatch,
+        imageReplyAt,
+        timeline
+      );
+      if (lastResult.kind === "found") return lastResult.bytes;
+    }
+    const elapsed = Date.now() - startedAt;
+    const waitLimit = lastResult?.kind === "pending" && canWaitForOpenCall ? openCallWaitMs : recentLiveReply ? flushWaitMs : 0;
+    if (elapsed >= waitLimit) return null;
+    await delay(Math.min(pollIntervalMs, waitLimit - elapsed));
+  }
+}
+async function scanCodexRollout(rollout, session, target, url, realTarget, realUrl, mime, limit, imageBatch, imageReplyAt, timeline) {
   const file = await open3(rollout, "r");
   let call;
   let count = 0;
@@ -441,12 +499,12 @@ async function readCodexImage(agent, target, mime, limit, imageBatch, imageReply
       try {
         row = JSON.parse(line);
       } catch {
-        return null;
+        return { kind: "pending", reason: "in_flight_line" };
       }
       const part = row.payload;
       if (!part) continue;
       if (row.type === "response_item" && part.type === "custom_tool_call") {
-        if (call && views.length) return null;
+        if (call && views.length) return { kind: "missing" };
         call = !call && part.name === "exec" ? part.call_id : void 0;
         batchMatches = !!imageBatch;
         count = 0;
@@ -455,15 +513,16 @@ async function readCodexImage(agent, target, mime, limit, imageBatch, imageReply
       }
       if (!call) continue;
       if (row.type === "event_msg" && part.type === "item_completed" && part.item?.type === "ImageView") {
-        if (part.thread_id !== session) return null;
+        if (part.thread_id !== session) return { kind: "missing" };
         if (count === 0) {
           nearReply = imageReplyAt !== void 0 && row.timestamp !== void 0 && Math.abs(imageReplyAt - Date.parse(row.timestamp)) <= 1e3;
         }
         const expected = imageBatch?.[count];
-        if (!expected || part.item.path !== expected && part.item.path !== pathToFileURL(expected).href) {
+        const expectedMatches = expected !== void 0 && (part.item.path === expected || part.item.path === pathToFileURL(expected).href || expected === target && matchesImagePath(part.item.path, target, url, realTarget, realUrl));
+        if (!expectedMatches) {
           batchMatches = false;
         }
-        if (part.item.path === url || part.item.path === target) {
+        if (matchesImagePath(part.item.path, target, url, realTarget, realUrl)) {
           views.push({ index: count, at: Date.parse(row.timestamp ?? "") });
         }
         count++;
@@ -473,21 +532,21 @@ async function readCodexImage(agent, target, mime, limit, imageBatch, imageReply
       const matches2 = part.call_id === call;
       call = void 0;
       if (!views.length) continue;
-      if (!matches2 || !Array.isArray(part.output)) return null;
+      if (!matches2 || !Array.isArray(part.output)) return { kind: "missing" };
       const images = part.output.filter((item) => item.type === "input_image");
-      if (images.length !== count) return null;
+      if (images.length !== count) return { kind: "missing" };
       if (views.length > 1) {
         repeated = true;
         if (imageReplyAt === void 0 || !views.some((view) => Math.abs(view.at - imageReplyAt) <= 1e3)) continue;
-        if (repeatedImage || !timeline || imageBatch?.length !== 1 || imageBatch[0] !== target) return null;
+        if (repeatedImage || !timeline || imageBatch?.length !== 1 || imageBatch[0] !== target) return { kind: "missing" };
         const position = await repeatedViewPosition(timeline, url, views, imageReplyAt);
-        if (position < 0) return null;
+        if (position < 0) return { kind: "missing" };
         repeatedImage = images[views[position].index]?.image_url;
-        if (!repeatedImage) return null;
+        if (!repeatedImage) return { kind: "missing" };
         continue;
       }
       const bytes = decodeImage(images[views[0].index]?.image_url, mime, limit);
-      if (!bytes) return null;
+      if (!bytes) return { kind: "missing" };
       if (batchMatches && imageBatch?.length === count) {
         if (exact && !exact.equals(bytes)) exactConflict = true;
         if (nearReply) {
@@ -499,10 +558,12 @@ async function readCodexImage(agent, target, mime, limit, imageBatch, imageReply
       if (found && !found.equals(bytes)) conflict = true;
       found = bytes;
     }
-    if (views.length && call) return null;
-    if (repeatedImage) return timed ? null : decodeImage(repeatedImage, mime, limit);
-    if (repeated || exactConflict) return ambiguous ? null : timed;
-    return exact ?? (conflict ? null : found);
+    if (views.length && call) return { kind: "pending", reason: "open_call" };
+    let resolved = null;
+    if (repeatedImage) resolved = timed ? null : decodeImage(repeatedImage, mime, limit);
+    else if (repeated || exactConflict) resolved = ambiguous ? null : timed;
+    else resolved = exact ?? (conflict ? null : found);
+    return resolved ? { kind: "found", bytes: resolved } : { kind: "missing" };
   } finally {
     await file.close();
   }
@@ -734,7 +795,7 @@ var pdfFileRpc = defineRpc7({
 });
 
 // server/text-file.ts
-import { open as open4, realpath as realpath2, stat as stat3 } from "node:fs/promises";
+import { open as open4, realpath as realpath3, stat as stat4 } from "node:fs/promises";
 var MAX_TEXT_BYTES = 1024 * 1024;
 var MAX_HTML_BYTES = 10 * 1024 * 1024;
 var MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -744,7 +805,7 @@ async function readTextFile(target, limit = MAX_TEXT_BYTES) {
   try {
     let entry;
     try {
-      entry = await stat3(target);
+      entry = await stat4(target);
     } catch (error) {
       const code = error.code;
       return { error: message(error), errorKind: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "read_failed" };
@@ -779,7 +840,7 @@ async function previewTextFile(target, limit = isHtmlPath(target) ? MAX_HTML_BYT
   if (!previewsAsText(target)) return { error: "Not a text file type", errorKind: "unsupported" };
   let real;
   try {
-    real = await realpath2(target);
+    real = await realpath3(target);
   } catch (error) {
     const code = error.code;
     return { error: message(error), errorKind: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "read_failed" };
@@ -1114,7 +1175,7 @@ var lastTurnsRpc = defineRpc11({
 });
 
 // server/session-turn-models.ts
-import { open as open5, readdir as readdir2, stat as stat4 } from "node:fs/promises";
+import { open as open5, readdir as readdir2, stat as stat5 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import { join as join4, isAbsolute } from "node:path";
 var SESSION_ID2 = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
@@ -1124,7 +1185,7 @@ var MISS_RETRY_MS = 3e4;
 async function readTail(path, tails, fresh, fold) {
   let size;
   try {
-    size = (await stat4(path)).size;
+    size = (await stat5(path)).size;
   } catch {
     tails.delete(path);
     return null;
@@ -1313,7 +1374,7 @@ function createSessionModelReader(options = {}) {
     }
     return path;
   }
-  const exists2 = (path) => stat4(path).then(() => true, () => false);
+  const exists2 = (path) => stat5(path).then(() => true, () => false);
   function claudeFile(cwd, sessionId) {
     return locate(`claude:${sessionId}`, async () => {
       const projects = join4(claudeDir, "projects");
@@ -1640,7 +1701,7 @@ function shellOpenCommand(platform, target, entry, realTarget = target, forceRev
 
 // server/beside-path.ts
 import { execFile } from "node:child_process";
-import { opendir, readdir as readdir3, realpath as realpath3, stat as stat5 } from "node:fs/promises";
+import { opendir, readdir as readdir3, realpath as realpath4, stat as stat6 } from "node:fs/promises";
 import { basename, dirname as dirname2, isAbsolute as isAbsolute2, join as join6, relative, resolve, sep } from "node:path";
 var LEVELS = 2;
 var WORKSPACE_PAGE_LIMIT = 200;
@@ -1679,7 +1740,7 @@ async function nestedRepos(root) {
       for (const entry of entries) {
         if (!entry.isDirectory() || entry.name.startsWith(".") || WORKSPACE_SEARCH_SKIP_ANY_DEPTH[entry.name]) continue;
         const full = join6(dir, entry.name);
-        const isRepo = await stat5(join6(full, ".git")).then(() => true, () => false);
+        const isRepo = await stat6(join6(full, ".git")).then(() => true, () => false);
         if (isRepo) {
           repos.push(full);
           if (repos.length >= GIT_REPO_MAX) return repos;
@@ -1714,9 +1775,9 @@ async function findTrackedInRepos(searchRoot, realSearchRoot, matchSegments, req
       if (excluded) continue;
       const candidateRel = normalizeSegmentForMatch(rel);
       if (candidateRel !== matchSegments.join("/") && !`/${candidateRel}`.endsWith(suffix)) continue;
-      const real = await realpath3(full).catch(() => null);
+      const real = await realpath4(full).catch(() => null);
       if (!real || !isWithinNormalizedDir(realSearchRoot, real)) continue;
-      if (!await stat5(real).then((info) => info.isFile(), () => false)) continue;
+      if (!await stat6(real).then((info) => info.isFile(), () => false)) continue;
       matches2.add(full);
     }
   }
@@ -1757,7 +1818,7 @@ function relativeUnderCwd(target, cwd) {
 async function uniqueExisting(candidates, target) {
   const unique = Array.from(new Set(candidates)).filter((path) => path !== target);
   if (unique.length === 0) return null;
-  const found = (await Promise.all(unique.map((path) => stat5(path).then(() => path, () => null)))).filter((path) => path !== null);
+  const found = (await Promise.all(unique.map((path) => stat6(path).then(() => path, () => null)))).filter((path) => path !== null);
   return found.length === 1 ? found[0] : null;
 }
 async function listRegisteredProjectRoots(paseo) {
@@ -1867,7 +1928,7 @@ async function findInWorkspace(target, cwd, home, workspaceRoot, limits) {
   const requestedDirSegments = new Set(matchSegments.slice(0, -1));
   let realSearchRoot = null;
   try {
-    realSearchRoot = await realpath3(searchRoot);
+    realSearchRoot = await realpath4(searchRoot);
   } catch {
     return { kind: "none" };
   }
@@ -1918,7 +1979,7 @@ async function findInWorkspace(target, cwd, home, workspaceRoot, limits) {
           if (matchName !== targetName) continue;
           if (!entry.isFile()) {
             if (!entry.isSymbolicLink()) continue;
-            const confined = await realpath3(full).then((real) => isWithinNormalizedDir(realSearchRoot, real) ? stat5(real).then((info) => info.isFile(), () => false) : false).catch(() => false);
+            const confined = await realpath4(full).then((real) => isWithinNormalizedDir(realSearchRoot, real) ? stat6(real).then((info) => info.isFile(), () => false) : false).catch(() => false);
             if (!confined) continue;
           }
           const candidateRel = normalizeSegmentForMatch(relative(searchRoot, full).replace(/\\/g, "/"));
@@ -1959,7 +2020,7 @@ async function findBesideCwd(target, cwd, home, getProjectRoots) {
     } catch {
       continue;
     }
-    const found = (await Promise.all(candidates.map((path) => path === target ? null : stat5(path).then(() => path, () => null)))).filter((path) => path !== null);
+    const found = (await Promise.all(candidates.map((path) => path === target ? null : stat6(path).then(() => path, () => null)))).filter((path) => path !== null);
     if (found.length === 1) return found[0];
     if (found.length > 1) return null;
   }
@@ -2496,7 +2557,7 @@ async function resolveMaterializedProviderImage(target) {
   if (!PROVIDER_IMAGE_FILENAME.test(name)) return null;
   let realTarget;
   try {
-    realTarget = await realpath4(target);
+    realTarget = await realpath5(target);
   } catch {
     return null;
   }
@@ -2506,13 +2567,13 @@ async function resolveMaterializedProviderImage(target) {
   if (candidateHomes[0] !== defaultHome) candidateHomes.push(defaultHome);
   for (const home of candidateHomes) {
     try {
-      const realAttachments = await realpath4(join8(home, "paseo-attachments"));
+      const realAttachments = await realpath5(join8(home, "paseo-attachments"));
       if (dirname4(realTarget) === realAttachments) return realTarget;
     } catch {
     }
   }
   try {
-    const realTmp = await realpath4(tmpdir());
+    const realTmp = await realpath5(tmpdir());
     const parent = dirname4(realTarget);
     if (dirname4(parent) === realTmp && LEGACY_ATTACHMENTS_DIR.test(basename3(parent))) return realTarget;
   } catch {
@@ -2522,14 +2583,14 @@ async function resolveMaterializedProviderImage(target) {
 async function resolveInsideWorkspace(target, cwd) {
   if (!cwd) return null;
   try {
-    const [realCwd, realTarget] = await Promise.all([realpath4(cwd), realpath4(target)]);
+    const [realCwd, realTarget] = await Promise.all([realpath5(cwd), realpath5(target)]);
     return isWithinDir(realCwd, realTarget) ? realTarget : null;
   } catch {
     return null;
   }
 }
 function exists(target) {
-  return stat6(target).then(() => true, () => false);
+  return stat7(target).then(() => true, () => false);
 }
 function isMissing(error) {
   const code = error?.code;
@@ -2560,16 +2621,16 @@ function contribute(server) {
     let entry;
     let realTarget;
     try {
-      entry = await stat6(target);
-      realTarget = await realpath4(target);
+      entry = await stat7(target);
+      realTarget = await realpath5(target);
     } catch (error) {
       if (!isMissing(error)) return revealFailure(error);
       const parent = dirname4(target);
       if (!forceReveal || parent === target) return missingPath(target);
       try {
-        const parentEntry = await stat6(parent);
+        const parentEntry = await stat7(parent);
         if (!parentEntry.isDirectory()) return missingPath(target);
-        const parentReal = await realpath4(parent);
+        const parentReal = await realpath5(parent);
         target = parent;
         entry = parentEntry;
         realTarget = parentReal;
@@ -2632,7 +2693,7 @@ function contribute(server) {
     const inWorkspace = validWorkspaceRoot !== void 0 && isWithinDir(validWorkspaceRoot, target) && await resolveInsideWorkspace(target, validWorkspaceRoot) !== null;
     if (inWorkspace && input.skipContentInWorkspace) {
       try {
-        const entry = await stat6(target);
+        const entry = await stat7(target);
         if (!entry.isFile()) return { path: target, inWorkspace: false, text: null, bytes: null, error: "Not a file", errorKind: "not_file" };
         if (!previewsAsText(target)) return { path: target, inWorkspace: false, text: null, bytes: null, error: "Not a text file type", errorKind: "unsupported" };
         return { path: target, inWorkspace: true, text: null, bytes: entry.size, error: null };
@@ -2653,7 +2714,7 @@ function contribute(server) {
     try {
       const confined = await resolveInsideWorkspace(resolved.path, input.cwd);
       if (!confined) return { exists: false, isFile: false, bytes: null, error: null };
-      const entry = await stat6(confined);
+      const entry = await stat7(confined);
       return { exists: true, isFile: entry.isFile(), bytes: entry.isFile() ? entry.size : null, error: null };
     } catch (error) {
       if (isMissing(error)) return { exists: false, isFile: false, bytes: null, error: null };
@@ -2685,7 +2746,10 @@ function contribute(server) {
           bytes2 = await attachment.save(input.importPath, mime, MAX_IMAGE_BYTES);
         }
         const source = bytes2 ? "attachment:" : "codex:";
-        bytes2 ??= await readCodexImage(agent, target, mime, MAX_IMAGE_BYTES, input.imageBatch, input.imageReplyAt, owner.timeline);
+        if (!bytes2) {
+          const isCodex = await providerIsCodex(agent.provider, context.paseo).catch(() => agent.provider === "codex");
+          bytes2 = await readCodexImage(agent, target, mime, MAX_IMAGE_BYTES, input.imageBatch, input.imageReplyAt, owner.timeline, { isCodex });
+        }
         if (!bytes2) {
           const importPath = await attachment?.offer(mime, MAX_IMAGE_BYTES);
           return importPath ? { ...denied, importPath } : denied;
@@ -2703,7 +2767,7 @@ function contribute(server) {
           version: version2
         };
       }
-      const entry = await stat6(confined);
+      const entry = await stat7(confined);
       if (!entry.isFile()) return { ...empty, error: "Not a file" };
       const version = `${entry.size}:${entry.mtimeMs}`;
       if (input.known === version) return { ...empty, error: null, version, unchanged: true };

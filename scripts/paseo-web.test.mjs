@@ -899,3 +899,123 @@ console.log(JSON.stringify(results));
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("better-paseo file.image waits for in-flight Codex exec ImageView output to flush to rollout", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "paseo-codex-live-image-"));
+  const codexHome = path.join(root, "codex-home");
+  const workspace = path.join(root, "workspace");
+  const externalDir = path.join(root, "external");
+  try {
+    const now = new Date();
+    const yyyy = String(now.getFullYear());
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    const sessionDir = path.join(codexHome, "sessions", yyyy, mm, dd);
+    mkdirSync(sessionDir, { recursive: true });
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(externalDir, { recursive: true });
+
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII=";
+    const imgPath = path.join(externalDir, "skills.png");
+    writeFileSync(imgPath, Buffer.from(pngBase64, "base64"));
+
+    const sessionId = "01a282e7-73fc-7523-8685-81682bc5323c";
+    const rolloutPath = path.join(sessionDir, `rollout-2026-12-17T15-28-56-${sessionId}.jsonl`);
+    const callId = "call_live_view_1";
+    const replyAt = Date.now();
+    const initialLines = [
+      JSON.stringify({
+        timestamp: new Date(replyAt - 20).toISOString(),
+        type: "response_item",
+        payload: { type: "custom_tool_call", name: "exec", call_id: callId },
+      }),
+      JSON.stringify({
+        timestamp: new Date(replyAt - 5).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          thread_id: sessionId,
+          item: { type: "ImageView", path: `file://${imgPath}` },
+        },
+      }),
+    ];
+    writeFileSync(rolloutPath, `${initialLines.join("\n")}\n`);
+
+    const serverEntry = path.resolve(
+      import.meta.dirname,
+      "../plugins/better-paseo/server/better-paseo.gen.ts",
+    );
+    const probe = `
+import { appendFileSync } from "node:fs";
+import contribute from ${JSON.stringify(`file://${serverEntry}`)};
+const handlers = new Map();
+contribute({
+  registerSettings: () => ({ read: async () => ({ status: "ready", values: {} }) }),
+  handle: (rpc, fn) => handlers.set(rpc.name ?? rpc.id ?? String(rpc), fn),
+  on: () => () => {},
+});
+const imageHandler = handlers.get("file.image");
+const context = {
+  paseo: {
+    config: { get: async () => ({ config: { providers: { "codex-custom": { extends: "codex" } } } }) },
+    agents: {
+      ref: () => ({
+        refresh: async () => ({
+          agent: {
+            id: "agent-1",
+            provider: "codex-custom",
+            status: "running",
+            cwd: ${JSON.stringify(workspace)},
+            createdAt: ${JSON.stringify(now.toISOString())},
+            persistence: { sessionId: ${JSON.stringify(sessionId)} },
+          },
+        }),
+        timeline: { refetch: async () => ({ error: "unused" }) },
+      }),
+    },
+  },
+};
+const outputLine = JSON.stringify({
+  timestamp: new Date().toISOString(),
+  type: "response_item",
+  payload: {
+    type: "custom_tool_call_output",
+    call_id: ${JSON.stringify(callId)},
+    output: [
+      { type: "input_text", text: "ok" },
+      { type: "input_image", image_url: "data:image/png;base64," + ${JSON.stringify(pngBase64)} },
+    ],
+  },
+});
+setTimeout(() => {
+  appendFileSync(${JSON.stringify(rolloutPath)}, outputLine + "\\n");
+}, 260);
+const res = await imageHandler(
+  {
+    cwd: ${JSON.stringify(workspace)},
+    path: ${JSON.stringify(imgPath)},
+    agentId: "agent-1",
+    imageBatch: [${JSON.stringify(imgPath)}],
+    imageReplyAt: ${replyAt},
+  },
+  context,
+);
+console.log(JSON.stringify({ error: res.error, importPath: res.importPath ?? null, hasDataUri: Boolean(res.dataUri) }));
+`;
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+      cwd: path.resolve(import.meta.dirname, ".."),
+      env: { ...process.env, CODEX_HOME: codexHome },
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    const result = JSON.parse(output.trim().split("\n").at(-1));
+    assert.deepEqual(result, {
+      error: null,
+      importPath: null,
+      hasDataUri: true,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
