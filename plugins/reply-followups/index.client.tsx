@@ -4,7 +4,15 @@ import {
   usePaseo,
 } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Pressable, type PressableStateCallbackType, StyleSheet, Text, View } from "react-native";
 import { z } from "zod";
 import { MAX_PROMPT_LENGTH, ROW_KIND } from "./shared/suggestions.js";
@@ -79,8 +87,19 @@ function SuggestionChip({ prompt, sending, colors, onSend }: ChipProps) {
   );
 }
 
+interface ChipMenuProps {
+  prompt: string;
+  disabled?: boolean;
+  children: ReactNode;
+}
+
+type ReplyFollowupsTimelineProps = PluginTimelineItemProps<z.infer<typeof schema>> & {
+  /** Private host slot supplied by Vibing's Paseo app for the native right-click fork menu. */
+  chipMenu?: ComponentType<ChipMenuProps>;
+};
+
 export default function contribute(client: PluginClientContext) {
-  function Chips({ agentId, item, theme }: PluginTimelineItemProps<z.infer<typeof schema>>) {
+  function Chips({ agentId, item, theme, chipMenu: ChipMenu }: ReplyFollowupsTimelineProps) {
     const paseo = usePaseo();
     const mountedRef = useRef(true);
     const [sendingPrompts, setSendingPrompts] = useState<ReadonlySet<string>>(() => new Set());
@@ -120,15 +139,24 @@ export default function contribute(client: PluginClientContext) {
     if (!item.data.prompts.length) return null;
     return (
       <View style={styles.row}>
-        {item.data.prompts.map((prompt) => (
-          <SuggestionChip
-            key={prompt}
-            prompt={prompt}
-            sending={sendingPrompts.has(prompt)}
-            colors={theme.colors}
-            onSend={sendPrompt}
-          />
-        ))}
+        {item.data.prompts.map((prompt) => {
+          const sending = sendingPrompts.has(prompt);
+          const chip = (
+            <SuggestionChip
+              key={prompt}
+              prompt={prompt}
+              sending={sending}
+              colors={theme.colors}
+              onSend={sendPrompt}
+            />
+          );
+          if (!ChipMenu) return chip;
+          return (
+            <ChipMenu key={prompt} prompt={prompt} disabled={sending}>
+              {chip}
+            </ChipMenu>
+          );
+        })}
       </View>
     );
   }

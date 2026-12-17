@@ -25,7 +25,7 @@ const fake = vi.hoisted(() => ({
   sheetHost: null as ReturnType<typeof useSheetPaneHost> | null,
   workspace: null as ReturnType<typeof useWorkspaceRef> | null,
   modelWorkspace: null as ReturnType<typeof useWorkspaceRef> | null,
-  fork: undefined as (() => Promise<void>) | undefined,
+  fork: undefined as ((autoSendPrompt?: string) => Promise<void>) | undefined,
   buildForkContext: vi.fn().mockResolvedValue({
     attachment: {
       type: "text",
@@ -81,13 +81,20 @@ vi.mock("@/panels/agent-panel", async () => {
       fake.workspace = useWorkspaceRef();
       fake.modelWorkspace = useWorkspaceScreenModel().workspace;
       const fork = useForkAgent({ serverId: "host" });
-      fake.fork = () =>
+      fake.fork = (autoSendPrompt?: string) =>
         fork({
           agentId: "chat",
           workspaceId: "workspace",
           target: "tab",
-          agent: { provider: "codex", cwd: "/bot" } as Parameters<typeof fork>[0]["agent"],
+          agent: {
+            provider: "codex",
+            cwd: "/bot",
+            model: "gpt-6.2",
+            currentModeId: "full-access",
+            thinkingOptionId: "high",
+          } as Parameters<typeof fork>[0]["agent"],
           boundary: { boundaryMessageId: "turn-end" },
+          ...(autoSendPrompt ? { autoSendPrompt } : {}),
         });
       return <div data-testid="native-panel" />;
     },
@@ -249,6 +256,33 @@ it("opens a fork in the same bot with the draft that owns its bounded history", 
     }),
   ]);
   expect(fake.buildForkContext).toHaveBeenCalledWith("chat", { boundaryMessageId: "turn-end" });
+  expect(navigateToWorkspace).not.toHaveBeenCalled();
+});
+
+it("starts a forked bot chat immediately when autoSendPrompt is supplied", async () => {
+  render(<NativeBotChat {...props} agentId="chat" />);
+  await act(async () => fake.fork!("Run tests in new chat"));
+  expect(fake.buildForkContext).toHaveBeenCalledWith("chat", { boundaryMessageId: "turn-end" });
+  expect(props.onStart).toHaveBeenCalledWith({
+    text: "Run tests in new chat",
+    messageId: expect.any(String),
+    images: [],
+    attachments: [
+      {
+        type: "text",
+        title: "Chat history",
+        mimeType: "text/plain",
+        text: "Earlier conversation",
+      },
+    ],
+    agentSettings: {
+      provider: "codex",
+      model: "gpt-6.2",
+      modeId: "full-access",
+      thinkingOptionId: "high",
+    },
+  });
+  expect(props.onSelectChat).not.toHaveBeenCalled();
   expect(navigateToWorkspace).not.toHaveBeenCalled();
 });
 

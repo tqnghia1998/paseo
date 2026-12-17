@@ -124,6 +124,7 @@ import {
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useForkAgent } from "@/hooks/use-fork-agent";
+import { useHostFeature } from "@/runtime/host-features";
 import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
@@ -134,7 +135,8 @@ import { PluginChatFooterItems, useInsidePluginChatFooter } from "@/plugins/chat
 import { useInstalledPlugins } from "@/plugins/registry";
 import { ChiefQuickActions } from "@/patches/vibing/chief-quick-actions-view";
 import { isEmbeddedChiefView } from "@/patches/vibing/focus-mode";
-import { useHasReplyFollowups } from "@/patches/vibing/reply-followups";
+import { REPLY_FOLLOWUPS_ROW_KIND, useHasReplyFollowups } from "@/patches/vibing/reply-followups";
+import { resolveReplyFollowupsForkBoundary } from "@/patches/vibing/reply-followups-fork";
 
 function renderLiveAuxiliaryNode(input: {
   pendingPermissions: ReactNode;
@@ -503,6 +505,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
     const streamHead = providedStreamHead ?? sessionStreamHead;
     const forkAgent = useForkAgent({ serverId: resolvedServerId, toast, readOnly });
+    const supportsAgentForkContext = useHostFeature(resolvedServerId, "agentForkContext");
     const supportsAgentForkContextCursor = useSessionStore(
       (state) =>
         state.sessions[resolvedServerId]?.serverInfo?.features?.agentForkContextCursor === true,
@@ -1031,6 +1034,35 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
+    const getReplyFollowupBoundary = useStableEvent(
+      (item: Extract<StreamItem, { kind: "plugin" }>) =>
+        resolveReplyFollowupsForkBoundary({
+          items: presentation.tail,
+          item,
+          supportsTimelineCursor: supportsAgentForkContextCursor,
+        }) ??
+        resolveReplyFollowupsForkBoundary({
+          items: presentation.head,
+          item,
+          supportsTimelineCursor: supportsAgentForkContextCursor,
+        }),
+    );
+
+    const handleForkReplyFollowup = useStableEvent(
+      async (item: Extract<StreamItem, { kind: "plugin" }>, prompt: string) => {
+        const boundary = getReplyFollowupBoundary(item);
+        if (!boundary) return;
+        await forkAgent({
+          agentId,
+          agent: context,
+          workspaceId: context.workspaceId,
+          target: "tab",
+          boundary,
+          autoSendPrompt: prompt,
+        });
+      },
+    );
+
     const renderStreamItemContent = useCallback(
       (item: StreamItem, layoutItem: StreamLayoutItem) => {
         switch (item.kind) {
@@ -1076,10 +1108,22 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               />
             );
 
-          case "plugin":
+          case "plugin": {
+            const canForkChip =
+              supportsAgentForkContext &&
+              !readOnly &&
+              !isEmbeddedChiefView &&
+              item.itemKind === REPLY_FOLLOWUPS_ROW_KIND &&
+              Boolean(getReplyFollowupBoundary(item));
             return (
-              <PluginTimelineItemView agentId={agentId} item={item} serverId={resolvedServerId} />
+              <PluginTimelineItemView
+                agentId={agentId}
+                item={item}
+                serverId={resolvedServerId}
+                onForkReplyFollowup={canForkChip ? handleForkReplyFollowup : undefined}
+              />
             );
+          }
 
           default:
             return null;
@@ -1087,11 +1131,15 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
       [
         agentId,
+        getReplyFollowupBoundary,
+        handleForkReplyFollowup,
+        readOnly,
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
         setTurnExpanded,
         resolvedServerId,
+        supportsAgentForkContext,
       ],
     );
 

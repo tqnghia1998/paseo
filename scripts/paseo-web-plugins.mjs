@@ -13,16 +13,18 @@ import {
 import path from "node:path";
 
 // Prebundled under plugins/ and copied beside the runner as community-plugins/.
-export const communityPluginIds = ["better-paseo", "shell-yeah", "genui", "reply-followups"];
+export const communityPluginIds = ["better-paseo", "shell-yeah", "genui"];
 
-// Addons Vibing no longer ships. The copy Vibing installed is dropped once on the next start; a copy
-// installed from elsewhere stays. (Chat Polish and Beautiful Chat are retired separately below: they have a replacement.)
+// Addons Vibing no longer ships as community directory installs. The copy Vibing installed is
+// dropped once on the next start; a copy installed from elsewhere stays.
+// `reply-followups` moved to a built-in in-process plugin so existing directory copies are cleaned up.
 const REMOVED_PLUGINS = [
   "paseo-quick-prompts",
   "paseo-sidechat",
   "paseo-doc-viewer",
   "paseo-recap",
   "annotations",
+  "reply-followups",
 ];
 
 // Better Paseo replaced Chat Polish (and earlier Beautiful Chat) as the bundled chat and Tasks board addon.

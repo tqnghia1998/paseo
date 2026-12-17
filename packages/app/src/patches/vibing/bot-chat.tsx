@@ -17,11 +17,19 @@ import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { prefetchProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { NativeBotChatDraft } from "./bot-chat-draft";
-import { isEmbeddedFocusMode, isEmbeddedLiveDesignMessaging } from "./focus-mode";
+import {
+  isEmbeddedChiefView,
+  isEmbeddedFocusMode,
+  isEmbeddedLiveDesignMessaging,
+} from "./focus-mode";
 import type { Theme } from "@/styles/theme";
 import { getEmbeddedWorkspace, getEmbeddedWorkspaceDirectory } from "./workspace-boundary";
 import { BotWorkspaceBridge } from "./bot-workspace";
-import { BotChatForkProvider } from "./bot-chat-fork";
+import {
+  BotChatForkProvider,
+  buildBotForkStartMessage,
+  type BotChatForkStartInput,
+} from "./bot-chat-fork";
 import {
   BotChatPanelLayer,
   BotChatPaneProviders,
@@ -210,6 +218,13 @@ function NativeBotChatContent(props: NativeBotChatProps) {
     },
     [openTarget],
   );
+  const { onStart } = props;
+  const startForkChat = useCallback(
+    async (input: BotChatForkStartInput) => {
+      await onStart(buildBotForkStartMessage(input));
+    },
+    [onStart],
+  );
   const openFileLink = useCallback(
     (target: InlinePathTarget, disposition: OpenFileDisposition) => {
       pane?.openFileInWorkspace({
@@ -222,6 +237,7 @@ function NativeBotChatContent(props: NativeBotChatProps) {
   const content = (
     <BotChatForkProvider
       openDraft={openForkDraft}
+      startFork={isEmbeddedChiefView ? undefined : startForkChat}
       draftIdPrefix={botChatDraftId(botId, workspaceId)}
     >
       <BotChatPanelLayer

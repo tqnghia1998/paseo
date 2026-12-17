@@ -10,6 +10,7 @@ export const builtinPlugins = [
   "ais-switch-usage-source",
   "paseo-bots",
   "space-app-vibing-theme",
+  "reply-followups",
 ] as const;
 
 export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.url): string {

@@ -10,9 +10,11 @@ import type { ToastApi } from "@/components/toast-host";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useHostFeature } from "@/runtime/host-features";
-import { generateDraftId } from "@/stores/draft-keys";
+import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
+import { generateMessageId } from "@/types/stream";
 import {
   buildDraftWorkspaceAttachmentScopeKey,
   useWorkspaceAttachmentsStore,
@@ -58,6 +60,8 @@ export interface ForkAgentRequest {
   workspaceId?: string;
   target: AssistantForkTarget;
   boundary?: ForkAgentBoundary;
+  /** When set with `target: "tab"`, start the forked chat immediately with this prompt. */
+  autoSendPrompt?: string;
 }
 
 export interface UseForkAgentInput {
@@ -150,6 +154,30 @@ function buildForkDraftTabTarget(
   return setup ? { kind: "draft", draftId, setup } : { kind: "draft", draftId };
 }
 
+function queueForkTabSubmission(input: {
+  serverId: string;
+  workspaceId: string;
+  draftId: string;
+  text: string;
+  attachment: WorkspaceComposerAttachment;
+  setup: WorkspaceDraftTabSetup;
+}) {
+  const { attachment, setup, ...submission } = input;
+  const { cwd, provider, modeId, model, thinkingOptionId, providerOptions } = setup;
+  useWorkspaceDraftSubmissionStore.getState().setPending({
+    ...submission,
+    attachments: [attachment],
+    cwd,
+    provider,
+    clientMessageId: generateMessageId(),
+    timestamp: Date.now(),
+    ...(modeId ? { modeId } : {}),
+    ...(model ? { model } : {}),
+    ...(thinkingOptionId ? { thinkingOptionId } : {}),
+    ...(providerOptions && Object.keys(providerOptions).length > 0 ? { providerOptions } : {}),
+  });
+}
+
 /**
  * Shared fork driver behind both turn-footer fork affordances: the completed
  * turn's footer (which supplies a boundary pinned to that turn) and the
@@ -168,67 +196,103 @@ export function useForkAgent(
   // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.
   const hostCreatesWithNoProject = useHostFeature(serverId, "projectlessWorkspaces");
 
-  return useStableEvent(async ({ agentId, agent, workspaceId, target, boundary }) => {
-    try {
-      if (!supportsAgentForkContext) {
-        toast?.error(t("message.actions.forkUnavailable"));
-        return;
-      }
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
-      const draftSetup = buildForkDraftSetup(agent);
-      const prepareForkDraft = async () => {
-        const draftId = botFork?.createDraftId() ?? generateDraftId();
-        const payload = await client.buildAgentForkContext(agentId, boundary);
-        const attachment = buildChatHistoryAttachment({
-          draftId,
-          serverId,
-          agentId,
-          payload,
-          missingAttachmentMessage: t("message.actions.forkFailed"),
-        });
-        useWorkspaceAttachmentsStore.getState().setWorkspaceAttachments({
-          scopeKey: buildDraftWorkspaceAttachmentScopeKey(draftId),
-          attachments: [attachment],
-        });
-        return draftId;
-      };
-
-      if (target === "tab") {
-        if (!workspaceId) {
-          throw new Error(t("message.actions.forkMissingWorkspace"));
-        }
-        const draftId = await prepareForkDraft();
-        if (botFork) {
-          botFork.openDraft(draftId);
+  return useStableEvent(
+    async ({ agentId, agent, workspaceId, target, boundary, autoSendPrompt }) => {
+      try {
+        if (!supportsAgentForkContext) {
+          toast?.error(t("message.actions.forkUnavailable"));
           return;
         }
-        navigateToWorkspace({
-          serverId,
-          workspaceId,
-          target: buildForkDraftTabTarget(draftSetup, draftId),
-        });
-        return;
-      }
+        if (!client) {
+          throw new Error(t("workspace.terminal.hostDisconnected"));
+        }
+        const draftSetup = buildForkDraftSetup(agent);
+        const trimmedAutoSendPrompt = autoSendPrompt?.trim();
+        const prepareForkDraft = async () => {
+          const draftId = botFork?.createDraftId() ?? generateDraftId();
+          const payload = await client.buildAgentForkContext(agentId, boundary);
+          const attachment = buildChatHistoryAttachment({
+            draftId,
+            serverId,
+            agentId,
+            payload,
+            missingAttachmentMessage: t("message.actions.forkFailed"),
+          });
+          useWorkspaceAttachmentsStore.getState().setWorkspaceAttachments({
+            scopeKey: buildDraftWorkspaceAttachmentScopeKey(draftId),
+            attachments: [attachment],
+          });
+          return { draftId, attachment };
+        };
 
-      const draftId = await prepareForkDraft();
-      const fork = resolveForkNewWorkspace({
-        serverId,
-        agent,
-        draftId,
-        hostCreatesWithNoProject,
-      });
-      if (draftSetup) {
-        useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
+        if (target === "tab") {
+          if (trimmedAutoSendPrompt && botFork?.startFork) {
+            const payload = await client.buildAgentForkContext(agentId, boundary);
+            if (!payload.attachment) {
+              throw new Error(t("message.actions.forkFailed"));
+            }
+            await botFork.startFork({
+              prompt: trimmedAutoSendPrompt,
+              attachment: payload.attachment,
+              agent,
+            });
+            return;
+          }
+          if (!workspaceId) {
+            throw new Error(t("message.actions.forkMissingWorkspace"));
+          }
+          const { draftId, attachment } = await prepareForkDraft();
+          if (botFork) {
+            if (trimmedAutoSendPrompt) {
+              useDraftStore.getState().replaceDraftText({
+                draftKey: buildDraftStoreKey({ serverId, agentId: draftId, draftId }),
+                text: trimmedAutoSendPrompt,
+              });
+            }
+            botFork.openDraft(draftId);
+            return;
+          }
+          if (trimmedAutoSendPrompt && draftSetup) {
+            queueForkTabSubmission({
+              serverId,
+              workspaceId,
+              draftId,
+              text: trimmedAutoSendPrompt,
+              attachment,
+              setup: draftSetup,
+            });
+          } else if (trimmedAutoSendPrompt) {
+            useDraftStore.getState().replaceDraftText({
+              draftKey: buildDraftStoreKey({ serverId, agentId: draftId, draftId }),
+              text: trimmedAutoSendPrompt,
+            });
+          }
+          navigateToWorkspace({
+            serverId,
+            workspaceId,
+            target: buildForkDraftTabTarget(draftSetup, draftId),
+          });
+          return;
+        }
+
+        const { draftId } = await prepareForkDraft();
+        const fork = resolveForkNewWorkspace({
+          serverId,
+          agent,
           draftId,
-          setup: draftSetup,
-          sourceDirectory: fork.sourceDirectory,
+          hostCreatesWithNoProject,
         });
+        if (draftSetup) {
+          useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
+            draftId,
+            setup: draftSetup,
+            sourceDirectory: fork.sourceDirectory,
+          });
+        }
+        router.push(fork.route);
+      } catch (error) {
+        toast?.error(toErrorMessage(error) || t("message.actions.forkFailed"));
       }
-      router.push(fork.route);
-    } catch (error) {
-      toast?.error(toErrorMessage(error) || t("message.actions.forkFailed"));
-    }
-  });
+    },
+  );
 }

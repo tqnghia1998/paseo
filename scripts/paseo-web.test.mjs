@@ -187,6 +187,7 @@ test("server-only packaging refreshes built-ins and workers without replacing th
       "codex-usage-source",
       "package.json",
       "paseo-bots",
+      "reply-followups",
       "space-app-vibing-theme",
     ]);
     for (const artifact of [
@@ -778,5 +779,5 @@ test("an update interrupted mid-swap restores the previous copy", async () => {
 
 test("the bundled community list excludes retired addons", async () => {
   const { communityPluginIds } = await import("./paseo-web-plugins.mjs");
-  assert.deepEqual(communityPluginIds, ["better-paseo", "shell-yeah", "genui", "reply-followups"]);
+  assert.deepEqual(communityPluginIds, ["better-paseo", "shell-yeah", "genui"]);
 });

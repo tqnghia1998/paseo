@@ -44,6 +44,7 @@ test("the default built-in allowlist is exactly the Vibing inventory", () => {
       "ais-switch-usage-source",
       "paseo-bots",
       "space-app-vibing-theme",
+      "reply-followups",
     ]),
   );
 });
