@@ -1,5 +1,5 @@
 diff --git a/client/BotDialogs.tsx b/client/BotDialogs.tsx
-index ac82daae1d4bf2bd0caa17d678e3b01336378bca..feccbe5dce46c3ab91c072e4a631ebe13a02915a 100644
+index ac82daa..feccbe5 100644
 --- a/client/BotDialogs.tsx
 +++ b/client/BotDialogs.tsx
 @@ -1,11 +1,12 @@
@@ -299,7 +299,7 @@ index ac82daae1d4bf2bd0caa17d678e3b01336378bca..feccbe5dce46c3ab91c072e4a631ebe1
      </Modal>
    );
 diff --git a/client/BotSidebar.tsx b/client/BotSidebar.tsx
-index 1e01d4f330918a693479aa89f6363cc6f7faf083..b4df573e1a547f76d531f10ccf3b1173c6860a79 100644
+index 5454fdd..036e4bd 100644
 --- a/client/BotSidebar.tsx
 +++ b/client/BotSidebar.tsx
 @@ -1,3 +1,5 @@
@@ -319,7 +319,7 @@ index 1e01d4f330918a693479aa89f6363cc6f7faf083..b4df573e1a547f76d531f10ccf3b1173
 +import { ensureStyle, listenForSidebarChatReorder, trackSidebarPosition, type SidebarChatDragState } from "./web";
  import { useStrings } from "./i18n";
  import { surfaceStrings } from "./i18n/surface";
-
+ 
 @@ -33,6 +35,8 @@ export interface Selection {
    prompt?: string;
    /** Title for the chat that `prompt` starts; Paseo derives one from the prompt otherwise. */
@@ -685,7 +685,7 @@ index 1e01d4f330918a693479aa89f6363cc6f7faf083..b4df573e1a547f76d531f10ccf3b1173
  /**
   * Kebab triggers. Chat rows use Paseo's workspace trigger (padding 2, radius 4, pulled
   * onto the rail with marginRight -7); bot rows use the 24pt project kebab (`box`).
-@@ -788,7 +824,7 @@ const BADGE_SIZE = 12;
+@@ -789,7 +825,7 @@ const BADGE_SIZE = 12;
  const BADGE_OFFSET = -4;
  const RING_FRAME = 14;
  
@@ -693,8 +693,8 @@ index 1e01d4f330918a693479aa89f6363cc6f7faf083..b4df573e1a547f76d531f10ccf3b1173
 +export function StatusBadge({ colors, tokens, bucket, backdrop }: { colors: Colors; tokens: NativeTokens; bucket: ChatBucket; backdrop: string }) {
    const t = useStrings(surfaceStrings);
    if (bucket === "done") return null;
-   if (bucket === "running") {
-@@ -827,6 +863,12 @@ function StatusBadge({ colors, tokens, bucket, backdrop }: { colors: Colors; tok
+   if (bucket === "running" || bucket === "waiting") {
+@@ -832,6 +868,12 @@ function StatusBadge({ colors, tokens, bucket, backdrop }: { colors: Colors; tok
  // One clock for every ring (status-ring/clock.ts): every ring reads the same value, so
  // rings that mount mid-turn land in phase with the ones already turning.
  const RING_PERIOD_MS = 900;
@@ -707,8 +707,8 @@ index 1e01d4f330918a693479aa89f6363cc6f7faf083..b4df573e1a547f76d531f10ccf3b1173
  const ringProgress = new Animated.Value(0);
  const ringRotation = ringProgress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
  let ringUsers = 0;
-@@ -834,11 +876,15 @@ let ringLoop: Animated.CompositeAnimation | null = null;
-
+@@ -839,11 +881,15 @@ let ringLoop: Animated.CompositeAnimation | null = null;
+ 
  function useRingClock() {
    useEffect(() => {
 +    if (Platform.OS === "web") {
@@ -724,7 +724,7 @@ index 1e01d4f330918a693479aa89f6363cc6f7faf083..b4df573e1a547f76d531f10ccf3b1173
        );
        ringLoop.start();
      }
-@@ -859,13 +905,19 @@ function useRingClock() {
+@@ -864,13 +910,19 @@ function useRingClock() {
   */
  function StatusRing({ color, backdrop }: { color: string; backdrop?: string }) {
    const rotate = useRingClock();
@@ -748,7 +748,7 @@ index 1e01d4f330918a693479aa89f6363cc6f7faf083..b4df573e1a547f76d531f10ccf3b1173
      </View>
    );
 diff --git a/client/BotsSurface.tsx b/client/BotsSurface.tsx
-index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b0c06bef8 100644
+index f668879..afed343 100644
 --- a/client/BotsSurface.tsx
 +++ b/client/BotsSurface.tsx
 @@ -1,26 +1,32 @@
@@ -770,9 +770,9 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
 -import { saveTeam, tabOf, teamTabs, withoutBot } from "../shared/groups";
 +import { ALL_BOTS_TAB, chatForTab, saveTeam, tabsOf, teamOf, teamTabs, withoutBot } from "../shared/groups";
  import { addImportedBots } from "../shared/library";
--import { autoRenameModelLabel, displayTitle, startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
+-import { autoRenameModelLabel, chatSettingsDrift, displayTitle, formatProviderModel, startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
 -import { moveKey } from "../shared/sidebar";
-+import { CHAT_CONTEXT_LABEL, botForChat, autoRenameModelLabel, displayTitle, startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
++import { CHAT_CONTEXT_LABEL, botForChat, autoRenameModelLabel, chatSettingsDrift, displayTitle, formatProviderModel, startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
 +import { deleteAllChatsMessage, deleteChats, pinsWithout } from "../shared/delete-chats";
 +import { chatAfterRemoval, isChatRunning, moveKey } from "../shared/sidebar";
  import { chatTranscript } from "../shared/transcript";
@@ -783,7 +783,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
 -import { AutoRenameDialog, botMenuEntries, chatMenuEntries, ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
 +import { AutoRenameDialog, botMenuEntries, canGenerateChatTitle, chatMenuEntries, ExportDialog, generateChatTitle, NewBotDialog, RenameDialog, type ExportTarget } from "./BotDialogs";
  import { BotSidebar, type ChatMenuContext, type MenuSource, type Selection } from "./BotSidebar";
- import { ChatPane, type OutgoingMessage } from "./ChatPane";
+ import { ChatPane, type ChatDriftNotice, type OutgoingMessage } from "./ChatPane";
  import { playAudioDataUrl } from "./plugin-client";
 -import { useBotHost, useChatInvalidation, useHostResolver, useProviders, type LocalHost } from "./data";
 +import { botChatsQuery, useBotChats, useBotHost, useChatInvalidation, useHostResolver, useProviders, type LocalHost } from "./data";
@@ -1278,7 +1278,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
          if (kind === "replace-agent-with-draft") {
            const next = { botId: selectedBot.id, chatId: null };
            if (surfaceVisibility.isVisible()) select(next);
-@@ -780,14 +979,14 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
+@@ -781,14 +980,14 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
          onClose={() => setPanel({ open: false, section: panel.section })}
          onPatch={(patch) => patchBot(selectedBot.id, patch)}
          sidebarPinned={listUi.sidebarBots.includes(selectedBot.id)}
@@ -1295,7 +1295,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
          onOpenChat={(chatId) => {
            select({ botId: selectedBot.id, chatId });
            // On phones the panel covers the chat.
-@@ -810,13 +1009,20 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
+@@ -811,13 +1010,20 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
      />
    ) : null;
  
@@ -1317,7 +1317,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
      {/* The host gives plugin surfaces no keyboard handling; lift everything above the keyboard. */}
      <View
        ref={surfaceVisibility.ref}
-@@ -884,6 +1090,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
+@@ -885,6 +1091,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
        {creating ? (
          <NewBotDialog
            colors={colors}
@@ -1325,7 +1325,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
            onClose={() => setCreating(false)}
            presets={settings.status === "ready" ? (settings.values.presets ?? []) : []}
            defaults={settings.values.defaults ?? DEFAULT_BOT_DEFAULTS}
-@@ -901,8 +1108,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
+@@ -902,8 +1109,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
            }}
            onImport={async (json) => {
              const { bots, teams } = await importTeam({ json });
@@ -1336,7 +1336,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
              const first = bots[0]?.bot;
              if (saved && first) {
                if (routed) openPanel(first, "overview");
-@@ -918,29 +1126,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
+@@ -919,29 +1127,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
  
        {teamFile ? <TeamFileDialog colors={colors} onClose={() => setTeamFile(false)} /> : null}
  
@@ -1366,7 +1366,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
        {autoRenameSettings ? (
          <AutoRenameDialog
            colors={colors}
-@@ -965,7 +1150,29 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
+@@ -966,7 +1151,29 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen =
          />
        ) : null}
  
@@ -1397,7 +1397,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
      </View>
      </LibraryNavigation.Provider>
    );
-@@ -999,15 +1206,16 @@ function MobileNavigation({ colors, screen, params, openScreen }: {
+@@ -1000,15 +1207,16 @@ function MobileNavigation({ colors, screen, params, openScreen }: {
    );
  }
  
@@ -1416,12 +1416,12 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
    selectionIdentity: string;
    localHost: LocalHost;
    panelOpen: boolean;
-@@ -1026,15 +1234,18 @@ interface SelectedChatProps {
+@@ -1029,9 +1237,13 @@ interface SelectedChatProps {
    openAgent?: PluginHostNavigationActions["openAgent"];
  }
  
--function SelectedChat({ visible, colors, theme, bot, library, selection, selectionIdentity, localHost, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, onBack, onBotMenu, onTogglePanel, onStarted, onArchived, onOpenChat, onOpenBotChat, openAgent }: SelectedChatProps) {
-+function SelectedChat({ visible, colors, theme, bot, library, selection, selectionIdentity, localHost, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, onBack, onBotMenu, onTogglePanel, onStarted, onArchived, openAgent, onOpenChat, onOpenBotChat, nativeChat, onSelectChat, botWorkspace }: SelectedChatProps) {
+-function SelectedChat({ visible, colors, theme, bot, library, selection, selectionIdentity, localHost, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, onBack, onBotMenu, onTogglePanel, onStarted, onArchived, onOpenChat, onOpenBotChat, onNewChat, openAgent }: SelectedChatProps) {
++function SelectedChat({ visible, colors, theme, bot, library, selection, selectionIdentity, localHost, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, onBack, onBotMenu, onTogglePanel, onStarted, onArchived, openAgent, onOpenChat, onOpenBotChat, onNewChat, nativeChat, onSelectChat, botWorkspace }: SelectedChatProps) {
    const host = useBotHost(bot.hostId, localHost);
 -  const chat = useChat(host.api, selection.chatId, host.isLocal);
 +  const chats = useBotChats(host, bot);
@@ -1430,15 +1430,17 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
 +  const chat = useChat(host.api, allowed ? selection.chatId : null, host.isLocal);
 +  useChatSeen(allowed ? selection.chatId : null, host.isLocal, visible, chat.agent?.requiresAttention === true, !chat.loading && !!chat.agent);
    const chatId = selection.chatId;
-   const openInPaseo = useMemo(
-     () => (openAgent && host.online && chatId ? () => openAgent({ agentId: chatId, serverId: host.key }) : undefined),
-     [openAgent, host.online, host.key, chatId],
+   const openAgentInPaseo = useMemo(
+     () => (openAgent && host.online ? (agentId: string) => openAgent({ agentId, serverId: host.key }) : undefined),
+@@ -1041,7 +1253,6 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
+     () => (openAgentInPaseo && chatId ? () => openAgentInPaseo(chatId) : undefined),
+     [openAgentInPaseo, chatId],
    );
 -  useChatSeen(selection.chatId, host.isLocal, visible, chat.agent?.requiresAttention === true, !chat.loading && !!chat.agent);
    const ensureHome = useRpc(ensureBotHomeRpc);
    const compose = useRpc(systemPromptRpc);
    const mountServers = useRpc(mountRpc);
-@@ -1053,15 +1264,20 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
+@@ -1070,15 +1281,20 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
      const effectiveBot = applyDraftOverrideToBot(bot, draftOverride);
      const release = beginDraftCreation(composerDrafts, composerDraftKey(host.key, bot.id, null));
      try {
@@ -1461,7 +1463,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
          library,
          ...(host.isLocal ? { agentId } : {}),
          plugin,
-@@ -1074,16 +1290,24 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
+@@ -1091,16 +1307,24 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
          clientMessageId: message.messageId,
        });
        void queryClient.invalidateQueries({ queryKey: ["paseo-bots", "all-workspaces", host.key] });
@@ -1488,7 +1490,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
      const api = host.api;
      const timer = setTimeout(() => {
        void ensureHome({ botId: bot.id })
-@@ -1111,7 +1335,7 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
+@@ -1128,7 +1352,7 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
      if (!chatId) return;
      if (!host.api) throw new Error(t("surface.offline", { host: host.label }));
      await host.api.agents.ref(chatId).archive();
@@ -1497,7 +1499,7 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
      onArchived(chatId, kind);
    };
  
-@@ -1120,11 +1344,20 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
+@@ -1137,11 +1361,20 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
      if (!id) return;
      await configureRpc({ agentId: id, ...patch });
      if (host.api) await host.api.agents.ref(id).refresh().catch(() => {});
@@ -1519,16 +1521,16 @@ index 1e315b75c59cee45826cae5cdec2ce0bef5a6f56..5ad331064d8dad381dd3bbca5e064f0b
        colors={colors}
        theme={theme}
        playAudio={playAudioDataUrl}
-@@ -1149,6 +1382,7 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
-       onOpenChat={onOpenChat}
-       onOpenBotChat={onOpenBotChat}
-       onOpenInPaseo={openInPaseo}
+@@ -1169,6 +1402,7 @@ function SelectedChat({ visible, colors, theme, bot, library, selection, selecti
+       drift={drift}
+       onNewChat={onNewChat}
+       onOpenAgentInPaseo={openAgentInPaseo}
 +      onImported={imported}
      />
    );
  }
 diff --git a/client/ChatPane.tsx b/client/ChatPane.tsx
-index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d181fc9d845 100644
+index dd8c071..f155082 100644
 --- a/client/ChatPane.tsx
 +++ b/client/ChatPane.tsx
 @@ -3,8 +3,8 @@ import { Icon, useToast } from "@getpaseo/plugin/client/ui";
@@ -1542,7 +1544,7 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
  import { quoteMessage, type MessageBookmark } from "../shared/bookmarks";
  import { Avatar } from "./Avatar";
  import { Composer } from "./chat/Composer";
-@@ -24,9 +24,13 @@ import { HeaderButton } from "./ui/HeaderButton";
+@@ -27,9 +27,13 @@ import { HeaderButton } from "./ui/HeaderButton";
  import { useStrings } from "./i18n";
  import { surfaceStrings } from "./i18n/surface";
  
@@ -1557,7 +1559,7 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
    colors: Colors;
    /** The full theme, for renderers that need more than colors (genui cards). */
    theme: PluginTheme;
-@@ -47,7 +51,7 @@ export interface ChatPaneProps {
+@@ -50,7 +54,7 @@ export interface ChatPaneProps {
    onBotMenu(anchor: LayoutRectangle | null): void;
    onTogglePanel(): void;
    /** Creates the chat with its first message. */
@@ -1566,13 +1568,16 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
    /** Provider catalog entry for this chat's provider (models, thinking options, modes). */
    providerEntry?: ProviderCatalogEntry | null;
    /** Unsent per-draft overrides when `chatId === null`. */
-@@ -62,21 +66,26 @@ export interface ChatPaneProps {
-   onOpenBotChat?(botId: string, chatId: string): void;
-   /** Opens this chat in Paseo's own chat view (other plugins' cards are interactive there). */
-   onOpenInPaseo?(): void;
+@@ -71,25 +75,30 @@ export interface ChatPaneProps {
+   onNewChat?(): void;
+   /** Opens a specific agent (such as a delegated subagent) in Paseo's chat view. */
+   onOpenAgentInPaseo?(agentId: string): void;
 +  /** Shows a session just imported into this bot. */
 +  onImported?(chatId: string): void;
  }
+ 
+ 
+ export type { ChatDriftNotice };
  
  export interface OutgoingMessage {
 +  agentSettings?: ChatAgentSettings;
@@ -1583,19 +1588,21 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
    attachments: ReturnType<typeof toWire>["attachments"];
  }
  
--export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, providerEntry, draftOverride, onDraftOverride, onConfigureChat, onClientCommand, onOpenChat, onOpenBotChat, onOpenInPaseo }: ChatPaneProps) {
-+export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, providerEntry, draftOverride, onDraftOverride, onConfigureChat, onClientCommand, onOpenChat, onOpenBotChat, onOpenInPaseo, onImported, nativeChat: NativeChat, onSelectChat, botWorkspace, draftId }: ChatPaneProps) {
+-export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, providerEntry, draftOverride, onDraftOverride, onConfigureChat, onClientCommand, onOpenChat, onOpenBotChat, onOpenInPaseo, drift, onNewChat, onOpenAgentInPaseo }: ChatPaneProps) {
++export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, providerEntry, draftOverride, onDraftOverride, onConfigureChat, onClientCommand, onOpenChat, onOpenBotChat, onOpenInPaseo, drift, onNewChat, onOpenAgentInPaseo, onImported, nativeChat: NativeChat, onSelectChat, botWorkspace, draftId }: ChatPaneProps) {
    const t = useStrings(surfaceStrings);
+-  const subagents = useChatSubagents(host, chatId);
    const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
    const empty = chat.entries.length === 0 && !chat.loading && !chat.error && (chat.agent?.pendingPermissions.length ?? 0) === 0;
    const title = chatId ? displayTitle(chat.agent?.title) : t("chat.newChat");
 -  const canFind = chatId !== null && !empty;
 +  const useNativeChat = !!NativeChat && host.isLocal;
++  const subagents = useChatSubagents(host, useNativeChat ? null : chatId);
 +  const canFind = !useNativeChat && chatId !== null && !empty;
    const toast = useToast();
    const saved = useMessageBookmarks(bot.id, host.key, chatId);
    const [bookmarksOpen, setBookmarksOpen] = useState(false);
-@@ -113,9 +122,12 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, pa
+@@ -127,9 +136,12 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, pa
          onMenu={onBotMenu}
          onTogglePanel={onTogglePanel}
          onFind={canFind ? () => setFindOpen((open) => !open) : undefined}
@@ -1610,16 +1617,25 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}>
            <Avatar avatar={bot.avatar} size={56} />
            <Text style={{ color: colors.foreground, fontSize: ui(18), fontWeight: "500" }}>{bot.name}</Text>
-@@ -131,7 +143,7 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, pa
-           revealBookmark={revealBookmark} onRevealComplete={() => setRevealBookmark(null)}
+@@ -146,7 +158,7 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, pa
+           stepsLevel={stepsLevel}
            {...(host.isLocal ? { botId: bot.id } : {})} />
        )}
+-      {chatId !== null ? (
++      {!useNativeChat && chatId !== null ? (
+         <SubagentsTrack
+           colors={colors}
+           host={host}
+@@ -157,7 +169,7 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, pa
+         />
+       ) : null}
+       {drift && chatId ? <DriftNotice key={`${chatId}:${drift.provider}:${drift.setup}`} colors={colors} drift={drift} onNewChat={onNewChat} /> : null}
 -      <Composer
 +      {!useNativeChat ? <Composer
          colors={colors}
          bot={bot}
          host={host}
-@@ -144,9 +156,9 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, pa
+@@ -172,9 +184,9 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, pa
          running={running}
          layout={layout}
          keyboardOpen={keyboardOpen}
@@ -1631,7 +1647,7 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
        {bookmarksOpen ? <BookmarksSheet colors={colors} botName={bot.name} bookmarks={saved.bookmarks} onOpen={openBookmark} onRemove={(bookmark) => void saved.change(bookmark, false)} onClose={() => setBookmarksOpen(false)} /> : null}
      </View>
    );
-@@ -170,7 +182,7 @@ interface HeaderProps {
+@@ -198,7 +210,7 @@ interface HeaderProps {
    onTogglePanel(): void;
    /** Opens or closes find in chat; absent while there's nothing to find. */
    onFind?: () => void;
@@ -1640,7 +1656,7 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
  }
  
  // Paseo's workspace header (components/headers/screen-header.tsx, workspace-screen.tsx):
-@@ -204,7 +216,7 @@ function Header({ colors, title, subtitle, hostBadge, compact, panelOpen, onBack
+@@ -232,7 +244,7 @@ function Header({ colors, title, subtitle, hostBadge, compact, panelOpen, onBack
          </Pressable>
          <View style={{ flex: 1 }} />
          {onFind ? <HeaderButton colors={colors} compact touch icon="Search" label={t("chat.find")} onPress={onFind} /> : null}
@@ -1649,7 +1665,7 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
          <View ref={menuButton} collapsable={false}>
            <HeaderButton colors={colors} compact touch icon="Ellipsis" label={t("chat.botActions")} onPress={openMenu} />
          </View>
-@@ -212,7 +224,7 @@ function Header({ colors, title, subtitle, hostBadge, compact, panelOpen, onBack
+@@ -240,7 +252,7 @@ function Header({ colors, title, subtitle, hostBadge, compact, panelOpen, onBack
      );
    }
    return (
@@ -1658,7 +1674,7 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
        {onBack && !hostHeader ? (
          <Pressable
            accessibilityRole="button"
-@@ -259,7 +271,7 @@ function Header({ colors, title, subtitle, hostBadge, compact, panelOpen, onBack
+@@ -287,7 +299,7 @@ function Header({ colors, title, subtitle, hostBadge, compact, panelOpen, onBack
          </View>
        ) : null}
        {onFind ? <HeaderButton colors={colors} compact={compact} icon="Search" label={t("chat.find")} onPress={onFind} /> : null}
@@ -1669,7 +1685,7 @@ index 3e0dd2512c13500071baaddd531ace346e5273f9..0641828b195efcb2eedef8ac10241d18
          <HeaderButton colors={colors} compact={compact} icon="PanelRight" label={t("chat.showSettings")} expanded={panelOpen} onPress={onTogglePanel} />
 diff --git a/client/NativeChat.ts b/client/NativeChat.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f1bc75a6c521c012537b82f3ed4a86b0255ea16
+index 0000000..1f1bc75
 --- /dev/null
 +++ b/client/NativeChat.ts
 @@ -0,0 +1,38 @@
@@ -1712,7 +1728,7 @@ index 0000000000000000000000000000000000000000..1f1bc75a6c521c012537b82f3ed4a86b
 +  workspaceBridge?: ComponentType<BotWorkspaceBridgeProps>;
 +}
 diff --git a/client/PaseoSidebar.tsx b/client/PaseoSidebar.tsx
-index b0ddb4061fcef4876af37a70fadcd4a627a35543..e2260b7e962b4f5dca743c722a41e3389a2b4b45 100644
+index b0ddb40..e2260b7 100644
 --- a/client/PaseoSidebar.tsx
 +++ b/client/PaseoSidebar.tsx
 @@ -1,3 +1,4 @@
@@ -1751,7 +1767,7 @@ index b0ddb4061fcef4876af37a70fadcd4a627a35543..e2260b7e962b4f5dca743c722a41e338
    const trailing = host.online && bucket !== "done" ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket={bucket} /> : null;
    return (
 diff --git a/client/chat-directory.ts b/client/chat-directory.ts
-index a017d7045863963cf4ac2a107ed7ef844ec1c565..ba79d27652470424ea7b7735149ffe747211cd3d 100644
+index ed6e386..4ca07dd 100644
 --- a/client/chat-directory.ts
 +++ b/client/chat-directory.ts
 @@ -68,15 +68,23 @@ async function resolveBotWorkspaceIds(
@@ -1782,10 +1798,10 @@ index a017d7045863963cf4ac2a107ed7ef844ec1c565..ba79d27652470424ea7b7735149ffe74
      await collectAgentPages(
        api,
 diff --git a/client/chat/Composer.tsx b/client/chat/Composer.tsx
-index 482a48784a01ce994fc615a03a60273215e359b6..b9b76b7e1e8c545cc54ca05aadbdc97ca0542d28 100644
+index bf5f99f..637d659 100644
 --- a/client/chat/Composer.tsx
 +++ b/client/chat/Composer.tsx
-@@ -711,7 +711,7 @@ function ChatComposer({
+@@ -716,7 +716,7 @@ function ChatComposer({
            </View>
          ) : null}
          {sendError ? (
@@ -1795,7 +1811,7 @@ index 482a48784a01ce994fc615a03a60273215e359b6..b9b76b7e1e8c545cc54ca05aadbdc97c
            </Text>
          ) : null}
 diff --git a/client/chat/composer/ContextMeter.tsx b/client/chat/composer/ContextMeter.tsx
-index 1144ed129885df8a3d89c552d5e6aec8729dc781..9bd6255d28c4ab9845f46c927a599db554c52858 100644
+index 1144ed1..9bd6255 100644
 --- a/client/chat/composer/ContextMeter.tsx
 +++ b/client/chat/composer/ContextMeter.tsx
 @@ -35,7 +35,7 @@ export function ContextMeter({ colors, usage, pending, glyphSize }: { colors: Co
@@ -1808,10 +1824,10 @@ index 1144ed129885df8a3d89c552d5e6aec8729dc781..9bd6255d28c4ab9845f46c927a599db5
    const tokensLine = t("contextMeter.tokens", { used: formatTokenCount(usage.used), max: formatTokenCount(usage.max) });
    const usedLine = t("contextMeter.used", { percent: rounded });
 diff --git a/client/chat/stream/rows.tsx b/client/chat/stream/rows.tsx
-index 02f34e4f705ac75c197a907bfa2998522f64b0f6..b236cc6594059c655bb7e1832a877505b477e5e5 100644
+index aa92b15..c1ce866 100644
 --- a/client/chat/stream/rows.tsx
 +++ b/client/chat/stream/rows.tsx
-@@ -400,12 +400,15 @@ const NOTIFICATION_STYLES = {
+@@ -401,12 +401,15 @@ const NOTIFICATION_STYLES = {
  
  const Notification = memo(function Notification({ colors, level, message }: { colors: Colors; level: "info" | "warning" | "error"; message: string }) {
    const style = NOTIFICATION_STYLES[level];
@@ -1828,7 +1844,7 @@ index 02f34e4f705ac75c197a907bfa2998522f64b0f6..b236cc6594059c655bb7e1832a877505
            </View>
            <View style={{ flex: 1 }}>
              <Text selectable style={{ color: colors.foreground, fontSize: ui(14), lineHeight: 20 }}>
-@@ -428,11 +431,13 @@ function compactionLabel(t: ReturnType<typeof useStrings<typeof chatStrings.reso
+@@ -429,11 +432,13 @@ function compactionLabel(t: ReturnType<typeof useStrings<typeof chatStrings.reso
  
  const CompactionMarker = memo(function CompactionMarker({ colors, status, trigger, preTokens }: { colors: Colors; status: "loading" | "completed"; trigger?: "auto" | "manual"; preTokens?: number }) {
    const t = useStrings(chatStrings);
@@ -1844,7 +1860,7 @@ index 02f34e4f705ac75c197a907bfa2998522f64b0f6..b236cc6594059c655bb7e1832a877505
        </View>
        <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
 diff --git a/client/chat/stream/ui.tsx b/client/chat/stream/ui.tsx
-index 007d14eca8b20b683d91c4ca3a53351fbdc88f7a..a5e4a4f094d9d5a380643bbeb7eaf125d864b13a 100644
+index 007d14e..a5e4a4f 100644
 --- a/client/chat/stream/ui.tsx
 +++ b/client/chat/stream/ui.tsx
 @@ -30,7 +30,7 @@ const SHIMMER_CSS = `
@@ -1886,23 +1902,22 @@ index 007d14eca8b20b683d91c4ca3a53351fbdc88f7a..a5e4a4f094d9d5a380643bbeb7eaf125
    const labelStyle: TextStyle = {
      color: isLoading || active ? colors.foreground : colors.foregroundMuted,
 diff --git a/client/data.ts b/client/data.ts
-index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e8432248e5ef 100644
+index 642ab92..4728e6e 100644
 --- a/client/data.ts
 +++ b/client/data.ts
 @@ -1,9 +1,8 @@
  import { getPaseoClient, usePaseo, useHosts } from "@getpaseo/plugin/client";
--import type { PaseoAgent, PaseoApi } from "./paseo";
+ import type { PaseoAgent, PaseoApi } from "./paseo";
 -import { useQuery, useQueryClient } from "@tanstack/react-query";
-+import type { PaseoApi } from "./paseo";
 +import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
  import { useEffect, useMemo } from "react";
 -import { BOT_LABEL } from "../shared/bot";
 -import { isBotWorkspace, type BotWorkspaceIdentity } from "../shared/chat";
 +import { scopeBotChats, isBotWorkspace, type BotWorkspaceIdentity } from "../shared/chat";
  import { paseoToolsState, type PaseoToolsConfig } from "../shared/paseo-tools";
- import { listBotChats, type BotChat } from "./chat-directory";
- import { observeChatActivity } from "./chat-activity";
-@@ -13,10 +12,14 @@ import { surfaceStrings } from "./i18n/surface";
+ import { chatBucket } from "../shared/sidebar";
+ import { listBotChats, listChatSubagents, type BotChat } from "./chat-directory";
+@@ -14,10 +13,14 @@ import { surfaceStrings } from "./i18n/surface";
  export interface LocalHost {
    id: string;
    label: string;
@@ -1917,7 +1932,7 @@ index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e843
    /** Stable key for queries; the local host uses its own id. */
    key: string;
    label: string;
-@@ -28,15 +31,15 @@ type HostSummaries = ReturnType<typeof useHosts>;
+@@ -29,15 +32,15 @@ type HostSummaries = ReturnType<typeof useHosts>;
  
  function resolveHost(hostId: string | null, local: LocalHost, localApi: PaseoApi, hosts: HostSummaries): BotHost {
    if (!hostId || hostId === local.id) {
@@ -1937,7 +1952,7 @@ index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e843
    }
  }
  
-@@ -49,7 +52,7 @@ export function useBotHost(hostId: string | null, local: LocalHost): BotHost {
+@@ -50,7 +53,7 @@ export function useBotHost(hostId: string | null, local: LocalHost): BotHost {
    return useMemo(
      () => resolveHost(hostId, local, localApi, hosts),
      // Only the fields that change the result.
@@ -1946,7 +1961,7 @@ index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e843
    );
  }
  
-@@ -65,6 +68,9 @@ export function useProviders(host: BotHost) {
+@@ -66,6 +69,9 @@ export function useProviders(host: BotHost) {
      queryKey: ["paseo-bots", "providers", host.key],
      enabled: !!host.api,
      staleTime: 60_000,
@@ -1956,7 +1971,7 @@ index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e843
      queryFn: async () => {
        const snapshot = await host.api!.providers.snapshot();
        return snapshot.entries.filter((entry) => entry.enabled);
-@@ -97,20 +103,24 @@ export function useHostWorkspaces(host: BotHost) {
+@@ -98,20 +104,24 @@ export function useHostWorkspaces(host: BotHost) {
    });
  }
  
@@ -1987,7 +2002,7 @@ index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e843
        let workspaceIds: string[] | undefined;
        if (typeof host.api!.workspaces?.list === "function") {
          try {
-@@ -127,9 +137,17 @@ export function useBotChats(host: BotHost, bot: string | BotWorkspaceIdentity) {
+@@ -128,6 +138,10 @@ export function useBotChats(host: BotHost, bot: string | BotWorkspaceIdentity) {
        }
        return listBotChats(host.api!, botId, signal, host.key, { bot: identity, ...(workspaceIds ? { workspaceIds } : {}) });
      },
@@ -1995,6 +2010,10 @@ index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e843
 +      !available
 +        ? []
 +        : scopeBotChats(agents, { directory, isLocal: host.isLocal, chatContext: host.chatContext }, botId),
+   });
+ }
+ 
+@@ -147,6 +161,10 @@ export function useChatSubagents(host: BotHost, chatId: string | null) {
    });
  }
  
@@ -2006,10 +2025,10 @@ index 5704b0270bd70adb7b6779311c492a4ae245db47..4de67adc215834290351cb9e8b29e843
  export function useChatInvalidation() {
    const paseo = usePaseo();
 diff --git a/client/i18n/teams.ts b/client/i18n/teams.ts
-index b0e4bd115bd4cbf4c5dca8b01abdb24c2d379ff3..a3ea7bd15916dbfbec1d8354c795d4c36716f758 100644
+index 5f18bae..d4bd0b8 100644
 --- a/client/i18n/teams.ts
 +++ b/client/i18n/teams.ts
-@@ -27,6 +27,7 @@ export const teamStrings = defineStrings({
+@@ -28,6 +28,7 @@ export const teamStrings = defineStrings({
          failed: "Failed",
        },
        tabs: {
@@ -2017,7 +2036,7 @@ index b0e4bd115bd4cbf4c5dca8b01abdb24c2d379ff3..a3ea7bd15916dbfbec1d8354c795d4c3
          otherBots: "Other bots",
          teams: "Teams",
          switcher: "Teams, {{name}} open",
-@@ -107,6 +108,7 @@ export const teamStrings = defineStrings({
+@@ -109,6 +110,7 @@ export const teamStrings = defineStrings({
          failed: "失败",
        },
        tabs: {
@@ -2026,7 +2045,7 @@ index b0e4bd115bd4cbf4c5dca8b01abdb24c2d379ff3..a3ea7bd15916dbfbec1d8354c795d4c3
          teams: "团队",
          switcher: "团队，已打开 {{name}}",
 diff --git a/client/library/LibraryView.tsx b/client/library/LibraryView.tsx
-index adbcb9cb9a0321941e2a61dafa0cf25cb52b2270..c686f1633e3c9fe5fe77aaaf9afcb6581cddfbce 100644
+index adbcb9c..c686f16 100644
 --- a/client/library/LibraryView.tsx
 +++ b/client/library/LibraryView.tsx
 @@ -1,3 +1,4 @@
@@ -2053,7 +2072,7 @@ index adbcb9cb9a0321941e2a61dafa0cf25cb52b2270..c686f1633e3c9fe5fe77aaaf9afcb658
        onToggleBot={(bot, on) => toggleApp(app.slug, bot, on)}
        onDisconnected={() => setTarget(compact ? null : { kind: "apps" })}
 diff --git a/client/native.ts b/client/native.ts
-index a9b7e59de1c25f905019994954bc38809413b1d0..af76b3ec887cbf36b8be3d22abe735eb0f59f738 100644
+index a9b7e59..af76b3e 100644
 --- a/client/native.ts
 +++ b/client/native.ts
 @@ -5,7 +5,7 @@ import { useState } from "react";
@@ -2175,7 +2194,7 @@ index a9b7e59de1c25f905019994954bc38809413b1d0..af76b3ec887cbf36b8be3d22abe735eb
    return tokens;
  }
 diff --git a/client/panel/AgentSections.tsx b/client/panel/AgentSections.tsx
-index bfd8517fc24042047b87011a2c2b4e32153b35a8..a15fc6c8b1456e0c4900bc08e0f279e0325456d2 100644
+index bfd8517..a15fc6c 100644
 --- a/client/panel/AgentSections.tsx
 +++ b/client/panel/AgentSections.tsx
 @@ -58,7 +58,7 @@ function FolderSection({ colors, bot, localHost, onPatch }: PanelProps) {
@@ -2188,7 +2207,7 @@ index bfd8517fc24042047b87011a2c2b4e32153b35a8..a15fc6c8b1456e0c4900bc08e0f279e0
          <SelectRow
            colors={colors}
 diff --git a/client/panel/BotPanel.tsx b/client/panel/BotPanel.tsx
-index 81e98f0228482ccac608f5686c830af431b20ebb..73f02b3aaca8ec4f2a6937d9760202b8519cd7fe 100644
+index 81e98f0..73f02b3 100644
 --- a/client/panel/BotPanel.tsx
 +++ b/client/panel/BotPanel.tsx
 @@ -1,3 +1,5 @@
@@ -2278,7 +2297,7 @@ index 81e98f0228482ccac608f5686c830af431b20ebb..73f02b3aaca8ec4f2a6937d9760202b8
          alignItems: "center",
          gap: 8,
 diff --git a/client/panel/IdentitySection.tsx b/client/panel/IdentitySection.tsx
-index 949fbe6ea70afca0d1bfe646985501c621f37a58..2f305755f13a1c0e36ffbe641813d321f14b7fd8 100644
+index 949fbe6..2f30575 100644
 --- a/client/panel/IdentitySection.tsx
 +++ b/client/panel/IdentitySection.tsx
 @@ -1,4 +1,6 @@
@@ -2310,7 +2329,7 @@ index 949fbe6ea70afca0d1bfe646985501c621f37a58..2f305755f13a1c0e36ffbe641813d321
    );
  }
 diff --git a/client/panel/OverviewSections.tsx b/client/panel/OverviewSections.tsx
-index 8b06e0653cb257ab71b1019654c83fb6d8bc5fdd..781171df49965089b436a29ff48869feb0d94a15 100644
+index 8b06e06..781171d 100644
 --- a/client/panel/OverviewSections.tsx
 +++ b/client/panel/OverviewSections.tsx
 @@ -7,6 +7,7 @@ import { botLimits, botMcpServers, botSkills, estimateTokens, utf8Bytes, type Bo
@@ -2336,7 +2355,7 @@ index 8b06e0653cb257ab71b1019654c83fb6d8bc5fdd..781171df49965089b436a29ff48869fe
          <SettingsRow label={t("usage.chats")} hint={loading ? t("common.loading") : working ? t("usage.openWorking", { count: list.length, working }) : t("usage.open", { count: list.length })} />
          <SettingsRow label={t("usage.tokens")} hint={loading ? t("common.loading") : t("usage.inOut", { input: input.toLocaleString(), output: output.toLocaleString() })} />
 diff --git a/client/panel/RoutinesSection.tsx b/client/panel/RoutinesSection.tsx
-index 106b7de8ccbb0a0230b5f591ac26e2160f373d85..14b9dc851d68d9a5b93629d7b7bc711c6d5d2859 100644
+index 106b7de..14b9dc8 100644
 --- a/client/panel/RoutinesSection.tsx
 +++ b/client/panel/RoutinesSection.tsx
 @@ -73,6 +73,7 @@ function runTime(at: Date, now: Date): string {
@@ -2393,7 +2412,7 @@ index 106b7de8ccbb0a0230b5f591ac26e2160f373d85..14b9dc851d68d9a5b93629d7b7bc711c
    const toast = useToast();
    const queryClient = useQueryClient();
 diff --git a/client/paseo.ts b/client/paseo.ts
-index 8600f6d9664460a9341ac4774115db2bb5ea38d0..2c93b8f8739b3d47baa78b07ca479435269e6813 100644
+index 8600f6d..2c93b8f 100644
 --- a/client/paseo.ts
 +++ b/client/paseo.ts
 @@ -6,6 +6,8 @@ import type { getPaseoClient } from "@getpaseo/plugin/client";
@@ -2406,7 +2425,7 @@ index 8600f6d9664460a9341ac4774115db2bb5ea38d0..2c93b8f8739b3d47baa78b07ca479435
  export type PaseoAgentSendOptions = NonNullable<Parameters<PaseoAgentHandle["send"]>[1]>;
  export type PaseoAgentPermissionResponse = Parameters<PaseoAgentHandle["respondToPermission"]>[0]["response"];
 diff --git a/client/teams/TeamMap.tsx b/client/teams/TeamMap.tsx
-index 63abf5cce9b68586bfdcbf6bdbc41d4e09e8d0c4..0557c91a8cadc15c79d8738738fdee8f486d7d5f 100644
+index 8c5ff6e..578d9cd 100644
 --- a/client/teams/TeamMap.tsx
 +++ b/client/teams/TeamMap.tsx
 @@ -58,7 +58,7 @@ export function TeamMap({
@@ -2419,7 +2438,7 @@ index 63abf5cce9b68586bfdcbf6bdbc41d4e09e8d0c4..0557c91a8cadc15c79d8738738fdee8f
            <Pressable accessibilityRole="button" accessibilityLabel={t("backToBots")} {...tooltip(t("backToBots"), "bottom")} onPress={onBack} style={({ pressed }) => ({ padding: 12, borderRadius: 8, backgroundColor: pressed ? tokens.interactionHighlight : "transparent" })}>
              <Icon name="ArrowLeft" size={20} color={colors.foregroundMuted} />
 diff --git a/client/teams/TeamTabs.tsx b/client/teams/TeamTabs.tsx
-index 20ebf49be28dee6544157cbe5ccf9e139e54bcd6..753764a3ec0f88cc3d2654c86ab92e2ac9df4edd 100644
+index 20ebf49..753764a 100644
 --- a/client/teams/TeamTabs.tsx
 +++ b/client/teams/TeamTabs.tsx
 @@ -4,13 +4,17 @@ import { useRef } from "react";
@@ -2564,7 +2583,7 @@ index 20ebf49be28dee6544157cbe5ccf9e139e54bcd6..753764a3ec0f88cc3d2654c86ab92e2a
          </View>
 diff --git a/client/teams/tabChats.ts b/client/teams/tabChats.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2ac473e61d431d778f81fdb378cf4948eda69dd8
+index 0000000..2ac473e
 --- /dev/null
 +++ b/client/teams/tabChats.ts
 @@ -0,0 +1,47 @@
@@ -2617,7 +2636,7 @@ index 0000000000000000000000000000000000000000..2ac473e61d431d778f81fdb378cf4948
 +}
 diff --git a/client/teams/tabStatus.ts b/client/teams/tabStatus.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..825e7c49f98f663857e15a0fd27ff18e43549def
+index 0000000..825e7c4
 --- /dev/null
 +++ b/client/teams/tabStatus.ts
 @@ -0,0 +1,12 @@
@@ -2634,7 +2653,7 @@ index 0000000000000000000000000000000000000000..825e7c49f98f663857e15a0fd27ff18e
 +  return tabBuckets(tabs, (botId) => chats.get(botId) ?? []);
 +}
 diff --git a/client/ui/Menu.tsx b/client/ui/Menu.tsx
-index 954c0231e7d5f0e319e0ae906a9fe2a6d6f755e2..bf553be4e5b1d74df0d954d365ad533ace845cf0 100644
+index 954c023..bf553be 100644
 --- a/client/ui/Menu.tsx
 +++ b/client/ui/Menu.tsx
 @@ -345,7 +345,7 @@ function MenuRow({ colors, entry, compact, onClose }: { colors: Colors; entry: E
@@ -2647,7 +2666,7 @@ index 954c0231e7d5f0e319e0ae906a9fe2a6d6f755e2..bf553be4e5b1d74df0d954d365ad533a
        ) : null}
        <Text numberOfLines={1} style={{ flexShrink: entry.trailing ? 0 : 1, fontSize: ui(compact ? 16 : 14), lineHeight: compact ? 22 : 18, color: tint }}>
 diff --git a/client/ui/Tooltip.ts b/client/ui/Tooltip.ts
-index 6a892d214d75362f99b12bb01bafa34a0bb43365..a5c77e4ef5df578f6151175158e47f1ecf4c32cd 100644
+index 6a892d2..a5c77e4 100644
 --- a/client/ui/Tooltip.ts
 +++ b/client/ui/Tooltip.ts
 @@ -57,7 +57,7 @@ export function installTooltips(): () => void {
@@ -2660,7 +2679,7 @@ index 6a892d214d75362f99b12bb01bafa34a0bb43365..a5c77e4ef5df578f6151175158e47f1e
        mutedColor: theme?.foregroundMuted ?? "#a1a1aa",
        boxShadow: dark ? "0 4px 8px rgba(0, 0, 0, 0.20)" : "0 4px 16px rgba(0, 0, 0, 0.04)",
 diff --git a/client/web.ts b/client/web.ts
-index 4b144dff6f1b27e779be75ecc7448cc896f172c4..b2d6117a55c4e2c326d8367b639ec3fb70589af5 100644
+index 4b144df..b2d6117 100644
 --- a/client/web.ts
 +++ b/client/web.ts
 @@ -1,4 +1,5 @@
@@ -2725,7 +2744,7 @@ index 4b144dff6f1b27e779be75ecc7448cc896f172c4..b2d6117a55c4e2c326d8367b639ec3fb
      return ask(input.message, { title: input.title, okLabel: input.confirmLabel, cancelLabel: input.cancelLabel, kind: input.destructive ? "warning" : "info" });
    }
 diff --git a/index.client.tsx b/index.client.tsx
-index 3af07e788ec3dc38d08ef56c8757133ab77cfc5c..281873559ada2aca4bf5b4ffad8c91d7b8234679 100644
+index 3af07e7..2818735 100644
 --- a/index.client.tsx
 +++ b/index.client.tsx
 @@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from "react";
@@ -2750,7 +2769,7 @@ index 3af07e788ec3dc38d08ef56c8757133ab77cfc5c..281873559ada2aca4bf5b4ffad8c91d7
    client.addScreen({
      id,
 diff --git a/index.server.ts b/index.server.ts
-index 9715bbf2a24be4383c772c774e4a78e784e2eb59..2941bcac57f5295830938ef8de6098f64b4864bd 100644
+index 9715bbf..2941bca 100644
 --- a/index.server.ts
 +++ b/index.server.ts
 @@ -1,7 +1,9 @@
@@ -2785,7 +2804,7 @@ index 9715bbf2a24be4383c772c774e4a78e784e2eb59..2941bcac57f5295830938ef8de6098f6
        .ref(agent.id)
        .respondToPermission({ requestId: request.id, response: { behavior: "allow" } })
 diff --git a/npm-shrinkwrap.json b/npm-shrinkwrap.json
-index d94e1ad9324095efc0477016c1fa53ff9f199873..20bce160fc64e86c2ce8562137c023d059acd962 100644
+index d94e1ad..20bce16 100644
 --- a/npm-shrinkwrap.json
 +++ b/npm-shrinkwrap.json
 @@ -16,10 +16,14 @@
@@ -3598,7 +3617,7 @@ index d94e1ad9324095efc0477016c1fa53ff9f199873..20bce160fc64e86c2ce8562137c023d0
        "version": "5.0.8",
        "resolved": "https://registry.npmjs.org/y18n/-/y18n-5.0.8.tgz",
 diff --git a/package.json b/package.json
-index bb372e0e663adf2fc90bf82c2708a528127f2a38..b88dfdadb96b32cabbdce63ef99fdf8c06eb52cc 100644
+index bb372e0..b88dfda 100644
 --- a/package.json
 +++ b/package.json
 @@ -24,10 +24,14 @@
@@ -3617,7 +3636,7 @@ index bb372e0e663adf2fc90bf82c2708a528127f2a38..b88dfdadb96b32cabbdce63ef99fdf8c
      "react-test-renderer": "19.1.0",
      "typescript": "^5.9.3",
 diff --git a/server/activity.ts b/server/activity.ts
-index 7e66dfa0c1943feeeefd2210abe9b47be6e74308..3c90a99549caeac60c0b7342627c901cca82e7e0 100644
+index 7e66dfa..3c90a99 100644
 --- a/server/activity.ts
 +++ b/server/activity.ts
 @@ -1,3 +1,5 @@
@@ -3668,7 +3687,7 @@ index 7e66dfa0c1943feeeefd2210abe9b47be6e74308..3c90a99549caeac60c0b7342627c901c
    return (page?.entries ?? []).map((entry) => entry.item as { type: string; text?: unknown; name?: unknown });
  }
 diff --git a/server/chats.ts b/server/chats.ts
-index cb8420319d498c7781083b62ffe42f9d768246d0..e00a5c53792bb101c9221d0a7cd32e9b243a5f68 100644
+index cb84203..e00a5c5 100644
 --- a/server/chats.ts
 +++ b/server/chats.ts
 @@ -1,5 +1,6 @@
@@ -3717,7 +3736,7 @@ index cb8420319d498c7781083b62ffe42f9d768246d0..e00a5c53792bb101c9221d0a7cd32e9b
      title: input.title,
 diff --git a/server/chief.ts b/server/chief.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e1f593667302093433bbfd19fb4024f09ce24a4e
+index 0000000..e1f5936
 --- /dev/null
 +++ b/server/chief.ts
 @@ -0,0 +1,219 @@
@@ -3941,7 +3960,7 @@ index 0000000000000000000000000000000000000000..e1f593667302093433bbfd19fb4024f0
 +  }
 +}
 diff --git a/server/commands.ts b/server/commands.ts
-index 588457c632573c0b8c15ea712441e346e930e4fe..7abfec7870abf2e3968e8152af863dc38947e9d2 100644
+index 588457c..7abfec7 100644
 --- a/server/commands.ts
 +++ b/server/commands.ts
 @@ -1,3 +1,5 @@
@@ -3963,7 +3982,7 @@ index 588457c632573c0b8c15ea712441e346e930e4fe..7abfec7870abf2e3968e8152af863dc3
    private queue: Promise<unknown> = Promise.resolve();
  
 diff --git a/server/host.ts b/server/host.ts
-index 2ffe5380e1351d67ea30b15fc13d3d91ac13cb7f..16e36c14784be880eeca932774e2a8221da6e67b 100644
+index 2ffe538..16e36c1 100644
 --- a/server/host.ts
 +++ b/server/host.ts
 @@ -1,6 +1,8 @@
@@ -3991,7 +4010,7 @@ index 2ffe5380e1351d67ea30b15fc13d3d91ac13cb7f..16e36c14784be880eeca932774e2a822
  
    private readonly chatBots = new Map<string, string | null>();
 diff --git a/server/mcp-oauth-network.ts b/server/mcp-oauth-network.ts
-index b34e0e353924546edadada87fd31c9bcd0527e12..ca52e352b02c80a71779097f94320630a318ef5e 100644
+index b34e0e3..ca52e35 100644
 --- a/server/mcp-oauth-network.ts
 +++ b/server/mcp-oauth-network.ts
 @@ -160,7 +160,7 @@ export function oauthFetch(serverUrl: string | URL, options: OAuthFetchOptions =
@@ -4004,7 +4023,7 @@ index b34e0e353924546edadada87fd31c9bcd0527e12..ca52e352b02c80a71779097f94320630
            return result;
          };
 diff --git a/server/relay.ts b/server/relay.ts
-index 2634e9fb738c31b2146e4817d55a75285c23e46a..4bec98a02681584efb32c5b77f88bc78cde20f41 100644
+index 2634e9f..4bec98a 100644
 --- a/server/relay.ts
 +++ b/server/relay.ts
 @@ -1,3 +1,4 @@
@@ -4045,7 +4064,7 @@ index 2634e9fb738c31b2146e4817d55a75285c23e46a..4bec98a02681584efb32c5b77f88bc78
      if (!ID.test(botId) || !tokenMatches(botToken(state.secret, botId), request.headers.authorization)) {
        return json(response, 401, { error: "unauthorized" });
 diff --git a/server/scheduler.ts b/server/scheduler.ts
-index 69209031d4ed86439d9359dec7212af29c839a48..4abfc32a5361fa51d26926b4609d58ee317f79fa 100644
+index 6920903..4abfc32 100644
 --- a/server/scheduler.ts
 +++ b/server/scheduler.ts
 @@ -1,3 +1,4 @@
@@ -4062,7 +4081,7 @@ index 69209031d4ed86439d9359dec7212af29c839a48..4abfc32a5361fa51d26926b4609d58ee
      const routine = bot?.routines.find((entry) => entry.id === routineId);
      if (!bot || bot.archived || !routine) throw new Error("Routine not found.");
 diff --git a/server/share.ts b/server/share.ts
-index b4b1df6f3e7e099fa38e63e1230081ad0bbe780e..d5c73c54230529802ebbc291728ec2d4af2dbf59 100644
+index b4b1df6..d5c73c5 100644
 --- a/server/share.ts
 +++ b/server/share.ts
 @@ -1,4 +1,5 @@
@@ -4101,7 +4120,7 @@ index b4b1df6f3e7e099fa38e63e1230081ad0bbe780e..d5c73c54230529802ebbc291728ec2d4
    const entries: unknown[] = [];
    for (const bot of shared) entries.push(JSON.parse((await exportBot({ bot, includeMemory }, library)).json));
 diff --git a/server/tools/bots.ts b/server/tools/bots.ts
-index f817d586dee80cf22fa9db32827faf3fa21c49cd..d3c4d10a02e67b0878b59e25d6e14a2a418b0ef1 100644
+index f817d58..d3c4d10 100644
 --- a/server/tools/bots.ts
 +++ b/server/tools/bots.ts
 @@ -1,9 +1,12 @@
@@ -4180,7 +4199,7 @@ index f817d586dee80cf22fa9db32827faf3fa21c49cd..d3c4d10a02e67b0878b59e25d6e14a2a
      });
      const confirmed = existingChatId ? await continueChat(caller, target.id, chatId, message, request) : true;
 diff --git a/server/tools/setup.ts b/server/tools/setup.ts
-index 3d844f44716bae2a273ed525ab1fca114e1fd77f..34dc51ad52a977fe14eb58d787e0937563c3fce7 100644
+index 3d844f4..34dc51a 100644
 --- a/server/tools/setup.ts
 +++ b/server/tools/setup.ts
 @@ -1,3 +1,4 @@
@@ -4198,7 +4217,7 @@ index 3d844f44716bae2a273ed525ab1fca114e1fd77f..34dc51ad52a977fe14eb58d787e09375
  
  export const getSetup = defineTool({
 diff --git a/shared/bot.ts b/shared/bot.ts
-index 86f60c5055fddef59910fcdce6cd30606a53ea80..11729888f8631e7a9c5eaf2b6a1e19345457cb54 100644
+index 86f60c5..1172988 100644
 --- a/shared/bot.ts
 +++ b/shared/bot.ts
 @@ -3,6 +3,7 @@ import { defineSettings } from "@getpaseo/plugin";
@@ -4244,7 +4263,7 @@ index 86f60c5055fddef59910fcdce6cd30606a53ea80..11729888f8631e7a9c5eaf2b6a1e1934
    migrate: (values, fromVersion) => {
      let migrated = values;
 diff --git a/shared/changes.ts b/shared/changes.ts
-index 2fbbd2815c593c149306a62a1678e74700d0784e..14177d2b8ff3859e75922d4b4d0d81468e8f63d1 100644
+index 2fbbd28..14177d2 100644
 --- a/shared/changes.ts
 +++ b/shared/changes.ts
 @@ -1,3 +1,4 @@
@@ -4270,7 +4289,7 @@ index 2fbbd2815c593c149306a62a1678e74700d0784e..14177d2b8ff3859e75922d4b4d0d8146
    const groups = values.groups ?? [];
    const defaults = values.defaults ?? DEFAULT_BOT_DEFAULTS;
 diff --git a/shared/chat.ts b/shared/chat.ts
-index 9e1021bba0544a6bc99d0518cf0beaee36635311..6c058c8d120965b9a9560cb9c7748e531a82b788 100644
+index 097d590..74cd5be 100644
 --- a/shared/chat.ts
 +++ b/shared/chat.ts
 @@ -1,18 +1,28 @@
@@ -4373,9 +4392,9 @@ index 9e1021bba0544a6bc99d0518cf0beaee36635311..6c058c8d120965b9a9560cb9c7748e53
    /** Resolves the bot's MCP servers. */
    library: Library;
    /** The chat's agent id, picked in advance so its tools URL can name it. */
-@@ -195,13 +260,23 @@ export interface StartChatInput {
-  * and sends the first message. Used by the app and by the routine scheduler.
-  */
+@@ -235,13 +300,24 @@ export function chatSettingsDrift(
+ }
+ 
  export async function startBotChat(api: ChatApi, input: StartChatInput): Promise<string> {
 -  const { bot } = input;
 +  assertOrdinaryBot(input.bot.id);
@@ -4386,13 +4405,14 @@ index 9e1021bba0544a6bc99d0518cf0beaee36635311..6c058c8d120965b9a9560cb9c7748e53
    const agent = await workspace.agents.create({
      ...(input.agentId ? { agentId: input.agentId } : {}),
 -    config: buildAgentConfig(bot, input.library, model, input.systemPrompt, input.plugin),
--    labels: { [BOT_LABEL]: bot.id, ...input.labels },
+-    labels: { [BOT_LABEL]: bot.id, [SETUP_LABEL]: botSetupFingerprint(bot), ...input.labels },
 +    config: {
 +      ...buildAgentConfig(bot, input.library, model, input.systemPrompt, input.plugin),
 +      ...(input.agentSettings?.featureValues ? { featureValues: input.agentSettings.featureValues } : {}),
 +    },
 +    labels: {
 +      [BOT_LABEL]: bot.id,
++      [SETUP_LABEL]: botSetupFingerprint(bot),
 +      ...input.labels,
 +      ...(input.inheritAgentSettings && input.agentSettings ? {
 +        [CHAT_RUNTIME_LABEL]: JSON.stringify({ ...input.agentSettings, model }),
@@ -4403,7 +4423,7 @@ index 9e1021bba0544a6bc99d0518cf0beaee36635311..6c058c8d120965b9a9560cb9c7748e53
      ...(input.title ? { title: input.title.slice(0, MAX_TITLE_CHARS) } : {}),
 diff --git a/shared/chief-review.ts b/shared/chief-review.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..41c08d582ff4172c824b10560eaea3e682a30682
+index 0000000..41c08d5
 --- /dev/null
 +++ b/shared/chief-review.ts
 @@ -0,0 +1,5 @@
@@ -4414,7 +4434,7 @@ index 0000000000000000000000000000000000000000..41c08d582ff4172c824b10560eaea3e6
 +}
 diff --git a/shared/delete-chats.ts b/shared/delete-chats.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..14ab7d270e087d251ad4886ded111587908419c0
+index 0000000..14ab7d2
 --- /dev/null
 +++ b/shared/delete-chats.ts
 @@ -0,0 +1,51 @@
@@ -4470,7 +4490,7 @@ index 0000000000000000000000000000000000000000..14ab7d270e087d251ad4886ded111587
 +  return pins.filter((pin) => !deleted.has(pin.chatId));
 +}
 diff --git a/shared/groups.ts b/shared/groups.ts
-index 174863a2b745982b824626decb5c35b230d6566e..a8e4aad3c79a58b92dcb31f20cba3513439a538f 100644
+index 174863a..a8e4aad 100644
 --- a/shared/groups.ts
 +++ b/shared/groups.ts
 @@ -1,4 +1,5 @@
@@ -4559,7 +4579,7 @@ index 174863a2b745982b824626decb5c35b230d6566e..a8e4aad3c79a58b92dcb31f20cba3513
 +  return team ? [ALL_BOTS_TAB, team.id] : [ALL_BOTS_TAB];
  }
 diff --git a/shared/layout.ts b/shared/layout.ts
-index 628a2bb7a5adabec2937d0ee91a767a17ce9cc96..89ace93f601cd81254c8dc5c3f9909c7af4c5038 100644
+index 628a2bb..89ace93 100644
 --- a/shared/layout.ts
 +++ b/shared/layout.ts
 @@ -1,6 +1,6 @@
@@ -4572,7 +4592,7 @@ index 628a2bb7a5adabec2937d0ee91a767a17ce9cc96..89ace93f601cd81254c8dc5c3f9909c7
  export const CENTER_MIN_WIDTH = 400;
 diff --git a/shared/managed-chief-ui.ts b/shared/managed-chief-ui.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc037191c695abfc8d6f7feebc73a129d7f77f78
+index 0000000..fc03719
 --- /dev/null
 +++ b/shared/managed-chief-ui.ts
 @@ -0,0 +1,20 @@
@@ -4597,7 +4617,7 @@ index 0000000000000000000000000000000000000000..fc037191c695abfc8d6f7feebc73a129
 +  })) };
 +}
 diff --git a/shared/rpc.ts b/shared/rpc.ts
-index 4cad845bd736d0837414cdd8e8f161720fbd4538..b4a24dab03e93913a7947f017451a4e0939266ce 100644
+index 4cad845..b4a24da 100644
 --- a/shared/rpc.ts
 +++ b/shared/rpc.ts
 @@ -221,7 +221,7 @@ const ImportedBotSchema = z.object({ bot: BotSchema, skills: z.array(ImportedSki
@@ -4648,37 +4668,37 @@ index 4cad845bd736d0837414cdd8e8f161720fbd4538..b4a24dab03e93913a7947f017451a4e0
 +  output: z.object({ chatId: z.string(), botId: z.string(), name: z.string() }),
 +});
 diff --git a/shared/sidebar.ts b/shared/sidebar.ts
-index 92ea8d3100534b7cbe71840999b0a82d9784ad85..ad740aa92562d625a1588f0ac1541da5b09c60e0 100644
+index f0f9ef1..07858f3 100644
 --- a/shared/sidebar.ts
 +++ b/shared/sidebar.ts
-@@ -10,13 +10,25 @@ export interface ChatBucketInput {
-   pendingPermissions?: readonly unknown[] | null;
-   requiresAttention?: boolean | null;
+@@ -12,14 +12,24 @@ export interface ChatBucketInput {
    attentionReason?: string | null;
-+  backgroundWork?: { count: number; runningCount?: number } | null;
+   waitingOn?: number | null;
+   backgroundWork?: { count?: number | null; runningCount?: number | null } | null;
 +  runningSubagentCount?: number | null;
 +}
 +
 +export function isChatRunning(
-+  agent: Pick<ChatBucketInput, "status" | "backgroundWork" | "runningSubagentCount">,
++  agent: Pick<ChatBucketInput, "status" | "waitingOn" | "backgroundWork" | "runningSubagentCount">,
 +): boolean {
 +  return (
 +    agent.status === "running" ||
-+    (agent.backgroundWork?.runningCount ?? agent.backgroundWork?.count ?? 0) > 0 ||
-+    (agent.runningSubagentCount ?? 0) > 0
++    agentWaitingOn(agent) > 0
 +  );
  }
  
- /** deriveAgentStateBucket: permission beats error beats running; initializing is not running. */
- export function chatBucket(agent: ChatBucketInput): ChatBucket {
-   if ((agent.pendingPermissions?.length ?? 0) > 0 || agent.attentionReason === "permission") return "needs_input";
-   if (agent.status === "error" || agent.attentionReason === "error") return "failed";
--  if (agent.status === "running") return "running";
-+  if (isChatRunning(agent)) return "running";
-   if (agent.requiresAttention) return "attention";
-   return "done";
+ /**
+  * Paseo's getAgentWaitingOn: the daemon's `waitingOn`, else running background work, else all of it.
+  * A 0 is an answer, not a gap: `waitingOn: 0` means nothing is pending even if background work exists.
+  */
+-export function agentWaitingOn(agent: Pick<ChatBucketInput, "waitingOn" | "backgroundWork"> | null | undefined): number {
+-  const count = agent?.waitingOn ?? agent?.backgroundWork?.runningCount ?? agent?.backgroundWork?.count ?? 0;
++export function agentWaitingOn(agent: Pick<ChatBucketInput, "waitingOn" | "backgroundWork" | "runningSubagentCount"> | null | undefined): number {
++  const count = agent?.waitingOn ?? agent?.backgroundWork?.runningCount ?? agent?.backgroundWork?.count ?? agent?.runningSubagentCount ?? 0;
+   return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
  }
-@@ -130,3 +142,10 @@ export function reorderKey(keys: readonly string[], key: string, targetIndex: nu
+ 
+@@ -148,3 +158,10 @@ export function reorderKey(keys: readonly string[], key: string, targetIndex: nu
    next.splice(clamped, 0, key);
    return next;
  }
@@ -4691,7 +4711,7 @@ index 92ea8d3100534b7cbe71840999b0a82d9784ad85..ad740aa92562d625a1588f0ac1541da5
 +}
 diff --git a/shared/vibing-defaults.ts b/shared/vibing-defaults.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0bbcb75a1c4ba12770cc8533a37163bfb0c1fda
+index 0000000..f0bbcb7
 --- /dev/null
 +++ b/shared/vibing-defaults.ts
 @@ -0,0 +1,169 @@
@@ -4865,7 +4885,7 @@ index 0000000000000000000000000000000000000000..f0bbcb75a1c4ba12770cc8533a37163b
 +  return claudeStatus === "ready" ? CLAUDE_BOT_ID : DEFAULT_BOT_ID;
 +}
 diff --git a/tests/activity.test.ts b/tests/activity.test.ts
-index 991b7cd1081afb78220aa3c790f9026141fad487..cc083562f3d5982048f0b07040b984d451cd4e62 100644
+index 991b7cd..cc08356 100644
 --- a/tests/activity.test.ts
 +++ b/tests/activity.test.ts
 @@ -1,7 +1,7 @@
@@ -4943,7 +4963,7 @@ index 991b7cd1081afb78220aa3c790f9026141fad487..cc083562f3d5982048f0b07040b984d4
      const { turnEnded } = await import("../server/activity");
      const { MemoryJournal } = await import("../server/journal");
 diff --git a/tests/bots.test.ts b/tests/bots.test.ts
-index db9dc45910860cd052bed3212b97c6f31b2bd8fd..06a430ab947ffd2b939a421f8ca077ecb7a96e2c 100644
+index db9dc45..291b882 100644
 --- a/tests/bots.test.ts
 +++ b/tests/bots.test.ts
 @@ -15,10 +15,11 @@ beforeAll(async () => {
@@ -5119,7 +5139,7 @@ index db9dc45910860cd052bed3212b97c6f31b2bd8fd..06a430ab947ffd2b939a421f8ca077ec
 +    expect(created[2]!.labels["paseo-bots.runtime"]).toBeUndefined();
 +  });
 +  it("overrides a chat runtime while retaining the bot identity, tools and saved defaults", async () => {
-+    const { startBotChat, botForChat } = await import("../shared/chat");
++    const { SETUP_LABEL, botSetupFingerprint, startBotChat, botForChat } = await import("../shared/chat");
 +    const bot = Object.freeze(makeBot({ id: "review", provider: "claude", model: "opus", modeId: "bypassPermissions", thinkingOptionId: "high" }));
 +    const create = vi.fn(async () => ({ id: "codex-chat" }));
 +    const api = { workspaces: { ref: () => ({ agents: { create } }) }, providers: {} } as unknown as Parameters<typeof startBotChat>[0];
@@ -5132,7 +5152,7 @@ index db9dc45910860cd052bed3212b97c6f31b2bd8fd..06a430ab947ffd2b939a421f8ca077ec
 +      plugin: { tools: { type: "http", url: "http://localhost/tools", headers: {} } },
 +    });
 +    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({
-+      labels: { "paseo-bots.bot": "review" },
++      labels: { "paseo-bots.bot": "review", [SETUP_LABEL]: botSetupFingerprint(bot) },
 +      config: expect.objectContaining({ provider: "codex/gpt", modeId: "default", thinkingOptionId: "medium", systemPrompt: "Review Lead instructions", featureValues: { planMode: true }, mcpServers: expect.any(Object), toolPolicy: expect.any(Object) }),
 +    }));
 +    // A subsequent routine or ordinary chat still uses the saved Claude settings.
@@ -5158,14 +5178,14 @@ index db9dc45910860cd052bed3212b97c6f31b2bd8fd..06a430ab947ffd2b939a421f8ca077ec
 +  });
 +
 +  it("uses the bound workspace without creating or renaming a bot workspace", async () => {
-+    const { startBotChat } = await import("../shared/chat");
++    const { SETUP_LABEL, botSetupFingerprint, startBotChat } = await import("../shared/chat");
 +    const create = vi.fn(async () => ({ id: "chat" }));
 +    const ref = vi.fn(() => ({ agents: { create } }));
 +    const bot = makeBot({ id: "review", model: "model", soul: "Review carefully." });
 +    const api = { workspaces: { ref }, providers: {} } as unknown as Parameters<typeof startBotChat>[0];
 +    await expect(startBotChat(api, { bot, library: EMPTY_LIBRARY, placement: { path: "/feature", projectRoot: null, workspaceId: "feature-workspace" }, systemPrompt: "Instructions and memory", prompt: "Review", attachments: [{ type: "text", title: "Live Design context", mimeType: "text/plain", text: "context" }] })).resolves.toBe("chat");
 +    expect(ref).toHaveBeenCalledWith("feature-workspace");
-+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ labels: { "paseo-bots.bot": "review" }, config: expect.objectContaining({ systemPrompt: "Instructions and memory" }), attachments: [expect.objectContaining({ text: "context" })] }));
++    expect(create).toHaveBeenCalledWith(expect.objectContaining({ labels: { "paseo-bots.bot": "review", [SETUP_LABEL]: botSetupFingerprint(bot) }, config: expect.objectContaining({ systemPrompt: "Instructions and memory" }), attachments: [expect.objectContaining({ text: "context" })] }));
 +  });
 +  it("keeps bot chats in their worktree and exposes old native conversations through General", async () => {
 +    const { isWorkspaceBotChat } = await import("../shared/chat");
@@ -5176,7 +5196,7 @@ index db9dc45910860cd052bed3212b97c6f31b2bd8fd..06a430ab947ffd2b939a421f8ca077ec
 +  });
 +});
 diff --git a/tests/chat-directory.test.ts b/tests/chat-directory.test.ts
-index 890a33d5fc22de95dae3201810d910ddc3d17b45..d791748cae8cdc154728df116d83b8bc9d372241 100644
+index 890a33d..d791748 100644
 --- a/tests/chat-directory.test.ts
 +++ b/tests/chat-directory.test.ts
 @@ -1,4 +1,5 @@
@@ -5218,7 +5238,7 @@ index 890a33d5fc22de95dae3201810d910ddc3d17b45..d791748cae8cdc154728df116d83b8bc
        .mockResolvedValueOnce({ entries: [agent("first", "2026-11-17"), agent("old", "2026-01-01")], pageInfo: { hasMore: false, nextCursor: null } });
 diff --git a/tests/chat-menu.test.ts b/tests/chat-menu.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..58ece52bca22e9c87359da4b86dbf7559694bb5e
+index 0000000..58ece52
 --- /dev/null
 +++ b/tests/chat-menu.test.ts
 @@ -0,0 +1,140 @@
@@ -5364,7 +5384,7 @@ index 0000000000000000000000000000000000000000..58ece52bca22e9c87359da4b86dbf755
 +});
 diff --git a/tests/chat-row.test.tsx b/tests/chat-row.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6fdf5341dc35c20dc291b90ae8a075b319553f5
+index 0000000..f6fdf53
 --- /dev/null
 +++ b/tests/chat-row.test.tsx
 @@ -0,0 +1,138 @@
@@ -5508,7 +5528,7 @@ index 0000000000000000000000000000000000000000..f6fdf5341dc35c20dc291b90ae8a075b
 +);
 diff --git a/tests/chief.test.ts b/tests/chief.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f9adddd5790ff1a32abf7b430c26833723eaa5f6
+index 0000000..f9adddd
 --- /dev/null
 +++ b/tests/chief.test.ts
 @@ -0,0 +1,191 @@
@@ -5704,7 +5724,7 @@ index 0000000000000000000000000000000000000000..f9adddd5790ff1a32abf7b430c268337
 +  });
 +});
 diff --git a/tests/commands.test.ts b/tests/commands.test.ts
-index b476dd501bde8f301ccb8826a02cfad18395afd2..8e4f0bc974b9ede6d12f1b5278432c3d6cebf291 100644
+index b476dd5..8e4f0bc 100644
 --- a/tests/commands.test.ts
 +++ b/tests/commands.test.ts
 @@ -17,6 +17,14 @@ describe("allowed commands", () => {
@@ -5724,7 +5744,7 @@ index b476dd501bde8f301ccb8826a02cfad18395afd2..8e4f0bc974b9ede6d12f1b5278432c3d
      const commands = new CommandAllowlist();
 diff --git a/tests/delete-all-chats.test.ts b/tests/delete-all-chats.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e23240459e2c05bf0a0edb30cec573b24ef3dc09
+index 0000000..e232404
 --- /dev/null
 +++ b/tests/delete-all-chats.test.ts
 @@ -0,0 +1,140 @@
@@ -5869,7 +5889,7 @@ index 0000000000000000000000000000000000000000..e23240459e2c05bf0a0edb30cec573b2
 +  });
 +});
 diff --git a/tests/groups.test.ts b/tests/groups.test.ts
-index a9ec359ff4a2c7a16f2fde53d9363bc2aab771c5..540e302c59c296e6aeb6989ee0b765777a4f35b0 100644
+index a9ec359..540e302 100644
 --- a/tests/groups.test.ts
 +++ b/tests/groups.test.ts
 @@ -1,6 +1,6 @@
@@ -5949,7 +5969,7 @@ index a9ec359ff4a2c7a16f2fde53d9363bc2aab771c5..540e302c59c296e6aeb6989ee0b76577
 +});
 diff --git a/tests/managed-chief-ui.test.ts b/tests/managed-chief-ui.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc2475932daeb6fe9b0c565358ac6dad069d45ce
+index 0000000..dc24759
 --- /dev/null
 +++ b/tests/managed-chief-ui.test.ts
 @@ -0,0 +1,35 @@
@@ -5989,7 +6009,7 @@ index 0000000000000000000000000000000000000000..dc2475932daeb6fe9b0c565358ac6dad
 +  expect(() => applyChanges({bots:values.bots,history:[]},[{type:"delete_bot",bot:CHIEF_BOT_ID}],{now:"now",provider:"claude"})).toThrow(/no bot/i);
 +})
 diff --git a/tests/presets.test.ts b/tests/presets.test.ts
-index f049d61c1d2afccb10a8482fdc468947a11499bd..69e4da6943d9eb6edf7aaf043d2d0a0702d495ec 100644
+index f049d61..69e4da6 100644
 --- a/tests/presets.test.ts
 +++ b/tests/presets.test.ts
 @@ -76,4 +76,20 @@ describe("team files", () => {
@@ -6014,7 +6034,7 @@ index f049d61c1d2afccb10a8482fdc468947a11499bd..69e4da6943d9eb6edf7aaf043d2d0a07
 +  });
  });
 diff --git a/tests/scheduler.test.ts b/tests/scheduler.test.ts
-index 9f7dcd4edd38cc6d0bdbbb7655d62db94af83625..cc2adb97beec4e48cee51da788fd1dc0dd31072c 100644
+index 9f7dcd4..cc2adb9 100644
 --- a/tests/scheduler.test.ts
 +++ b/tests/scheduler.test.ts
 @@ -64,6 +64,54 @@ describe("the routine scheduler", () => {
@@ -6074,7 +6094,7 @@ index 9f7dcd4edd38cc6d0bdbbb7655d62db94af83625..cc2adb97beec4e48cee51da788fd1dc0
      const { RoutineScheduler } = await import("../server/scheduler");
 diff --git a/tests/sharing-dialogs.test.tsx b/tests/sharing-dialogs.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..26f68c96c887d488fc6359d5d35921f2c2048523
+index 0000000..26f68c9
 --- /dev/null
 +++ b/tests/sharing-dialogs.test.tsx
 @@ -0,0 +1,131 @@
@@ -6211,7 +6231,7 @@ index 0000000000000000000000000000000000000000..26f68c96c887d488fc6359d5d35921f2
 +});
 diff --git a/tests/sharing-files.test.ts b/tests/sharing-files.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a611aec8a158ee71814b0e04ca45caf918b325c2
+index 0000000..a611aec
 --- /dev/null
 +++ b/tests/sharing-files.test.ts
 @@ -0,0 +1,32 @@
@@ -6248,28 +6268,28 @@ index 0000000000000000000000000000000000000000..a611aec8a158ee71814b0e04ca45caf9
 +  expect(revoke).toHaveBeenCalledWith("blob:bot-export");
 +});
 diff --git a/tests/sidebar.test.ts b/tests/sidebar.test.ts
-index 99d545150fe98b456a26fd8eeafa3a1797346be2..6a8be925a675335dc85313d5d8fc37d4ea7ee8f1 100644
+index 7662338..a85dda0 100644
 --- a/tests/sidebar.test.ts
 +++ b/tests/sidebar.test.ts
 @@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
  import { pixelAvatar } from "../shared/avatar";
  import { darkBackground } from "../shared/pixel";
  import { botSettings, BotListUiSchema, DEFAULT_BOT_LIST_UI } from "../shared/bot";
--import { aggregateBuckets, applyStoredOrdering, chatBucket, moveKey, orderChats, reorderKey } from "../shared/sidebar";
-+import { aggregateBuckets, applyStoredOrdering, chatAfterRemoval, chatBucket, moveKey, orderChats, reorderKey } from "../shared/sidebar";
+-import { agentWaitingOn, aggregateBuckets, applyStoredOrdering, bucketRank, chatBucket, moveKey, orderChats, reorderKey } from "../shared/sidebar";
++import { agentWaitingOn, aggregateBuckets, applyStoredOrdering, bucketRank, chatAfterRemoval, chatBucket, moveKey, orderChats, reorderKey } from "../shared/sidebar";
  
- describe("chatBucket", () => {
-   const base = { status: "idle", pendingPermissions: [], requiresAttention: false, attentionReason: null };
-@@ -22,6 +22,16 @@ describe("chatBucket", () => {
+ describe("agentWaitingOn", () => {
+   it("reads waitingOn and falls back to backgroundWork counts", () => {
+@@ -40,6 +40,16 @@ describe("chatBucket", () => {
    it("does not treat initializing as running", () => {
      expect(chatBucket({ ...base, status: "initializing" })).toBe("done");
    });
 +
-+  it("treats idle chats with active background work or running subagents as running", () => {
-+    expect(chatBucket({ ...base, backgroundWork: { count: 1 }, requiresAttention: true })).toBe("running");
++  it("treats idle chats with active background work or running subagents as waiting", () => {
++    expect(chatBucket({ ...base, backgroundWork: { count: 1 }, requiresAttention: true })).toBe("waiting");
 +    expect(chatBucket({ ...base, backgroundWork: { count: 1, runningCount: 0 } })).toBe("done");
-+    expect(chatBucket({ ...base, backgroundWork: { count: 2, runningCount: 1 } })).toBe("running");
-+    expect(chatBucket({ ...base, runningSubagentCount: 1, requiresAttention: true })).toBe("running");
++    expect(chatBucket({ ...base, backgroundWork: { count: 2, runningCount: 1 } })).toBe("waiting");
++    expect(chatBucket({ ...base, runningSubagentCount: 1, requiresAttention: true })).toBe("waiting");
 +    expect(chatBucket({ ...base, runningSubagentCount: 0 })).toBe("done");
 +    expect(chatBucket({ ...base, runningSubagentCount: 1, pendingPermissions: [{}] })).toBe("needs_input");
 +    expect(chatBucket({ ...base, runningSubagentCount: 1, status: "error" })).toBe("failed");
@@ -6277,7 +6297,7 @@ index 99d545150fe98b456a26fd8eeafa3a1797346be2..6a8be925a675335dc85313d5d8fc37d4
  });
  
  describe("aggregateBuckets", () => {
-@@ -93,11 +103,20 @@ describe("reorderKey", () => {
+@@ -118,11 +128,20 @@ describe("reorderKey", () => {
    });
  });
  
@@ -6301,7 +6321,7 @@ index 99d545150fe98b456a26fd8eeafa3a1797346be2..6a8be925a675335dc85313d5d8fc37d4
    it("rejects an unknown sort", () => {
 diff --git a/tests/vibing-defaults.test.ts b/tests/vibing-defaults.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..016c943690cf35d48e78a379ee9c3681336e0d22
+index 0000000..016c943
 --- /dev/null
 +++ b/tests/vibing-defaults.test.ts
 @@ -0,0 +1,208 @@

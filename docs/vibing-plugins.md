@@ -9,15 +9,15 @@ is the per-plugin reference and the upgrade procedure.
 | Plugin                                            | Source and pin                                                                                         | Version       | Ships as                   | Modified                                   |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------- | -------------------------- | ------------------------------------------ |
 | Antigravity (`antigravity-provider`)              | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, tool-free restricted sessions         |
-| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `0abe435`                                    | 0.6.2         | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
-| Claude usage (`claude-usage-source`)              | Upstream Paseo                                                                                         | follows Paseo | Built in                   | No                                         |
+| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `8fa45bb`                                    | 0.6.2         | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
+| Claude usage (`claude-usage-source`)              | Upstream Paseo                                                                                         | follows Paseo | Checkout only              | No                                         |
 | Codex usage (`codex-usage-source`)                | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, in place (`052e4718d`)                |
 | AIS Switch usage (`ais-switch-usage-source`)      | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
 | Space App Vibing theme (`space-app-vibing-theme`) | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
-| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `9cef867a`                     | 1.9.0         | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
+| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `b5278100`                     | 1.9.0         | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
 | Generative UI (`genui`)                           | [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) `675d62b`                  | 0.3.3         | Community install          | Yes: `scripts/genui-vibing.patch`          |
 | Shell Yeah (`shell-yeah`)                         | [stevecastaneda/paseo-plugins](https://github.com/stevecastaneda/paseo-plugins) `shell-yeah` `10af432` | 1.5.1         | Community install          | Cleanup: `scripts/shell-yeah-vibing.patch` |
-| Reply follow-ups (`reply-followups`)              | Fork-owned                                                                                             | —             | Community install          | Fork-owned                                 |
+| Reply follow-ups (`reply-followups`)              | Fork-owned                                                                                             | —             | Built in, in-process       | Fork-owned                                 |
 
 - **Built in:** listed in `builtinPlugins` (`packages/server/src/server/plugins/builtin/index.ts`);
   the bundler copies them beside `server.mjs` and the daemon always loads them.
@@ -43,8 +43,6 @@ The pins live in `scripts/vendor-community-plugins.mjs`, which fetches each sour
 patch, inlines reviewed npm dependencies from the public registry, and writes the generated
 bundles, manifest, licenses and an attribution README into `plugins/<id>/`. Never edit those
 generated files by hand.
-
-Better Paseo vendoring builds its syntax-highlighting worker offline and ships the worker’s dependency and grammar notices.
 
 A patch change does nothing until its plugin is regenerated (`node scripts/vendor-community-plugins.mjs
 <id>`) and the host bundle is rebuilt. This matters most for the Bots patch: the daemon's Chief broker
@@ -214,18 +212,12 @@ Embedded frames show the theme of the host's light/dark mode, chosen in memory f
 
 ### Better Paseo (`scripts/better-paseo-vibing.patch`)
 
-Checks directory installations before querying the external plugin registry so vendored copies report
-`local` offline, connects its Tasks server capabilities over the plugin worker's IPC `DaemonClient`,
-exposes `tasks.bots` from `<PASEO_HOME>/plugin-settings/paseo-bots/bots.json` so Bot Chat cards and
-filters display their Paseo Bot names and badge colours (`Bot`, `Feature`, `App`, `Provider`), excludes
-internal helper sessions (`vibing-chief`, `live-design`, title/translation helpers), keeps the original
-Overview/Breakdown sidebar when no card is selected while replacing the selected-card sidebar with the
-host's full interactive Paseo Bot Chat (`sidebarBotChat` / `tasks-sidebar-bot-chat.tsx`), enables
-`liveUiReplies` by default so replies with `ui` or `app` fences yield to `genui`, and forwards
-embedded Bots file clicks to Vibing's VS Code (`paseo:open-file`), including the paths that 1.8.0
-previews inside Better Paseo or opens in the default browser elsewhere. Inlines its locked Shiki
-and `remend` dependencies. The link cards can read page titles from public sites on hover, and the
-Google favicon fallback is off by default.
+The embedded entry points register Better Paseo’s chat presentation and file previews.
+Vibing enables `liveUiReplies` so replies with `ui` or `app` fences render through GenUI,
+and forwards workspace file links to VS Code through `paseo:open-file`. The vendor bundles
+the locked `remend` dependency. The full upstream plugin also provides the Tasks settings,
+version checks, translation, link lookups and the Shiki worker. Its settings suite covers
+those full-plugin surfaces.
 
 ### Generative UI (`scripts/genui-vibing.patch`)
 
