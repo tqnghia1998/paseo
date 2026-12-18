@@ -3293,37 +3293,40 @@ export class HostRuntimeStore {
       this.agentArchiveReconciler.flushForServer(serverId);
     }
     if (didTransitionOnline) {
-      useSessionStore.getState().bumpHistorySyncGeneration(serverId);
-      for (const child of this.controllers.values()) void child.reconnectVia(serverId);
-      // Checkout git data is push-driven; pushes emitted while disconnected are gone for
-      // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
-      // queries refetch now and evicted ones on their next mount.
-      void invalidateCheckoutGitQueriesForServer(queryClient, serverId);
-      invalidateServerDataQueriesAfterReconnect({ queryClient, serverId });
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryBaseKey });
-      if (this.agentArchiveReconciler.hasPendingForServer(serverId)) {
-        void this.reconcilePendingArchivesAfterReconnect(serverId);
-      }
-      const client = snapshot.client;
-      const features = client?.getLastServerInfoMessage()?.features;
-      if (client && features?.agentMessageQueue) {
-        void migrateLegacyQueuedMessages(
-          serverId,
-          (agentId, message) =>
-            enqueueComposerAgentMessage({
-              client,
-              agentId,
-              messageId: message.id,
-              text: message.text,
-              attachments: message.attachments,
-              attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
-                supportsForgeAttachments: features.forgeSearch === true,
-              }),
+      this.handleDirectoryOnline(serverId, snapshot.client);
+    }
+  }
+
+  private handleDirectoryOnline(serverId: string, client: HostRuntimeSnapshot["client"]): void {
+    useSessionStore.getState().bumpHistorySyncGeneration(serverId);
+    for (const child of this.controllers.values()) void child.reconnectVia(serverId);
+    // Checkout git data is push-driven; pushes emitted while disconnected are gone for
+    // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
+    // queries refetch now and evicted ones on their next mount.
+    void invalidateCheckoutGitQueriesForServer(queryClient, serverId);
+    invalidateServerDataQueriesAfterReconnect({ queryClient, serverId });
+    void queryClient.invalidateQueries({ queryKey: schedulesQueryBaseKey });
+    if (this.agentArchiveReconciler.hasPendingForServer(serverId)) {
+      void this.reconcilePendingArchivesAfterReconnect(serverId);
+    }
+    const features = client?.getLastServerInfoMessage()?.features;
+    if (client && features?.agentMessageQueue) {
+      void migrateLegacyQueuedMessages(
+        serverId,
+        (agentId, message) =>
+          enqueueComposerAgentMessage({
+            client,
+            agentId,
+            messageId: message.id,
+            text: message.text,
+            attachments: message.attachments,
+            attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+              supportsForgeAttachments: features.forgeSearch === true,
             }),
-          (error) =>
-            console.warn("[HostRuntime] Could not migrate a queued message", { serverId, error }),
-        );
-      }
+          }),
+        (error) =>
+          console.warn("[HostRuntime] Could not migrate a queued message", { serverId, error }),
+      );
     }
   }
 
