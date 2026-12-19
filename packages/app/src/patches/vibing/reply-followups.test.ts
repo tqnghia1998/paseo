@@ -35,6 +35,9 @@ describe("stripReplyFollowupsFooter (complete)", () => {
     const corpus = [
       "Done.",
       `Done.\n\n${heading}\n- Run the focused tests`,
+      `Done.\n\n${heading}\n\n- Run the focused tests`,
+      `Done.\n\n${heading}\n\n\n- Run the focused tests`,
+      `Done.\n\n${heading}\n\n- Run tests\n\n- Show the diff`,
       `Done.\r\n\r\n${heading}\r\n- Run the focused tests\r\n- 重跑測試\r\n`,
       `${heading}\n- Show the changes`,
       `Done.\n${heading}\n- Missing blank line`,
@@ -64,7 +67,7 @@ describe("stripReplyFollowupsFooter (complete)", () => {
   it("strips valid one- and two-bullet trailing sections and preserves prior prose", () => {
     expect(
       stripReplyFollowupsFooter(
-        `Done.\r\n\r\n${heading}\r\n- Run the focused tests\r\n- 重跑測試\r\n`,
+        `Done.\r\n\r\n${heading}\r\n \t\r\n- Run the focused tests\r\n- 重跑測試\r\n`,
         "complete",
       ),
     ).toBe("Done.");
@@ -95,6 +98,9 @@ describe("stripReplyFollowupsFooter (streaming)", () => {
     `Done.\n\n${heading}`,
     `Done.\r\n\r\n${heading}\r`,
     `Done.\n\n${heading}\n`,
+    `Done.\n\n${heading}\n\n`,
+    `Done.\r\n\r\n${heading}\r\n \t\r`,
+    `Done.\r\n\r\n${heading}\r\n \t\r\n- Run the foc`,
     `Done.\n\n${heading}\n-`,
     `Done.\r\n\r\n${heading}\r\n-\r`,
     `Done.\n\n${heading}\n- `,
@@ -123,6 +129,8 @@ describe("stripReplyFollowupsFooter (streaming)", () => {
     "Done.\n\n**Possible causes:**",
     `Done.\n${heading}\n- Missing blank line`,
     `Done.\n\n${heading}\nNot a bullet`,
+    `Done.\n\n${heading}\n\n\n- Run tests`,
+    `Done.\n\n${heading}\n\n- Run tests\n\n- Show the diff`,
     `Done.\n\n${heading}\n- Run\n- run\n- Third`,
     `Done.\n\n${heading}\n- Run tests\n\nMore prose`,
     `Done.\n\n${heading}\n- [Open](https://example.test)`,
@@ -161,6 +169,38 @@ describe("stripReplyFollowupsFromItems", () => {
     const cache = new WeakMap<AssistantMessageItem, AssistantMessageItem | null>();
     const footerOnly = assistant("a-only", `${heading}\n- Run tests`, "t1");
     expect(stripReplyFollowupsFromItems([footerOnly], "complete", cache)).toEqual([]);
+  });
+
+  it("keeps spaced footers readable until the matching turn's chips arrive", () => {
+    const cache = new WeakMap<AssistantMessageItem, AssistantMessageItem | null>();
+    const reply = assistant("a1", `Done.\r\n\r\n${heading}\r\n \t\r\n- Run tests`, "t1");
+    const olderChip: StreamItem = {
+      kind: "plugin",
+      id: "reply-followups/reply-followups:t0",
+      pluginId: "reply-followups",
+      pluginItemId: "reply-followups:t0",
+      itemKind: REPLY_FOLLOWUPS_ROW_KIND,
+      version: 1,
+      data: { prompts: ["Run tests"] },
+      timestamp,
+    };
+    const items = [
+      olderChip,
+      { kind: "user_message" as const, id: "u1", text: "Go", timestamp },
+      reply,
+    ];
+    expect(stripReplyFollowupsFromItems(items, "complete", cache)).toBe(items);
+
+    const chip = {
+      ...olderChip,
+      id: "reply-followups/reply-followups:t1",
+      pluginItemId: "reply-followups:t1",
+    };
+    expect(stripReplyFollowupsFromItems([...items, chip], "complete", cache)).toEqual([
+      ...items.slice(0, -1),
+      { ...reply, text: "Done." },
+      chip,
+    ]);
   });
 
   it("strips only turn-final replies and leaves intermediate or error-terminated turns intact", () => {

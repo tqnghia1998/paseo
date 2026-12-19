@@ -24,7 +24,8 @@ export function readSuggestions(text: string): string[] {
   const lines = text.trimEnd().split(/\r?\n/);
   const heading = lines.findLastIndex((line) => line === HEADING);
   if (heading < 0 || (heading > 0 && lines[heading - 1].trim())) return [];
-  const bullets = lines.slice(heading + 1);
+  const firstBullet = heading + (lines[heading + 1]?.trim() === "" ? 2 : 1);
+  const bullets = lines.slice(firstBullet);
   if (bullets.length < 1) return [];
 
   let fence: string | undefined;

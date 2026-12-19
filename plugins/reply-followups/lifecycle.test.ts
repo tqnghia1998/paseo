@@ -24,7 +24,7 @@ function setup() {
         turnId: "turn-1",
         item: {
           type: "assistant_message",
-          text: "Done.\n\n**Possible next prompts**\n- Run tests",
+          text: "Done.\n\n**Possible next prompts**\n\n- Run tests",
         },
       },
     ],

@@ -32,8 +32,17 @@ describe("readSuggestions", () => {
     ).toEqual(["What is his net worth?", "Tell me about SpaceX's early days"]);
   });
 
+  it.each(["\n\n", "\r\n \t\r\n"])("accepts one blank line before the first bullet: %j", (gap) => {
+    expect(readSuggestions(`Done.\n\n${heading}${gap}- Run tests\n- Show the diff`)).toEqual([
+      "Run tests",
+      "Show the diff",
+    ]);
+  });
+
   it.each([
     "Done.",
+    `${heading}\n\n\n- Run tests`,
+    `${heading}\n\n- Run tests\n\n- Show the diff`,
     `${heading}\n- Run tests\n\nMore prose`,
     `${heading}\n- Run tests\n- run tests`,
     `${heading}\n- ${"x".repeat(121)}`,

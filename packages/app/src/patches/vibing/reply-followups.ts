@@ -7,7 +7,7 @@ import {
   usePluginCatalogStatus,
 } from "@/plugins/registry";
 import type { InstalledPlugin } from "@/plugins/types";
-import type { AssistantMessageItem, StreamItem } from "@/types/stream";
+import type { AssistantMessageItem, PluginTimelineStreamItem, StreamItem } from "@/types/stream";
 
 export const REPLY_FOLLOWUPS_ROW_KIND = "reply-followups";
 export const REPLY_FOLLOWUPS_HEADING = "**Possible next prompts**";
@@ -62,6 +62,11 @@ function parseBulletPrompt(line: string): string | null {
     return null;
   }
   return prompt;
+}
+
+function footerBullets(lines: readonly IndexedLine[], heading: number): readonly IndexedLine[] {
+  const firstBullet = heading + (lines[heading + 1]?.text.trim() === "" ? 2 : 1);
+  return lines.slice(firstBullet);
 }
 
 function isValidCompleteBullets(bullets: readonly IndexedLine[]): boolean {
@@ -176,7 +181,7 @@ export function stripReplyFollowupsFooter(text: string, phase: "streaming" | "co
     const lines = splitLinesWithOffsets(trimmed);
     const heading = lines.findLastIndex((line) => line.text === REPLY_FOLLOWUPS_HEADING);
     if (heading < 0 || (heading > 0 && lines[heading - 1].text.trim())) return text;
-    if (!isValidCompleteBullets(lines.slice(heading + 1))) return text;
+    if (!isValidCompleteBullets(footerBullets(lines, heading))) return text;
     if (isInsideFence(lines, heading)) return text;
     return trimmed.slice(0, lines[heading].start).trimEnd();
   }
@@ -186,7 +191,7 @@ export function stripReplyFollowupsFooter(text: string, phase: "streaming" | "co
   if (
     heading >= 0 &&
     (heading === 0 || !rawLines[heading - 1].text.trim()) &&
-    isValidStreamingBullets(rawLines.slice(heading + 1)) &&
+    isValidStreamingBullets(footerBullets(rawLines, heading)) &&
     !isInsideFence(rawLines, heading)
   ) {
     return text.slice(0, rawLines[heading].start).trimEnd();
@@ -207,13 +212,22 @@ export function stripReplyFollowupsFooter(text: string, phase: "streaming" | "co
   return text;
 }
 
-function isNonEmptyReplyFollowupsItem(item: StreamItem): boolean {
+function isNonEmptyReplyFollowupsItem(item: StreamItem): item is PluginTimelineStreamItem {
   if (item.kind !== "plugin" || item.itemKind !== REPLY_FOLLOWUPS_ROW_KIND) return false;
   if (typeof item.data !== "object" || item.data === null || !("prompts" in item.data)) {
     return false;
   }
   const { prompts } = item.data as { prompts?: unknown };
   return Array.isArray(prompts) && prompts.length > 0;
+}
+
+function strippedFooterHasBlankLine(
+  original: AssistantMessageItem,
+  stripped: AssistantMessageItem | null,
+): boolean {
+  if (original === stripped) return false;
+  const footer = original.text.slice(stripped?.text.length ?? 0).trimStart();
+  return /^\r?\n[^\S\r\n]*\r?\n/.test(footer.slice(REPLY_FOLLOWUPS_HEADING.length));
 }
 
 /**
@@ -268,6 +282,7 @@ export function stripReplyFollowupsFromItems(
   if (eligible.size === 0) return changed ? sourceItems : items;
 
   const projected: StreamItem[] = [];
+  let chipIds: Set<string> | undefined;
   for (let i = 0; i < sourceItems.length; i++) {
     const item = sourceItems[i];
     if (item.kind !== "assistant_message" || !eligible.has(i)) {
@@ -285,6 +300,16 @@ export function stripReplyFollowupsFromItems(
         nextItem = { ...item, text: stripped };
       }
       cache.set(item, nextItem);
+    }
+    // Older replies with a blank line never got a chip row. Keep their prompts readable
+    // and recheck whenever this turn's row arrives, even when the stripped text is cached.
+    if (phase === "complete" && strippedFooterHasBlankLine(item, nextItem)) {
+      chipIds ??= new Set(
+        sourceItems.filter(isNonEmptyReplyFollowupsItem).map((row) => row.pluginItemId),
+      );
+      if (!item.turnId || !chipIds.has(`${REPLY_FOLLOWUPS_ROW_KIND}:${item.turnId}`)) {
+        nextItem = item;
+      }
     }
     if (nextItem !== item) changed = true;
     if (nextItem !== null) projected.push(nextItem);
