@@ -1,7 +1,7 @@
 # paseo-bots
 
 Bundled from [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) at
-`8fa45bb0edf5678bc1b3219df33a1e8aabb7045a` (version 0.6.2, MIT).
+`598a4240b5891c6ad9162ffed32273513210782b` (version 0.7.0, MIT).
 
 Regenerate with `node scripts/vendor-community-plugins.mjs paseo-bots` in the Paseo fork.
 Generated code uses the host SDK, React, React Native, React Query and Zod.
