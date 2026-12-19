@@ -236,10 +236,10 @@ export function createStreamPresentation() {
       historyTransform !== input.transform ||
       historyStripReplyFollowups !== stripReplyFollowups;
     if (historyChanged || historyThought !== activeHistoryThought) {
-      const preparedTail = stripReplyFollowups
+      const tailWithoutFollowups = stripReplyFollowups
         ? stripReplyFollowupsFromItems(input.tail, "complete", completeAssistantCache)
         : input.tail;
-      const history = finalizeActiveThoughts(preparedTail, activeHistoryThought);
+      const history = finalizeActiveThoughts(tailWithoutFollowups, activeHistoryThought);
       historyRows = projectPluginTimelineItems(history, input.transform).flatMap<StreamItem>(
         (item) => presentRows(item),
       );

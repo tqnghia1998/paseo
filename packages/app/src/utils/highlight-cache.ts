@@ -114,7 +114,10 @@ export function createHighlightEngineLoader(
   let engine: HighlightEngine | null = null;
   let pendingLoad: Promise<HighlightEngine | null> | null = null;
   const listeners = new Set<() => void>();
-  const tokenizationCache = new LRUCache<string, HighlightToken[][]>(MAX_CACHE_ENTRIES, MAX_CACHE_WEIGHT);
+  const tokenizationCache = new LRUCache<string, HighlightToken[][]>(
+    MAX_CACHE_ENTRIES,
+    MAX_CACHE_WEIGHT,
+  );
 
   function isReady(): boolean {
     return engine !== null;

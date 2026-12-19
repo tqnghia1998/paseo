@@ -5867,10 +5867,15 @@ process.stdin.on("data", (chunk) => {
     buffer = buffer.slice(newlineIndex + 1);
     if (!line) continue;
     const message = JSON.parse(line);
-    const reply =
-      message.method === "skills/list"
-        ? { id: message.id, error: { message: "skills unavailable" } }
-        : { id: message.id, result: message.method === "model/list" || message.method === "collaborationMode/list" ? { data: [] } : {} };
+    const result =
+      message.method === "config/read"
+        ? { config: {} }
+        : message.method === "model/list" || message.method === "collaborationMode/list"
+          ? { data: [] }
+          : {};
+    const reply = message.method === "skills/list"
+      ? { id: message.id, error: { message: "skills unavailable" } }
+      : { id: message.id, result };
     process.stdout.write(JSON.stringify(reply) + "\\n");
   }
 });
@@ -13009,7 +13014,7 @@ test.each(["static catalog", "derived profile"])(
       const provider = createProviderWithFakeAppServer(
         appServer,
         reason === "derived profile"
-          ? { customProvider: { id: "derived", label: "Derived", extends: "codex" } }
+          ? { providerInstance: { id: "derived", label: "Derived", extends: "codex" } }
           : undefined,
       );
       const catalog = await provider.fetchCatalog({ cwd: tmpdir() });

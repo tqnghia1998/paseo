@@ -345,7 +345,7 @@ test("finds Live Design attachment text and collapses it after navigation or clo
       { draftKey: `agent:${getServerId()}:${agent.agentId}`, context },
     );
     await openAgentRoute(page, agent);
-    await expectComposerDraft(page, "Apply this Live Design note.");
+    await expectComposerText(page, "Apply this Live Design note.");
     await composerLocator(page).press("Enter");
     const message = page.getByTestId("user-message");
     const expandedContext = message.locator('[data-message-text="true"]').filter({
@@ -381,7 +381,7 @@ test("finds Live Design attachment text and collapses it after navigation or clo
       .click();
     await expect(page.getByTestId("live-design-context-viewer")).toHaveCount(0);
     await expect(message).toContainText("Apply this Live Design note.");
-    await expectComposerDraft(page, "");
+    await expectComposerText(page, "");
   } finally {
     await agent.cleanup();
   }

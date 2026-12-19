@@ -9612,7 +9612,12 @@ export class CodexAppServerAgentClient implements AgentClient {
       if (typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0)
         configuredContext = limit;
       // A static catalog overrides remote discovery. Derived profiles keep their own metadata.
-      if (!config || config.model_catalog_json || this.deps.customProvider || !needsRemote)
+      if (
+        !config ||
+        config.model_catalog_json ||
+        this.deps.providerInstance?.extends === CODEX_PROVIDER ||
+        !needsRemote
+      )
         return { reportedContexts, configuredContext };
       const providers = toObjectRecord(config.model_providers);
       const selected = typeof config.model_provider === "string" ? config.model_provider : "openai";

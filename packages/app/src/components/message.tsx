@@ -90,7 +90,7 @@ import {
   extractAgentChatHistoryPreview,
   type ChatHistoryPreview,
 } from "@/patches/vibing/chat-history-viewer";
-import { getLiveDesignRewindText } from "@/patches/vibing/live-design";
+import { getLiveDesignRewindDraft } from "@/patches/vibing/live-design";
 import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { getCompactionMarkerLabel } from "./message-compaction-label";
@@ -512,13 +512,17 @@ export const UserMessage = memo(function UserMessage({
     () => formatMessageTimestamp(new Date(timestamp)),
     [timestamp],
   );
+  const rewindDraft = useMemo(
+    () => getLiveDesignRewindDraft(message, attachments),
+    [message, attachments],
+  );
   const rewindMutation = useRewindAgentMutation({
     serverId,
     agentId,
     client,
     messageId,
     images,
-    attachments,
+    attachments: rewindDraft.attachments,
   });
 
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
@@ -595,7 +599,7 @@ export const UserMessage = memo(function UserMessage({
             <RewindMenu
               capabilities={capabilities}
               isPending={rewindMutation.isPending}
-              rewoundText={getLiveDesignRewindText(message, attachments)}
+              rewoundText={rewindDraft.text}
               onRewind={handleRewind}
             />
           ) : null}

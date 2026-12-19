@@ -12,14 +12,17 @@ import {
   type AgentSnapshotPayload,
 } from "@getpaseo/protocol/messages";
 
-export function getLiveDesignRewindText(message: string, attachments: AgentAttachment[]): string {
+export function getLiveDesignRewindDraft(message: string, attachments: AgentAttachment[]) {
   const parts = [message];
+  const retained: AgentAttachment[] = [];
   for (const attachment of attachments) {
     if (attachment.type === "text" && attachment.title === "Live Design context") {
       parts.push(attachment.text);
+    } else {
+      retained.push(attachment);
     }
   }
-  return parts.join("\n\n");
+  return { text: parts.join("\n\n"), attachments: retained };
 }
 
 export const EMBEDDED_LIVE_DESIGN_SEND_TYPE = "space:paseo-live-design-send";

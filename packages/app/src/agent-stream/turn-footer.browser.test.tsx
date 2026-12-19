@@ -212,6 +212,7 @@ it("forks at the closing thought and offers no Copy action without a reply", asy
         <CompletedTurnFooterRow
           strategy={createNativeStreamStrategy()}
           items={[thought]}
+          contentMaxWidth={undefined}
           timing={COMPLETED_TIMING}
           startIndex={0}
           supportsTimelineCursor
