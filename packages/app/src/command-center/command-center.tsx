@@ -6,9 +6,12 @@ import {
   useOverlayRegistration,
   type KeyboardInputEvent,
 } from "@/keyboard";
+import { scrimColor } from "@/styles/scrim";
 import { Modal } from "@/components/ui/modal";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 import equal from "fast-deep-equal";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
+
 import {
   FlatList,
   Pressable,
@@ -111,6 +114,11 @@ import {
 } from "@/utils/command-center-focus-restore";
 import { focusWithRetries } from "@/utils/web-focus";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import {
+  scopeEmbeddedCommandCenterRows,
+  useEmbeddedWorkspaceSelection,
+} from "@/patches/vibing/embedded-command-center";
+
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import { getProjectSummaryForHostProject } from "@/utils/projects";
 import {
@@ -414,7 +422,10 @@ function useWorkspaceRows(open: boolean): WorkspaceRows {
   // are no sign that the list is complete.
   const loading = agentsLoading || projectsLoading || workspacesArriving;
   // A new object would rebuild every section, and every mounted row, on each render.
-  return useMemo(() => ({ active, archivedResult, loading }), [active, archivedResult, loading]);
+  return useMemo(
+    () => scopeEmbeddedCommandCenterRows({ active, archivedResult, loading }, agents),
+    [active, agents, archivedResult, loading],
+  );
 }
 
 /**
@@ -871,7 +882,7 @@ function useCommandCenterState(
   const query = useSyncExternalStore(interaction.subscribe, () => interaction.getSnapshot().query);
   // Decouple ranking/projection from urgent TextInput updates so fast typing stays smooth.
   const deferredQuery = useDeferredValue(query);
-  const activeWorkspace = useActiveWorkspaceSelection();
+  const activeWorkspace = useEmbeddedWorkspaceSelection(useActiveWorkspaceSelection());
   const hasWorkspace = activeWorkspace !== null;
   const tabs = availableCommandCenterTabs();
   const tab = resolveCommandCenterTab(requestedTab, tabs);
@@ -888,7 +899,7 @@ function useCommandCenterState(
   const isFileSublist = activeSublist?.kind === "workspace-files";
   const isArchivedTab = !activeSublist && tab === "archived";
   const { search: archive, loadMore: loadMoreArchived } = useCommandCenterArchiveSearch({
-    open,
+    open: open && !isEmbeddedFocusMode,
     interaction,
     workspace: activeWorkspace,
     showBackground,
@@ -2407,7 +2418,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     paddingTop: theme.spacing[12],
   },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0, 0, 0, 0.5)" },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: scrimColor(theme.scrimStrength, 0.5) },
   panel: {
     width: 640,
     height: 560,

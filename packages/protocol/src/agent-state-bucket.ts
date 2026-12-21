@@ -11,12 +11,14 @@ export interface AgentStateBucketInput {
   attentionReason?: AgentAttentionReason;
   backgroundWork?: AgentBackgroundWorkSummary | null;
   waitingOn?: number | null;
+  runningSubagentCount?: number;
 }
 
 interface AgentActivityInput {
   status: AgentLifecycleStatus | null | undefined;
   backgroundWork?: AgentBackgroundWorkSummary | null;
   waitingOn?: number | null;
+  runningSubagentCount?: number;
 }
 
 /** A turn is running. Background work alone does not make this true. */
@@ -45,7 +47,9 @@ function isWaitingOnAnything(input: Pick<AgentActivityInput, "backgroundWork" | 
 
 /** Running a turn, or waiting on something it started after the turn ended. */
 export function isAgentBusy(input: AgentActivityInput): boolean {
-  return isAgentTurnRunning(input) || isWaitingOnAnything(input);
+  return (
+    isAgentTurnRunning(input) || isWaitingOnAnything(input) || (input.runningSubagentCount ?? 0) > 0
+  );
 }
 
 /**
@@ -54,9 +58,13 @@ export function isAgentBusy(input: AgentActivityInput): boolean {
  * background work; use `isAgentTurnRunning` or `isAgentBusy` instead.
  */
 export function isAgentRunning(
-  input: Pick<AgentActivityInput, "status" | "backgroundWork">,
+  input: Pick<AgentActivityInput, "status" | "backgroundWork" | "runningSubagentCount">,
 ): boolean {
-  return isAgentTurnRunning(input) || countedBackgroundWork(input.backgroundWork) > 0;
+  return (
+    isAgentTurnRunning(input) ||
+    countedBackgroundWork(input.backgroundWork) > 0 ||
+    (input.runningSubagentCount ?? 0) > 0
+  );
 }
 
 const WORKSPACE_STATE_BUCKET_PRIORITY = {
@@ -81,7 +89,7 @@ export function deriveAgentStateBucket(input: AgentStateBucketInput): WorkspaceS
   if (hasUnreadError(input)) {
     return "failed";
   }
-  if (isAgentTurnRunning(input)) {
+  if (isAgentTurnRunning(input) || (input.runningSubagentCount ?? 0) > 0) {
     return "running";
   }
   if (isWaitingOnAnything(input)) {

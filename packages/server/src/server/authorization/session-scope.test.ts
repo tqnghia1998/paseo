@@ -294,6 +294,26 @@ describe("ownership of a directory saved twice", () => {
   );
 });
 
+test("scopes title suggestions to the agent's workspace", async () => {
+  const getAgent = (id: string) => ({ workspaceId: id === "allowed" ? "ws-a" : "ws-b" });
+  const resolver = makeTestResolver(
+    new SessionAuthorization(["workspace.write"], { workspaceIds: ["ws-a"] }),
+    { getAgent: async (id) => getAgent(id), getAgentSync: getAgent },
+  );
+  for (const [agentId, allowed] of [
+    ["allowed", true],
+    ["denied", false],
+  ] as const) {
+    const request = { type: "agent.suggest_title.request", agentId, requestId: "title" } as const;
+    expect((await checkInboundScope(request, resolver)).allowed).toBe(allowed);
+    const response = {
+      type: "agent.suggest_title.response",
+      payload: { agentId, requestId: "title", title: "Suggested", accepted: true, error: null },
+    } as const;
+    expect(filterOutboundScope(response, resolver)).toEqual(allowed ? response : null);
+  }
+});
+
 describe("filterOutboundScope worktree lists", () => {
   test("drops linked worktrees outside allowed pathPrefixes", async () => {
     const root = await makeTempRoot("paseo-wt-scope-");

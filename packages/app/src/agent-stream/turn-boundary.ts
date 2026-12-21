@@ -17,8 +17,9 @@ export function resolveAssistantTurnForkBoundary(input: {
   nextTurnCursor?: TimelinePosition;
 }): AssistantTurnForkBoundary | undefined {
   const item = input.items[input.startIndex];
-  const messageId = getAssistantReply(item)?.messageId;
-  const cursor = item?.timelineCursor;
+  const reply = getAssistantReply(item);
+  const messageId = reply?.messageId;
+  const cursor = item?.timelineCursor ?? reply?.timelineCursor;
   if (input.supportsTimelineCursor && cursor) {
     // A row updated in place can stay above the next prompt while its seq advances past it.
     // The daemon accepts only seqEnd, so anchorSeq cannot pin the original snapshot.

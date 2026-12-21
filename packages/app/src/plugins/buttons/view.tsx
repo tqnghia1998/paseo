@@ -37,6 +37,7 @@ import {
   type IconButtonChromeState,
 } from "@/components/ui/icon-button-chrome";
 import { Pill, PILL_ICON_SIZE, type PillProps } from "@/components/ui/pill";
+import { COMPOSER_PILL_DATASET } from "@/composer/pill-styles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useHosts } from "@/runtime/host-runtime";
@@ -327,6 +328,7 @@ function ButtonControl({ view }: { view: ButtonView }) {
   let trigger: ReactElement;
   if (composer) {
     const pillProps: PillProps = {
+      dataSet: COMPOSER_PILL_DATASET,
       accessibilityRole: "button",
       accessibilityLabel: button.title,
       accessibilityState,

@@ -4,6 +4,26 @@ import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
 import { composeRewoundAttachments } from "./composer-restore";
 import { shouldRestoreComposerForRewindMode } from "./rewind-mode";
+import { getLiveDesignRewindDraft } from "@/patches/vibing/live-design";
+
+test("rewinding Live Design includes editable note context in the restored text", () => {
+  const message = "Apply this Live Design note.";
+  const attachment = {
+    type: "text" as const,
+    mimeType: "text/plain" as const,
+    title: "Live Design context",
+    text: 'Prepared context: [{"comment":"Make Save red"}]',
+  };
+  const otherAttachment = { ...attachment, title: "Other context" };
+  expect(getLiveDesignRewindDraft(message, [attachment, otherAttachment])).toEqual({
+    text: `${message}\n\n${attachment.text}`,
+    attachments: [otherAttachment],
+  });
+  expect(getLiveDesignRewindDraft("Ordinary message", [])).toEqual({
+    text: "Ordinary message",
+    attachments: [],
+  });
+});
 
 describe("shouldRestoreComposerForRewindMode", () => {
   test("restores only conversation-mutating rewind modes", () => {

@@ -70,6 +70,8 @@ class FakeDatabase {
 
 describe("indexeddb attachment store", () => {
   let storedRecord: unknown;
+  const storedBytes = () =>
+    Array.from(new Uint8Array((storedRecord as { bytes: ArrayBufferLike }).bytes));
 
   beforeEach(() => {
     storedRecord = null;
@@ -106,7 +108,7 @@ describe("indexeddb attachment store", () => {
     Reflect.deleteProperty(globalThis, "indexedDB");
   });
 
-  it("stores raw byte sources as a Blob", async () => {
+  it("stores raw byte sources as bytes", async () => {
     const store = createIndexedDbAttachmentStore();
     const bytes = new Uint8Array([0, 1, 2, 3]);
 
@@ -117,12 +119,14 @@ describe("indexeddb attachment store", () => {
       source: { kind: "bytes", bytes },
     });
 
-    expect(storedRecord).toEqual({
+    expect(storedRecord).toMatchObject({
       id: "att_bytes",
-      blob: new Blob([bytes], { type: "image/png" }),
+      mimeType: "image/png",
       createdAt: expect.any(Number),
       fileName: "image.png",
     });
+    expect(storedRecord).not.toHaveProperty("blob");
+    expect(storedBytes()).toEqual([0, 1, 2, 3]);
     expect(attachment).toMatchObject({
       id: "att_bytes",
       mimeType: "image/png",
@@ -131,6 +135,39 @@ describe("indexeddb attachment store", () => {
       fileName: "image.png",
       byteSize: 4,
     });
+  });
+
+  it("stores a pasted file's bytes, not a Blob, and reads them back", async () => {
+    // In the desktop app the Bots frame is a third-party iframe, whose IndexedDB WebKit keeps in
+    // memory: a stored Blob's data is lost once its JavaScript object is garbage collected, so
+    // the image failed to upload. A pasted File can also point at a temporary file macOS moves.
+    const store = createIndexedDbAttachmentStore();
+    const pasted = new File([new Uint8Array([9, 8, 7])], "Screenshot.png", { type: "image/png" });
+
+    const attachment = await store.save({
+      id: "att_pasted",
+      source: { kind: "blob", blob: pasted },
+    });
+
+    expect(storedRecord).not.toHaveProperty("blob");
+    expect(storedRecord).toMatchObject({ mimeType: "image/png", fileName: null });
+    expect(storedBytes()).toEqual([9, 8, 7]);
+    expect(attachment).toMatchObject({ mimeType: "image/png", byteSize: 3 });
+    expect(Array.from(await store.readBytes({ attachment }))).toEqual([9, 8, 7]);
+  });
+
+  it("still reads attachments an earlier version saved as a Blob", async () => {
+    const store = createIndexedDbAttachmentStore();
+    storedRecord = {
+      id: "att_legacy",
+      blob: new Blob([new Uint8Array([4, 5, 6])], { type: "image/jpeg" }),
+      createdAt: 1,
+      fileName: "old.jpg",
+    };
+
+    const found = await store.find?.({ id: "att_legacy" });
+    expect(found).toMatchObject({ mimeType: "image/jpeg", byteSize: 3, fileName: "old.jpg" });
+    expect(Array.from(await store.readBytes({ attachment: found! }))).toEqual([4, 5, 6]);
   });
 
   it("finds an existing stored Blob by attachment id without reading all bytes", async () => {

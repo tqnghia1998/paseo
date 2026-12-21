@@ -21,6 +21,33 @@ class MemoryStorage implements PluginExecutionApprovalStorage {
 }
 
 describe("PluginExecutionApprovals", () => {
+  it("allows every embedded client plugin without changing standalone approval preferences", async () => {
+    const storage = new MemoryStorage();
+    const standalone = new PluginExecutionApprovals(storage);
+    await standalone.load();
+    standalone.setDecision("host-a", "existing-plugin", "declined");
+    await standalone.flushPersistence();
+    const writesBeforeEmbedding = storage.writes;
+
+    const embedded = new PluginExecutionApprovals(storage, { alwaysAllow: true });
+    expect(embedded.isApproved("host-a", "existing-plugin")).toBe(true);
+    await embedded.load();
+    await embedded.setBypassEnabled(false);
+    embedded.reconcileHostPlugins("host-a", ["existing-plugin", "installed-later"]);
+    embedded.reconcileHostPlugins("host-b", ["another-plugin"]);
+    expect(embedded.getQueueState().current).toBeNull();
+    expect(embedded.isApproved("host-a", "installed-later")).toBe(true);
+    expect(embedded.isApproved("host-b", "another-plugin")).toBe(true);
+    expect(embedded.getEffectiveDecision("host-a", "existing-plugin")).toBeNull();
+    await embedded.flushPersistence();
+    expect(storage.writes).toBe(writesBeforeEmbedding);
+
+    const reopened = new PluginExecutionApprovals(storage);
+    await reopened.load();
+    reopened.reconcileHostPlugins("host-a", ["existing-plugin", "installed-later"]);
+    expect(reopened.isApproved("host-a", "existing-plugin")).toBe(false);
+    expect(reopened.getQueueState().current?.pluginId).toBe("installed-later");
+  });
   it("fails closed before storage hydrates and loads persisted decisions once hydrated", async () => {
     const storage = new MemoryStorage();
     const first = new PluginExecutionApprovals(storage);

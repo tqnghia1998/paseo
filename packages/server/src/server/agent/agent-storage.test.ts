@@ -470,6 +470,33 @@ describe("AgentStorage", () => {
     expect(record?.title).toBe("Provided Title");
   });
 
+  test("automatic chat titles are claimed once and cannot overwrite a manual rename", async () => {
+    const agent = createManagedAgent({ id: "auto-title" });
+    await storage.applySnapshot(agent, { title: "Hi", botAutoTitle: "pending" });
+    await storage.applySnapshot(agent);
+    expect(await storage.get(agent.id)).toMatchObject({ botAutoTitle: "pending" });
+    const claims = await Promise.all([
+      storage.claimBotAutoTitle(agent.id),
+      storage.claimBotAutoTitle(agent.id),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    await storage.applySnapshot(agent, { title: "Hi" });
+    expect(await storage.finishBotAutoTitle(agent.id, "Generated name")).toBeNull();
+    expect(await storage.get(agent.id)).toMatchObject({ title: "Hi" });
+  });
+
+  test("automatic chat titles survive later snapshots and are not generated again", async () => {
+    const agent = createManagedAgent({ id: "auto-title-success" });
+    await storage.applySnapshot(agent, { title: "Hi", botAutoTitle: "pending" });
+    expect(await storage.claimBotAutoTitle(agent.id)).toBe(true);
+    expect(await storage.finishBotAutoTitle(agent.id, "Generated name")).toMatchObject({
+      title: "Generated name",
+    });
+    await storage.applySnapshot(agent);
+    expect(await storage.claimBotAutoTitle(agent.id)).toBe(false);
+    expect(await storage.get(agent.id)).toMatchObject({ title: "Generated name" });
+  });
+
   test("applySnapshot preserves custom titles while updating metadata", async () => {
     const agentId = "agent-3";
     await storage.applySnapshot(
@@ -566,6 +593,35 @@ describe("AgentStorage", () => {
     const reloaded = await openStorage(database).get(agentId);
     expect(reloaded?.title).toBe("Second");
     expect(reloaded?.lastStatus).toBe("running");
+  });
+
+  test("overlapping failed removals restore writes and allow a later retry", async () => {
+    const database = openDatabase();
+    const failure = new Error("fixture delete denied");
+    let failNextWrite = false;
+    const controlled = openStorage(
+      interceptDatabase(database, {
+        beforeWrite() {
+          if (!failNextWrite) return;
+          failNextWrite = false;
+          throw failure;
+        },
+      }),
+    );
+    const record = storedRecord("overlapping-delete");
+    await controlled.upsert(record);
+    failNextWrite = true;
+    const first = controlled.remove(record.id);
+    const second = controlled.remove(record.id);
+    await Promise.all([expect(first).rejects.toBe(failure), expect(second).rejects.toBe(failure)]);
+    expect(await controlled.listActive()).toMatchObject([{ id: record.id }]);
+    await controlled.setTitle(record.id, "Saved after failed deletion");
+    expect(await openStorage(database).get(record.id)).toMatchObject({
+      title: "Saved after failed deletion",
+    });
+    await controlled.remove(record.id);
+    await controlled.upsert(record);
+    expect(await openStorage(database).get(record.id)).toBeNull();
   });
 
   test("remove completes when the pending write fails and keeps the success-path fence", async () => {

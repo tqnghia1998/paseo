@@ -1,5 +1,6 @@
 import { isTurnBoundary } from "./turn-membership";
 import type { ChatDisplay } from "@/hooks/use-settings";
+import { stripReplyFollowupsFromItems } from "@/patches/vibing/reply-followups";
 import type { TimelineItemTransform } from "@/plugins/timeline/model";
 import { projectPluginTimelineItems } from "@/plugins/timeline/projection";
 import {
@@ -16,6 +17,7 @@ import {
   getIncomingAgentMessage,
   isAgentToolCallItem,
   type AgentToolCallItem,
+  type AssistantMessageItem,
   type StreamItem,
   type UserMessageItem,
 } from "@/types/stream";
@@ -26,6 +28,7 @@ interface PresentationInput {
   tail: StreamItem[];
   head: StreamItem[];
   transform: TimelineItemTransform | undefined;
+  stripReplyFollowups?: boolean;
   display: ChatDisplay;
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
@@ -99,10 +102,12 @@ function resolveThoughtActivity(input: PresentationInput) {
   return { active, streaming, activeHistoryThought: keepLatest ? retained : undefined };
 }
 
-/** Source messages reach plugins before display projection. */
+/** Source messages reach plugins before display projection (after optional Reply follow-ups footer stripping). */
 export function createStreamPresentation() {
   const userMessageCache = new WeakMap<UserMessageItem, UserMessageItem>();
   const legacyNotificationCache = new WeakMap<AgentToolCallItem, AgentToolCallItem>();
+  const completeAssistantCache = new WeakMap<AssistantMessageItem, AssistantMessageItem | null>();
+  const streamingAssistantCache = new WeakMap<AssistantMessageItem, AssistantMessageItem | null>();
 
   function presentUserMessage(item: UserMessageItem): UserMessageItem {
     const cached = userMessageCache.get(item);
@@ -135,6 +140,7 @@ export function createStreamPresentation() {
   let historySource: StreamItem[] | undefined;
   let historyThought: StreamItem | undefined;
   let historyTransform: TimelineItemTransform | undefined;
+  let historyStripReplyFollowups: boolean | undefined;
   let historyRows: StreamItem[] = [];
   let preparedTail: StreamItem[] | undefined;
   let preparedAutoExpandReasoning: boolean | undefined;
@@ -224,17 +230,27 @@ export function createStreamPresentation() {
     const level: ToolCallDetailLevel = input.display === "full" ? "detailed" : "overview";
     const head: StreamItem[] = [];
     const { active, streaming, activeHistoryThought } = resolveThoughtActivity(input);
-    const historyChanged = historySource !== input.tail || historyTransform !== input.transform;
+    const stripReplyFollowups = Boolean(input.stripReplyFollowups);
+    const historyChanged =
+      historySource !== input.tail ||
+      historyTransform !== input.transform ||
+      historyStripReplyFollowups !== stripReplyFollowups;
     if (historyChanged || historyThought !== activeHistoryThought) {
-      const history = finalizeActiveThoughts(input.tail, activeHistoryThought);
+      const tailWithoutFollowups = stripReplyFollowups
+        ? stripReplyFollowupsFromItems(input.tail, "complete", completeAssistantCache)
+        : input.tail;
+      const history = finalizeActiveThoughts(tailWithoutFollowups, activeHistoryThought);
       historyRows = projectPluginTimelineItems(history, input.transform).flatMap<StreamItem>(
         (item) => presentRows(item),
       );
       historySource = input.tail;
       historyTransform = input.transform;
       historyThought = activeHistoryThought;
+      historyStripReplyFollowups = stripReplyFollowups;
     }
-    let live = input.head;
+    let live = stripReplyFollowups
+      ? stripReplyFollowupsFromItems(input.head, "streaming", streamingAssistantCache)
+      : input.head;
     if (!streaming) live = finalizeActiveThoughts(live);
     for (const item of projectPluginTimelineItems(live, input.transform, "streaming")) {
       const blocks = presentRows(item);

@@ -168,6 +168,7 @@ const VOLATILE_PI_SESSION_ENV_KEYS = new Set([
 
 export const PiProviderOptionsSchema = z
   .object({
+    restrictToConfiguredMcp: z.boolean().optional(),
     sessionDir: z.string().min(1).optional(),
     rpcTimeoutMs: z.number().int().positive().default(DEFAULT_PI_RPC_TIMEOUT_MS),
     extensionTimeoutMs: z.number().int().positive().default(DEFAULT_PI_EXTENSION_RESULT_TIMEOUT_MS),
@@ -332,6 +333,7 @@ interface PiStartedMcpSession {
 }
 
 interface PiPaseoExtensionOptions {
+  restrictToConfiguredMcp?: boolean;
   systemPrompt?: string;
   mcpServers?: Record<string, PiMcpServerConfig>;
   paseoTools?: PiPaseoToolExtensionConfig;
@@ -340,6 +342,15 @@ interface PiPaseoExtensionOptions {
 interface PiTempFile {
   path: string;
   cleanup: () => void;
+}
+
+function assertRestrictedPiServers(config: AgentSessionConfig): void {
+  if (
+    config.providerOptions?.restrictToConfiguredMcp === true &&
+    Object.keys(config.mcpServers ?? {}).length
+  ) {
+    throw new Error("Restricted Pi sessions support only tool-free planning");
+  }
 }
 
 interface PiCapturedEntry extends PiCapturedUserMessageEntry {
@@ -490,6 +501,7 @@ function buildResumeStartInput(input: {
   authoritativeConfig?: boolean;
 }): PiStartSessionInput {
   return {
+    restrictToConfiguredMcp: input.resumeConfig.providerOptions?.restrictToConfiguredMcp === true,
     cwd: input.processCwd,
     env: input.launchContext?.env,
     wrap: input.launchContext?.wrap,
@@ -681,9 +693,27 @@ function createPiPaseoExtensionFile({
   systemPrompt,
   mcpServers = {},
   paseoTools,
+  restrictToConfiguredMcp = false,
 }: PiPaseoExtensionOptions): PiTempFile {
   const dir = mkdtempSync(join(tmpdir(), "paseo-pi-extension-"));
   const filePath = join(dir, "paseo-integration.mjs");
+  let promptHook = "";
+  if (systemPrompt) {
+    promptHook = restrictToConfiguredMcp
+      ? `pi.on("before_agent_start", () => ({ systemPrompt: ${JSON.stringify(systemPrompt)} }));`
+      : `// Returning \`systemPrompt\` makes Pi replace the whole prompt for the run and drop the
+	  // sections that extensions after this one write, such as Pi's own mcp_servers section.
+	  // Pi releases without \`systemPromptOptions\` only accept the whole prompt back.
+	  pi.on("before_agent_start", async (event) => {
+	    const append = ${JSON.stringify(systemPrompt)};
+	    const sections = event.systemPromptOptions?.sections;
+	    if (sections) {
+	      sections.paseo_system_prompt = append;
+	      return undefined;
+	    }
+	    return { systemPrompt: event.systemPrompt + "\\n\\n" + append };
+	  });`;
+  }
   writeFileSync(
     filePath,
     `
@@ -739,6 +769,7 @@ function createPiPaseoExtensionFile({
 	}
 
 	export default function paseoIntegration(pi) {
+    ${restrictToConfiguredMcp ? 'pi.on("tool_call", () => ({block:true, reason:"Tools are disabled for restricted planning."}));' : ""}
 	  if (typeof pi.registerMcpServer === "function") {
 	    for (const [name, config] of Object.entries(${JSON.stringify(mcpServers)})) {
 	      pi.registerMcpServer(name, config);
@@ -770,22 +801,7 @@ function createPiPaseoExtensionFile({
 	    }
 	  }
 
-	  ${
-      systemPrompt
-        ? `// Returning \`systemPrompt\` makes Pi replace the whole prompt for the run and drop the
-	  // sections that extensions after this one write, such as Pi's own mcp_servers section.
-	  // Pi releases without \`systemPromptOptions\` only accept the whole prompt back.
-	  pi.on("before_agent_start", async (event) => {
-	    const append = ${JSON.stringify(systemPrompt)};
-	    const sections = event.systemPromptOptions?.sections;
-	    if (sections) {
-	      sections.paseo_system_prompt = append;
-	      return undefined;
-	    }
-	    return { systemPrompt: event.systemPrompt + "\\n\\n" + append };
-	  });`
-        : ""
-    }
+	  ${promptHook}
 
 	  pi.on("session_start", async (_event, ctx) => {
 	    emitEntryCapture(ctx, "session_start");
@@ -2537,9 +2553,16 @@ export class PiRpcAgentSession implements AgentSession {
       return;
     }
     if (event.type === "agent_end") {
-      // COMPAT(piAgentSettled): added in v0.5.0, remove after 2027-02-21 once the Pi
-      // floor emits agent_settled and willRetry.
-      if (event.willRetry === undefined) {
+      // A successful foreground prompt has a Paseo turn ID, so its final agent_end is
+      // enough to settle when a Pi-compatible runtime omits agent_settled. Retry,
+      // error, abort, and autonomous extension work still need the settle boundary.
+      if (
+        event.willRetry === undefined ||
+        (event.willRetry === false &&
+          this.activeTurnId &&
+          !latestPiErrorMessage(event.messages ?? []) &&
+          !isPiAbortedTerminalResponse(event.messages ?? []))
+      ) {
         this.completeTurn(turnId, event.messages ?? []);
         return;
       }
@@ -2881,6 +2904,7 @@ export class PiRpcAgentClient implements AgentClient {
     launchContext?: AgentLaunchContext,
   ): Promise<AgentSession> {
     const providerOptions = PiProviderOptionsSchema.parse(config.providerOptions ?? {});
+    assertRestrictedPiServers(config);
     const runtime = this.resolveRuntime(providerOptions.rpcTimeoutMs);
     const { env, wrap } = launchContext ?? {};
     const mcpEnv = { ...this.runtimeSettings?.env, ...env };
@@ -2890,11 +2914,13 @@ export class PiRpcAgentClient implements AgentClient {
       mcpEnv,
       wrap,
       approveProjectResources: Boolean(extraArgs?.length),
+      restrictToConfiguredMcp: providerOptions.restrictToConfiguredMcp,
       systemPrompt: composeAgentSystemPrompt(config),
       mcpServers: config.mcpServers,
       paseoToolsCatalog: launchContext?.paseoTools,
       startRuntimeSession: ({ mcpConfigFile, paseoExtension }) =>
         runtime.startSession({
+          restrictToConfiguredMcp: providerOptions.restrictToConfiguredMcp,
           cwd: config.cwd,
           model: config.model,
           thinkingOptionId: normalizePiThinkingOption(config.thinkingOptionId) ?? undefined,
@@ -2988,6 +3014,7 @@ export class PiRpcAgentClient implements AgentClient {
       authoritativeConfig,
       fallbackCwd: process.cwd(),
     });
+    assertRestrictedPiServers(resumeConfig);
     const processCwd = await resolveResumeProcessCwd(resumeConfig.cwd, options?.purpose);
 
     const providerOptions = PiProviderOptionsSchema.parse(resumeConfig.providerOptions ?? {});
@@ -3006,6 +3033,7 @@ export class PiRpcAgentClient implements AgentClient {
         mcpEnv,
         wrap: launchContext?.wrap,
         approveProjectResources: Boolean(extraArgs?.length),
+        restrictToConfiguredMcp: providerOptions.restrictToConfiguredMcp,
         systemPrompt: composeAgentSystemPrompt(resumeConfig),
         mcpServers: resumeConfig.mcpServers,
         paseoToolsCatalog: launchContext?.paseoTools,
@@ -3239,6 +3267,7 @@ export class PiRpcAgentClient implements AgentClient {
     mcpEnv: Record<string, string>;
     wrap: readonly [string, ...string[]] | undefined;
     approveProjectResources: boolean;
+    restrictToConfiguredMcp?: boolean;
     systemPrompt: string | undefined;
     mcpServers: Record<string, McpServerConfig> | undefined;
     paseoToolsCatalog: PaseoToolCatalog | undefined;
@@ -3257,6 +3286,7 @@ export class PiRpcAgentClient implements AgentClient {
         mcpEnv: input.mcpEnv,
         wrap: input.wrap,
         approveProjectResources: input.approveProjectResources,
+        restrictToConfiguredMcp: input.restrictToConfiguredMcp,
         systemPrompt: input.systemPrompt,
         mcpServers: input.mcpServers,
         paseoTools: toolBridge?.extensionConfig,
@@ -3281,6 +3311,7 @@ export class PiRpcAgentClient implements AgentClient {
     mcpEnv: Record<string, string>;
     wrap: readonly [string, ...string[]] | undefined;
     approveProjectResources: boolean;
+    restrictToConfiguredMcp?: boolean;
     systemPrompt: string | undefined;
     mcpServers: Record<string, McpServerConfig> | undefined;
     paseoTools: PiPaseoToolExtensionConfig | undefined;
@@ -3291,6 +3322,7 @@ export class PiRpcAgentClient implements AgentClient {
   }): Promise<PiStartedMcpSession> {
     if (!input.mcpServers || Object.keys(input.mcpServers).length === 0) {
       const paseoExtension = createPiPaseoExtensionFile({
+        restrictToConfiguredMcp: input.restrictToConfiguredMcp,
         systemPrompt: input.systemPrompt,
         paseoTools: input.paseoTools,
       });

@@ -5,6 +5,7 @@ import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { pillStyles } from "@/components/ui/pill";
+import { COMPOSER_PILL_DATASET } from "@/composer/pill-styles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { ComposerTrackMark } from "@/composer/tracks";
 import type { Theme } from "@/styles/theme";
@@ -50,6 +51,7 @@ export function ParentAgentPill({
   return (
     <PressHighlight
       testID="composer-parent-agent-pill"
+      dataSet={COMPOSER_PILL_DATASET}
       accessibilityRole="button"
       accessibilityLabel={t("subagents.parent.backTo", { label })}
       onPress={parent.open}

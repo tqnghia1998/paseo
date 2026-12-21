@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as zod from "zod";
 import { ZodError } from "zod";
 import {
@@ -1192,6 +1192,32 @@ it("preserves manifest validation errors across the compiler boundary", async ()
   });
   await writeFile(path.join(directory, "paseo-plugin.json"), "{");
   await expect(compileDirectoryPlugin(directory, "0.13.2")).rejects.toBeInstanceOf(SyntaxError);
+});
+
+it("reuses source bundles only in the owning home and invalidates edits", async () => {
+  const { directory, server } = await createSplitPlugin();
+  const home = await mkdtemp(path.join(tmpdir(), "paseo-cache-"));
+  temporaryDirectories.push(home);
+  await writeFile(
+    path.join(directory, "paseo-plugin.json"),
+    JSON.stringify({ id: "fixture", requirements: { paseo: ">=0.13.2" } }),
+  );
+  const compile = (cacheHome?: string) =>
+    compileDirectoryPlugin(directory, "0.13.2", "fixture", cacheHome);
+  const run = vi.spyOn(PluginCompiler.prototype, "run");
+  try {
+    const first = await compile(home);
+    expect(await compile(home)).toEqual(first);
+    expect(run).toHaveBeenCalledTimes(1);
+    await compile(path.join(home, "other"));
+    await compile();
+    expect(run).toHaveBeenCalledTimes(3);
+    await writeFile(server, "export default function changed() {}");
+    expect((await compile(home)).serverBundle).not.toBe(first.serverBundle);
+    expect(run).toHaveBeenCalledTimes(4);
+  } finally {
+    run.mockRestore();
+  }
 });
 
 it("preserves filesystem error metadata for a missing entry", async () => {

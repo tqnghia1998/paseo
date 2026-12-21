@@ -153,6 +153,8 @@ export type PluginClientRuntime = Pick<
   | "subscribe"
   | "addComposerPill"
   | "addHeaderButton"
+  | "insertComposerText"
+  | "observeComposerDrafts"
 > & {
   hosts: ReturnType<typeof createPluginHosts>;
   sidebarViewStore?: SidebarViewSelectionStore;

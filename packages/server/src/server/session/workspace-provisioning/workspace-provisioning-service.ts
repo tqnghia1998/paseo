@@ -1,5 +1,9 @@
 import type { WorkspaceArchiveRestoreRequest } from "../../workspace-archive-service.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import {
+  coalesceWorkspaceOpen,
+  preferActiveWorkspaceByAgentActivity,
+} from "../../../patches/vibing/workspace-open.js";
 import type { PluginLifecycle } from "../../plugins/lifecycle/index.js";
 import type { DaemonCaller } from "../../authorization/index.js";
 import { describeHookWorkspace } from "../../plugins/lifecycle/index.js";
@@ -147,6 +151,8 @@ export function createWorkspaceProvisioningService(deps: {
   projectRegistry: ProjectRegistry;
   workspaceGitService: Pick<WorkspaceGitService, "getCheckout" | "getSnapshot">;
   isDirectory: (path: string) => Promise<boolean>;
+  /** workspaceId -> most recent agent lastActivityAt; used to prefer the live duplicate. */
+  getRecentAgentActivityByWorkspace?: () => Promise<Map<string, Date>>;
   logger: Logger;
   lifecycle?: PluginLifecycle;
   withCheckoutLock?: <T>(root: string, operation: () => Promise<T>) => Promise<T>;
@@ -618,7 +624,7 @@ export function createWorkspaceProvisioningService(deps: {
   }
 
   /**
-   * The public workspace that represents a directory: its oldest active one, or else its oldest
+   * The public workspace that represents a directory: its most recently used active one, or else its oldest
    * archived one while that workspace's project is active.
    */
   async function findWorkspaceForDirectory(
@@ -630,7 +636,17 @@ export function createWorkspaceProvisioningService(deps: {
         (workspace) => !workspace.background && areEquivalentPaths(workspace.cwd, normalizedCwd),
       )
       .sort(compareWorkspaceAge);
-    const active = workspaces.find((workspace) => !workspace.archivedAt);
+    // Prefer the active duplicate the user recently used; preserve oldest-first
+    // ordering for ties and archived workspace recovery.
+    const activeCandidates = workspaces.filter((workspace) => !workspace.archivedAt);
+    const agentActivity =
+      activeCandidates.length > 1
+        ? ((await deps.getRecentAgentActivityByWorkspace?.()) ?? new Map<string, Date>())
+        : new Map<string, Date>();
+    const active =
+      activeCandidates.length === 1
+        ? activeCandidates[0]
+        : preferActiveWorkspaceByAgentActivity(workspaces, agentActivity);
     if (active) return active;
     const archived = workspaces.find((workspace) => workspace.archivedAt);
     if (!archived) return null;

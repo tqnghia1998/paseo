@@ -511,6 +511,7 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
     status: agent.status,
     ...(agent.backgroundWork ? { backgroundWork: agent.backgroundWork } : {}),
     ...(agent.waitingOn === undefined ? {} : { waitingOn: agent.waitingOn }),
+    ...(agent.runningSubagentCount ? { runningSubagentCount: agent.runningSubagentCount } : {}),
     cwd: agent.cwd,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,

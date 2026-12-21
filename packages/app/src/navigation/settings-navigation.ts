@@ -1,3 +1,4 @@
+import { getEmbeddedWorkspace } from "@/patches/vibing/workspace-boundary";
 import { router, type Href } from "expo-router";
 import { navigateToLastWorkspace } from "@/stores/navigation-active-workspace-store";
 import {
@@ -121,7 +122,9 @@ function resolveSettingsParentRoute(view: Exclude<SettingsView, { kind: "root" }
     case "clientHost":
       return buildSettingsSectionRoute("hosts");
     case "project":
-      return buildProjectsSettingsRoute(view.serverId);
+      return getEmbeddedWorkspace()
+        ? buildSettingsRoute()
+        : buildProjectsSettingsRoute(view.serverId);
     case "provider":
       return buildSettingsHostSectionRoute(view.serverId, "providers");
     default:

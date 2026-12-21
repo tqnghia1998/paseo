@@ -3,6 +3,7 @@ import { z } from "zod";
 import { useStore } from "zustand";
 import { persist, type StateStorage } from "zustand/middleware";
 import { createStore, type StoreApi } from "zustand/vanilla";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 
 const STORAGE_KEY = "@paseo:plugin-scope";
@@ -55,7 +56,10 @@ export function createPluginScopeStore(storage: StateStorage): StoreApi<PluginSc
   return store;
 }
 
-const pluginScopeStore = createPluginScopeStore(AsyncStorage);
+// A frame has just its bound host. Never read or overwrite a sibling's saved filter.
+const pluginScopeStore = isEmbeddedFocusMode
+  ? createStore<PluginScopeState>(() => ({ serverId: null }))
+  : createPluginScopeStore(AsyncStorage);
 
 export function useChosenPluginHost(): string | null | undefined {
   return useStore(pluginScopeStore, (state) => state.serverId);

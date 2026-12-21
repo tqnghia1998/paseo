@@ -1,6 +1,7 @@
 import { Alert } from "react-native";
 import { getDesktopHost, type DesktopDialogAskOptions } from "@/desktop/host";
 import { isNative } from "@/constants/platform";
+import { confirmInFrame, isFramedWebView } from "@/patches/vibing/embedded-confirm-dialog";
 
 export interface ConfirmDialogInput {
   title: string;
@@ -111,6 +112,10 @@ export async function confirmDialog(input: ConfirmDialogInput): Promise<boolean>
   const desktopResult = await showDesktopConfirmDialog(input);
   if (desktopResult !== null) {
     return desktopResult;
+  }
+
+  if (isFramedWebView()) {
+    return confirmInFrame({ ...input, ...resolveButtonLabels(input) });
   }
 
   return showWebConfirmDialog(input);

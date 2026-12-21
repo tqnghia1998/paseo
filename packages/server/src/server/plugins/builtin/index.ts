@@ -8,28 +8,14 @@ import { compileDirectoryPlugin } from "../compiler.js";
 import { readDaemonPluginManifest } from "../manifest.js";
 import { startInPublishOrder } from "../publish-order.js";
 
+// Vibing ships only these built-ins; the standalone bundler uses the same list.
 export const builtinPlugins = [
   "antigravity-provider",
-  "claude-usage-source",
-  "cloudflared-tunnel",
   "codex-usage-source",
-  "copilot-usage-source",
-  "cursor-usage-source",
-  "fx-provider",
-  "goose-provider",
-  "grok-usage-source",
-  "hermes-provider",
-  "hoplite-provider",
-  "kimi-usage-source",
-  "minimax-usage-source",
-  "mistral-vibe-provider",
-  "muse-provider",
-  "omp-usage-source",
-  "opencode-go-usage-source",
-  "openrouter-host-usage-source",
-  "tailscale-funnel",
-  "worktree-include",
-  "zai-usage-source",
+  "ais-switch-usage-source",
+  "paseo-bots",
+  "space-app-vibing-theme",
+  "reply-followups",
 ] as const;
 
 export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.url): string {
@@ -41,6 +27,7 @@ export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.
     return path.join(moduleDir.slice(0, archiveIndex), "builtin-plugins");
   }
   const candidates = [
+    path.join(moduleDir, "builtin-plugins"),
     path.resolve(moduleDir, "..", "..", "..", "builtin-plugins"),
     path.resolve(moduleDir, "..", "..", "..", "..", "..", "..", "plugins"),
   ];
@@ -50,7 +37,11 @@ export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.
 export interface BuiltinPlugin {
   id: string;
   directory: string;
+  isolated?: boolean;
 }
+
+// Stateful community plugins read PASEO_HOME and own timers or local servers.
+const isolatedBuiltins = new Set(["paseo-bots"]);
 
 export class BuiltinPluginLoader {
   readonly ids: ReadonlySet<string>;
@@ -67,7 +58,15 @@ export class BuiltinPluginLoader {
   ): Promise<void> {
     await startInPublishOrder({
       items: this.list,
-      start: (id, publishTurn) => start({ id, directory: path.join(this.root, id) }, publishTurn),
+      start: (id, publishTurn) =>
+        start(
+          {
+            id,
+            directory: path.join(this.root, id),
+            ...(isolatedBuiltins.has(id) ? { isolated: true } : {}),
+          },
+          publishTurn,
+        ),
     });
   }
 }
@@ -95,11 +94,12 @@ interface BuiltinSource {
   plugin: BuiltinPlugin;
   version: string;
   compileSource: typeof compileDirectoryPlugin;
+  cacheHome?: string;
 }
 
 /** A directory plugin may be client-only. A built-in always has a server entry. */
-async function compileBuiltin({ plugin, version, compileSource }: BuiltinSource) {
-  const compiled = await compileSource(plugin.directory, version, plugin.id);
+async function compileBuiltin({ plugin, version, compileSource, cacheHome }: BuiltinSource) {
+  const compiled = await compileSource(plugin.directory, version, plugin.id, cacheHome);
   const { serverBundle } = compiled;
   if (!serverBundle) throw new Error(`Built-in plugin ${plugin.id} needs a server entry`);
   return { ...compiled, serverBundle };

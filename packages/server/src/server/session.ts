@@ -11,6 +11,7 @@ import {
   type AgentMessageDelivery,
   type AgentMessageReceipt,
 } from "./agent/agent-messages/index.js";
+import { getRecentWorkspaceAgentActivity } from "../patches/vibing/workspace-open.js";
 import {
   AgentDirectory,
   type AgentDirectoryCandidate,
@@ -95,6 +96,7 @@ import {
   type FirstAgentContext,
   type QueuedProviderSwitch,
   type SessionInboundMessage,
+  type ServerInfoStatusPayload,
   type SessionOutboundMessage,
   type ScriptStatusUpdateMessage,
   type StartWorkspaceScriptRequest,
@@ -139,6 +141,8 @@ import {
   loadAgentHistory,
   type AgentHistorySource,
 } from "./agent/agent-loading.js";
+import { suggestBotChatTitle } from "../patches/vibing/bot-chat-title.js";
+import { QUEUED_MESSAGE_NOT_DELIVERED } from "@getpaseo/protocol/messages";
 import {
   resolveLocalSenderTitle,
   sendPromptToAgent,
@@ -233,6 +237,7 @@ import {
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
+import { attachLegacyForkChatHistory } from "../patches/vibing/fork-history-attachment.js";
 import {
   buildAgentPrompt,
   resolveAgentPrompt,
@@ -660,6 +665,7 @@ export interface SessionOptions {
   clientCapabilities?: Record<string, unknown> | null;
   onMessage: (msg: SessionOutboundMessage) => void;
   onMessageToSource?: (source: object, msg: SessionOutboundMessage) => void | Promise<void>;
+  getServerInfo?: () => ServerInfoStatusPayload | undefined;
   onBinaryMessage?: (frame: Uint8Array) => void;
   onBinaryMessageToSource?: (source: object, frame: Uint8Array) => Promise<void>;
   getTransportBufferedAmount?: (source?: object) => number | null;
@@ -680,7 +686,7 @@ export interface SessionOptions {
   agentManager: AgentManager;
   agentProjector?: Pick<AgentProjector, "projectStored">;
   agentStorage: AgentStorage;
-  messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  messageReceipts: Pick<MessageReceipts, "send" | "accept" | "hasCompleted">;
   agentMessages: AgentMessageDelivery;
   agentQueue?: AgentQueueBackend;
   /** The daemon's archive heads, shared by every session. A session without them builds its own. */
@@ -1117,6 +1123,7 @@ export class Session {
     string,
     { owner: OwnedSubscription; events: Set<SessionEventSubscription>; notifications: boolean }
   >();
+  private readonly getServerInfo: SessionOptions["getServerInfo"];
   private readonly terminalManager: TerminalManager | null;
   private readonly providerSnapshotManager: ProviderSnapshotManager;
   private readonly agentProjector: Pick<AgentProjector, "projectStored">;
@@ -1152,7 +1159,7 @@ export class Session {
   private readonly getSourceLocalEndpoint?: (source: object) => string | undefined;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
-  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept" | "hasCompleted">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
@@ -1162,6 +1169,7 @@ export class Session {
   private readonly projectConfigStore: ProjectConfigStore;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
+  private readonly lastRunningSubagentCounts = new Map<string, number>();
 
   constructor(options: SessionOptions) {
     const {
@@ -1244,6 +1252,7 @@ export class Session {
     this.mcpServerSession = createMcpServerSession(options, this);
     this.accessSession = createAccessSession(options, this);
     this.onMessage = onMessage;
+    this.getServerInfo = options.getServerInfo;
     this.onMessageToSource = onMessageToSource
       ? (source, message) => this.observeSourceSend(() => onMessageToSource(source, message))
       : null;
@@ -1355,6 +1364,11 @@ export class Session {
       projectRegistry: this.projectRegistry,
       workspaceGitService: this.workspaceGitService,
       isDirectory: (path) => this.filesystem.isDirectory(path),
+      getRecentAgentActivityByWorkspace: () =>
+        getRecentWorkspaceAgentActivity({
+          agentStorage: this.agentStorage,
+          agentManager: this.agentManager,
+        }),
       logger: this.sessionLogger,
     });
     this.workspaceRecovery = createWorkspaceRecoveryService({
@@ -2817,6 +2831,13 @@ export class Session {
         }
 
         if (event.type === "agent_removed") {
+          this.lastRunningSubagentCounts.delete(event.agentId);
+          void this.reconcileTrackedRunningSubagents().catch((error) => {
+            this.sessionLogger.error(
+              { err: error, agentId: event.agentId },
+              "Failed to reconcile parent subagent counts after agent removal",
+            );
+          });
           if (event.internal) return;
           this.workspaceObservation.onAgentRemoved(event.agentId);
           void this.agentUpdates
@@ -2865,6 +2886,15 @@ export class Session {
               : null,
           });
           void this.agentUpdates.forwardLiveAgent(event.agent);
+          const parentId = getParentAgentIdFromLabels(event.agent.labels);
+          if (parentId) {
+            void this.syncParentRunningSubagents(parentId).catch((error) => {
+              this.sessionLogger.error(
+                { err: error, agentId: event.agent.id, parentId },
+                "Failed to sync parent subagent count",
+              );
+            });
+          }
           return;
         }
 
@@ -2966,12 +2996,54 @@ export class Session {
     void this.agentUpdates.forwardStoredAgent(record);
   }
 
+  private recordRunningSubagentCount(agentId: string, count: number): void {
+    if (count > 0) this.lastRunningSubagentCounts.set(agentId, count);
+    else this.lastRunningSubagentCounts.delete(agentId);
+  }
+
+  private async syncParentRunningSubagents(startAgentId: string | null): Promise<void> {
+    const visited = new Set<string>();
+    let currentId = startAgentId;
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      const live = this.agentManager.getAgent(currentId);
+      const stored = live ? null : await this.agentStorage.get(currentId);
+      if (!live && !stored) break;
+      const nextCount = this.agentManager.getRunningSubagentCount?.(currentId) ?? 0;
+      const previousCount = this.lastRunningSubagentCounts.get(currentId) ?? 0;
+      if (nextCount !== previousCount) {
+        this.recordRunningSubagentCount(currentId, nextCount);
+        if (live && !live.internal) {
+          void this.agentUpdates.forwardLiveAgent(live);
+        } else if (stored && !stored.internal && !stored.archivedAt) {
+          void this.agentUpdates.forwardStoredAgent(stored);
+        }
+      }
+      const labels = live?.labels ?? stored?.labels;
+      currentId = getParentAgentIdFromLabels(labels);
+    }
+  }
+
+  private async reconcileTrackedRunningSubagents(): Promise<void> {
+    for (const parentId of Array.from(this.lastRunningSubagentCounts.keys())) {
+      await this.syncParentRunningSubagents(parentId);
+    }
+  }
+
   private forwardProviderSubagent(event: ProviderSubagentManagerEvent): void {
     const parentAgentId =
       event.type === "upsert" ? event.subagent.parentAgentId : event.parentAgentId;
     if (this.agentManager.getAgent(parentAgentId)?.internal) return;
     this.emitProviderSubagentWorkspaceUpdate(event);
     this.forwardProviderSubagentUpdate(event);
+    if (event.type !== "timeline") {
+      void this.syncParentRunningSubagents(parentAgentId).catch((error) => {
+        this.sessionLogger.error(
+          { err: error, parentAgentId },
+          "Failed to sync parent running subagent count",
+        );
+      });
+    }
   }
 
   private async forwardAgentUpdate(agentId: string): Promise<void> {
@@ -2996,6 +3068,8 @@ export class Session {
     });
     if (agent) await this.agentUpdates.forwardLiveAgent(agent);
     else if (record) await this.agentUpdates.forwardStoredAgent(record);
+    const parentId = getParentAgentIdFromLabels(agent?.labels ?? record?.labels);
+    if (parentId) await this.syncParentRunningSubagents(parentId);
   }
 
   private projectBackgroundWorkItems(items: AgentBackgroundWorkItem[]): AgentBackgroundWorkItem[] {
@@ -3060,7 +3134,13 @@ export class Session {
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
       payload.waitingOn = this.agentManager.getAgentWaitingOn(payload.id);
-      payload.localWaitingOn = this.agentManager.getAgentLocalWaitingOn(payload.id);
+      payload.localWaitingOn =
+        typeof this.agentManager.getAgentLocalWaitingOn === "function"
+          ? this.agentManager.getAgentLocalWaitingOn(payload.id)
+          : payload.waitingOn;
+      const runningSubagentCount = this.agentManager.getRunningSubagentCount?.(payload.id) ?? 0;
+      this.recordRunningSubagentCount(payload.id, runningSubagentCount);
+      payload.runningSubagentCount = runningSubagentCount > 0 ? runningSubagentCount : undefined;
     }
     return payload;
   }
@@ -3105,7 +3185,13 @@ export class Session {
     record: StoredAgentRecord,
     registeredProviders?: ReadonlySet<string>,
   ): AgentSnapshotPayload {
-    return this.agentProjector.projectStored(record, { registeredProviders });
+    const payload = this.agentProjector.projectStored(record, { registeredProviders });
+    const count =
+      !record.internal && !record.archivedAt
+        ? (this.agentManager.getRunningSubagentCount?.(record.id) ?? 0)
+        : 0;
+    this.recordRunningSubagentCount(record.id, count);
+    return count > 0 ? { ...payload, runningSubagentCount: count } : payload;
   }
 
   private isProviderVisibleToClient(provider: string): boolean {
@@ -3960,6 +4046,8 @@ export class Session {
 
   private dispatchPluginRpcMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     if (msg.type === "plugin.rpc.invoke.request") {
+      if (msg.pluginId === "paseo-bots" && msg.method.startsWith("bots.chief."))
+        throw new Error("Chief Bot broker is reserved for the daemon host");
       if (!this.pluginRuntime) throw new Error("Plugin service is unavailable");
       const caller = this.getPluginRpcCaller?.();
       if (!caller) throw new Error("Missing plugin RPC caller identity");
@@ -4260,6 +4348,8 @@ export class Session {
     switch (msg.type) {
       case "agent.detach.request":
         return this.handleDetachAgentRequest(msg.agentId, msg.requestId);
+      case "agent.suggest_title.request":
+        return this.handleSuggestAgentTitleRequest(msg.agentId, msg.requestId);
       default:
         return undefined;
     }
@@ -4298,32 +4388,8 @@ export class Session {
         return this.handleAgentQueuePromoteRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
-      case "session.events.set_subscription.request": {
-        const owner = this.delivery.begin("events", undefined, async (id) => {
-          this.eventSubscriptions.delete(id);
-          this.refreshObservationProducers();
-          if (msg.events.includes("checkout_status_update"))
-            await this.workspaceObservation.reconcileNow();
-        });
-        this.eventSubscriptions.set(owner.id, {
-          owner,
-          events: new Set(msg.events),
-          notifications: msg.notifications === true,
-        });
-        this.emitForSource(
-          {
-            type: "session.events.set_subscription.response",
-            payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
-          },
-          source,
-        );
-        this.refreshObservationProducers();
-        if (!msg.events.includes("checkout_status_update")) return undefined;
-        return this.workspaceObservation.reconcileNow().catch(async (error) => {
-          await owner.release();
-          throw error;
-        });
-      }
+      case "session.events.set_subscription.request":
+        return this.handleEventSubscription(msg, source);
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork_context.request":
@@ -4331,6 +4397,42 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private handleEventSubscription(
+    msg: Extract<SessionInboundMessage, { type: "session.events.set_subscription.request" }>,
+    source?: object,
+  ): Promise<void> | undefined {
+    const events = new Set(msg.events);
+    const watchesCheckoutStatus = events.has("checkout_status_update");
+    const owner = this.delivery.begin("events", undefined, async (id) => {
+      this.eventSubscriptions.delete(id);
+      this.refreshObservationProducers();
+      if (watchesCheckoutStatus) await this.workspaceObservation.reconcileNow();
+    });
+    this.eventSubscriptions.set(owner.id, {
+      owner,
+      events,
+      notifications: msg.notifications === true,
+    });
+    this.emitForSource(
+      {
+        type: "session.events.set_subscription.response",
+        payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
+      },
+      source,
+    );
+    if (source && events.has("status.server_info")) {
+      // Host capabilities can change after hello and before this subscription is registered.
+      const serverInfo = this.getServerInfo?.();
+      if (serverInfo) this.publishToSource(source, { type: "status", payload: serverInfo });
+    }
+    this.refreshObservationProducers();
+    if (!watchesCheckoutStatus) return undefined;
+    return this.workspaceObservation.reconcileNow().catch(async (error) => {
+      await owner.release();
+      throw error;
+    });
   }
 
   private dispatchHubExecutionMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -4396,7 +4498,14 @@ export class Session {
       case "send_agent_message_request":
         return this.handleSendAgentMessageRequest(msg);
       case "wait_for_finish_request":
-        return this.handleWaitForFinish(msg.agentId, msg.requestId, msg.timeoutMs);
+        return this.handleWaitForFinish(
+          msg.agentId,
+          msg.requestId,
+          msg.timeoutMs,
+          msg.waitForActive,
+          msg.waitThroughPermission,
+          msg.queueMessageId,
+        );
       case "create_agent_request":
         return this.handleCreateAgentRequest(msg);
       case "resume_agent_request":
@@ -4406,7 +4515,7 @@ export class Session {
       case "refresh_agent_request":
         return this.handleRefreshAgentRequest(msg);
       case "cancel_agent_request":
-        return this.handleCancelAgentRequest(msg.agentId, msg.requestId);
+        return this.handleCancelAgentRequest(msg.agentId, msg.requestId, msg.preventAutoResume);
       case "agent_permission_response":
         return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
       case "clear_agent_attention":
@@ -5067,6 +5176,32 @@ export class Session {
         },
       });
     }
+  }
+
+  private async handleSuggestAgentTitleRequest(agentId: string, requestId: string): Promise<void> {
+    let title: string | null = null;
+    let error: string | null = null;
+    try {
+      title = await suggestBotChatTitle(
+        this.agentManager,
+        agentId,
+        () =>
+          ensureAgentLoaded(agentId, {
+            agentManager: this.agentManager,
+            agentStorage: this.agentStorage,
+            logger: this.sessionLogger,
+            purpose: "history",
+          }),
+        undefined,
+        (provider, cwd) => this.providerSnapshotManager.listModels({ provider, cwd, wait: true }),
+      );
+    } catch (cause) {
+      error = getErrorMessageOr(cause, "Could not generate a chat title.");
+    }
+    this.emit({
+      type: "agent.suggest_title.response",
+      payload: { requestId, agentId, accepted: title !== null, title, error },
+    });
   }
 
   private async handleDetachAgentRequest(agentId: string, requestId: string): Promise<void> {
@@ -6875,10 +7010,15 @@ export class Session {
     return { snapshot, reconciled };
   }
 
-  private async handleCancelAgentRequest(agentId: string, requestId?: string): Promise<void> {
+  private async handleCancelAgentRequest(
+    agentId: string,
+    requestId?: string,
+    preventAutoResume?: boolean,
+  ): Promise<void> {
     this.sessionLogger.info({ agentId }, `Cancel request received for agent ${agentId}`);
 
     try {
+      if (preventAutoResume) this.agentManager.preventBotAutoResume(agentId);
       await cancelAgentRunCommand(
         {
           agentManager: this.agentManager,
@@ -6886,6 +7026,7 @@ export class Session {
           logger: this.sessionLogger,
         },
         agentId,
+        { allowAutoResume: !preventAutoResume },
       );
       if (requestId) {
         const agent = this.agentManager.getAgent(agentId);
@@ -9888,8 +10029,6 @@ export class Session {
         : null;
       this.workspaceObservation.touchWorkspace(workspace.workspaceId);
       const descriptor = await this.describeWorkspaceRecord(workspace);
-      await this.emitWorkspaceUpdateForWorkspaceId(workspace.workspaceId);
-      await this.workspaceObservation.reconcileNow();
       this.sessionLogger.info(
         {
           requestedCwd,
@@ -9916,6 +10055,8 @@ export class Session {
           error: null,
         },
       });
+      await this.emitWorkspaceUpdateForWorkspaceId(workspace.workspaceId);
+      await this.workspaceObservation.reconcileNow();
       void this.workspaceGitService
         .getSnapshot(workspace.cwd, {
           force: true,
@@ -11017,7 +11158,7 @@ export class Session {
             const payloadEntry = {
               // A row keeps the provider that wrote it; older rows have none.
               provider: entry.provider ?? historyProvider,
-              item: entry.item,
+              item: attachLegacyForkChatHistory(entry.item, entry.providerPromptText),
               timestamp: entry.timestamp,
               seqStart: entry.seqStart,
               seqEnd: entry.seqEnd,
@@ -11813,7 +11954,9 @@ export class Session {
     const stored = await this.agentStorage.get(agentId);
     if (stored && !stored.title && !stored.lastUserMessageAt) {
       const { provisionalTitle } = resolveCreateAgentTitles({ initialPrompt: text });
-      if (provisionalTitle) await this.agentManager.setTitle(agentId, provisionalTitle);
+      if (provisionalTitle) {
+        await this.agentManager.setTitle(agentId, provisionalTitle, { provisional: true });
+      }
     }
   }
 
@@ -12264,10 +12407,28 @@ export class Session {
     }
   }
 
+  private async waitForQueuedAgentMessage(
+    agentId: string,
+    signal: AbortSignal,
+    queueMessageId?: string,
+  ): Promise<void> {
+    const dispatch = await this.agentMessages.waitForDispatch(agentId, signal, queueMessageId);
+    if (
+      dispatch === "untracked" &&
+      queueMessageId !== undefined &&
+      !(await this.messageReceipts.hasCompleted({ agentId, messageId: queueMessageId }))
+    ) {
+      throw new Error(QUEUED_MESSAGE_NOT_DELIVERED);
+    }
+  }
+
   private async handleWaitForFinish(
     agentIdOrIdentifier: string,
     requestId: string,
     timeoutMs?: number,
+    waitForActive?: boolean,
+    waitThroughPermission?: boolean,
+    queueMessageId?: string,
   ): Promise<void> {
     const sourceSignal = this.delivery.requestSignal;
     sourceSignal.throwIfAborted();
@@ -12297,7 +12458,7 @@ export class Session {
 
     try {
       const waitSignal = AbortSignal.any([abortController.signal, sourceSignal]);
-      await this.agentMessages.waitForDispatch(agentId, waitSignal);
+      await this.waitForQueuedAgentMessage(agentId, waitSignal, queueMessageId);
       await this.agentManager.waitForProviderSwitchUnlessAborted(agentId, waitSignal);
 
       const live = this.agentManager.getAgent(agentId);
@@ -12334,11 +12495,15 @@ export class Session {
         return;
       }
 
-      let result = await this.agentManager.waitForAgentEvent(agentId, {
-        signal: AbortSignal.any([abortController.signal, sourceSignal]),
+      const result = await this.agentManager.waitForAgentEvent(agentId, {
+        signal: waitSignal,
         waitForActive: true,
+        // Legacy Live Design clients wait for the next turn after a direct send.
+        // A queued note may already have finished when its dispatch wait ends.
+        waitUntilActive: waitForActive && queueMessageId === undefined,
+        waitThroughPermission,
       });
-      let final = await this.getAgentPayloadById(agentId);
+      const final = await this.getAgentPayloadById(agentId);
       if (!final) {
         throw new Error(`Agent ${agentId} disappeared while waiting`);
       }

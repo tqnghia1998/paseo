@@ -112,6 +112,7 @@ export interface WorkspaceReconciliationServiceOptions {
   watchProjectRoot?: ProjectRootWatch;
   clock?: ReconciliationClock;
   rescanIntervalMs?: number;
+  disableRootWatchers?: boolean;
   debounceMs?: number;
   inspectDirectory?: (targetPath: string) => Promise<DirectoryState>;
   inspectionTimeoutMs?: number;
@@ -181,6 +182,7 @@ export class WorkspaceReconciliationService {
   private readonly watchProjectRoot: ProjectRootWatch;
   private readonly clock: ReconciliationClock;
   private readonly rescanIntervalMs: number;
+  private readonly disableRootWatchers: boolean;
   private readonly debounceMs: number;
   private readonly watchers: Array<{ rootPath: string; watcher: ProjectRootWatcher }> = [];
   private unsubscribeRegistry: (() => void) | null = null;
@@ -215,6 +217,7 @@ export class WorkspaceReconciliationService {
     this.watchProjectRoot = options.watchProjectRoot ?? watchProjectRoot;
     this.clock = options.clock ?? systemClock;
     this.rescanIntervalMs = options.rescanIntervalMs ?? DEFAULT_RESCAN_INTERVAL_MS;
+    this.disableRootWatchers = options.disableRootWatchers === true;
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   }
 
@@ -226,7 +229,9 @@ export class WorkspaceReconciliationService {
         try {
           // Project creation does not resolve until its root watch is installed,
           // closing the git-init race for newly added empty projects.
-          await this.syncRootWatches();
+          if (!this.disableRootWatchers) {
+            await this.syncRootWatches();
+          }
           if (this.disposed) return;
           if (mutation.kind === "upsert" && mutation.project && !mutation.project.archivedAt) {
             this.onProjectUpdate?.({ kind: "upsert", project: mutation.project });
@@ -239,22 +244,26 @@ export class WorkspaceReconciliationService {
       }) ?? null;
     // A workspace with no project has no project root to watch, so its own directory is the
     // root that sees `git init`. Creating, archiving or removing one changes the watched roots.
-    this.unsubscribeWorkspaceRegistry =
-      this.workspaceRegistry.subscribeToMutations?.(async (mutation) => {
-        // A mutation that does not say which workspace changed may have been one with no project.
-        if (mutation.workspace && mutation.workspace.projectId !== null) return;
-        try {
-          await this.syncRootWatches();
-        } catch (error) {
-          this.logger.warn({ err: error }, "Workspace reconciliation mutation handling failed");
-        }
-      }) ?? null;
-    await this.syncRootWatches();
-    this.rescanTimer = this.clock.setInterval(
-      () => this.reconcileObservedGitMetadata("full"),
-      this.rescanIntervalMs,
-    );
-    this.rescanTimer.unref?.();
+    if (!this.disableRootWatchers) {
+      this.unsubscribeWorkspaceRegistry =
+        this.workspaceRegistry.subscribeToMutations?.(async (mutation) => {
+          // A mutation that does not say which workspace changed may have been one with no project.
+          if (mutation.workspace && mutation.workspace.projectId !== null) return;
+          try {
+            await this.syncRootWatches();
+          } catch (error) {
+            this.logger.warn({ err: error }, "Workspace reconciliation mutation handling failed");
+          }
+        }) ?? null;
+      await this.syncRootWatches();
+    }
+    if (this.rescanIntervalMs > 0) {
+      this.rescanTimer = this.clock.setInterval(
+        () => this.reconcileObservedGitMetadata("full"),
+        this.rescanIntervalMs,
+      );
+      this.rescanTimer.unref?.();
+    }
   }
 
   private get disposed(): boolean {

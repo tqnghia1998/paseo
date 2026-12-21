@@ -395,6 +395,10 @@ export function TooltipTrigger({
   }, [clearOpenTimer, ctx]);
 
   useEffect(() => {
+    if (!ctx.enabled || disabled) clearOpenTimer();
+  }, [clearOpenTimer, ctx.enabled, disabled]);
+
+  useEffect(() => {
     return () => {
       clearOpenTimer();
     };

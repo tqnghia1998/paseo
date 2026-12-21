@@ -56,6 +56,7 @@ const rateLimitSchema = z.object({
   secondary_window: windowSchema.nullish(),
 });
 const spendControlSchema = z.object({
+  reached: z.boolean().optional(),
   individual_limit: z
     .object({
       used_percent: optionalNumber,
@@ -363,8 +364,9 @@ function spendBalanceIdentity(
  * time stays on the `individual_limit` window.
  */
 function individualLimitBalance(
-  limit: z.infer<typeof spendControlSchema>["individual_limit"],
+  control: z.infer<typeof spendControlSchema> | null | undefined,
 ): UsageBalance | null {
+  const limit = control?.individual_limit;
   const spend = spendBalanceIdentity(limit?.unit);
   if (!limit || !spend) return null;
   const { used, limit: cap } = limit;
@@ -377,8 +379,55 @@ function individualLimitBalance(
     used,
     remaining,
     limit: cap,
-    tone: toneFromUsedPct(usedPctOf(used, cap)),
+    tone: control?.reached ? "danger" : toneFromUsedPct(usedPctOf(used, cap)),
   };
+}
+
+function spendingAllowance(
+  control: z.infer<typeof spendControlSchema> | null | undefined,
+): UsageWindow[] {
+  const allowance = control?.individual_limit;
+  if (!allowance) return [];
+  const usedPct =
+    allowance.used_percent ??
+    (allowance.remaining_percent == null ? null : 100 - allowance.remaining_percent);
+  const tone = control.reached ? "danger" : toneFromUsedPct(usedPct);
+  const windows: UsageWindow[] =
+    usedPct == null
+      ? []
+      : [
+          {
+            id: "individual_limit",
+            label: "Individual spend limit",
+            summary: true,
+            usedPct,
+            remainingPct: allowance.remaining_percent ?? Math.max(0, 100 - usedPct),
+            resetsAt:
+              allowance.reset_at == null ? null : new Date(allowance.reset_at * 1000).toISOString(),
+            tone,
+          },
+        ];
+  return windows;
+}
+
+function usageBalances(usage: z.infer<typeof responseSchema>): UsageBalance[] {
+  const balance = usage.credits?.balance;
+  const spendBalance = individualLimitBalance(usage.spend_control);
+  return [
+    ...(balance == null
+      ? []
+      : [
+          {
+            id: "credits",
+            label: "Credits",
+            shortLabel: "cr",
+            remaining: balance,
+            unit: "credits" as const,
+            tone: balanceToneFromRemaining(balance),
+          },
+        ]),
+    ...(spendBalance ? [spendBalance] : []),
+  ];
 }
 
 export async function fetchUsage(
@@ -418,6 +467,7 @@ export async function fetchUsage(
 }
 
 function reportFromUsage(usage: z.infer<typeof responseSchema>): UsageReport {
+  const spending = spendingAllowance(usage.spend_control);
   const windows = [
     ...usageWindows({ rateLimit: usage.rate_limit, summary: true }),
     ...(usage.additional_rate_limits ?? []).flatMap((limit) => {
@@ -431,54 +481,27 @@ function reportFromUsage(usage: z.infer<typeof responseSchema>): UsageReport {
         },
       });
     }),
-    ...(usage.spend_control?.individual_limit
-      ? (() => {
-          const limit = usage.spend_control.individual_limit;
-          const usedPct =
-            limit.used_percent ??
-            (limit.remaining_percent != null ? 100 - limit.remaining_percent : undefined);
-          if (usedPct === undefined) return [];
-          return [
-            {
-              id: "individual_limit",
-              label: "Individual spend limit",
-              summary: true,
-              usedPct,
-              remainingPct: limit.remaining_percent ?? Math.max(0, 100 - usedPct),
-              resetsAt:
-                limit.reset_at != null ? new Date(limit.reset_at * 1000).toISOString() : null,
-              tone: toneFromUsedPct(usedPct),
-            },
-          ];
-        })()
-      : []),
     ...usageWindows({
       rateLimit: usage.code_review_rate_limit,
       scope: { id: "code_review", label: "Code review" },
     }),
+    ...spending,
   ];
-  const balance = usage.credits?.balance;
-  const spendBalance = individualLimitBalance(usage.spend_control?.individual_limit);
   return {
     status: "available",
-    planLabel: usage.plan_type,
+    planLabel: usage.plan_type === "ent26" ? "Enterprise" : usage.plan_type,
     windows,
-    balances: [
-      ...(balance == null
-        ? []
-        : [
-            {
-              id: "credits",
-              label: "Credits",
-              shortLabel: "cr",
-              remaining: balance,
-              unit: "credits" as const,
-              tone: balanceToneFromRemaining(balance),
-            },
-          ]),
-      ...(spendBalance ? [spendBalance] : []),
-    ],
-    details: [],
+    balances: usageBalances(usage),
+    details: usage.spend_control?.reached
+      ? [
+          {
+            id: "spending_limit_reached",
+            label: "Spending allowance",
+            value: "Limit reached",
+            tone: "danger",
+          },
+        ]
+      : [],
   };
 }
 

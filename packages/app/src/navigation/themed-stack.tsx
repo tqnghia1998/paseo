@@ -1,3 +1,4 @@
+import { EmbeddedNavigationBoundary } from "@/patches/vibing/navigation-boundary";
 import { Stack } from "expo-router";
 import {
   isValidElement,
@@ -55,7 +56,11 @@ export function renderThemedStackScreenLayout({
     );
   // Pin the settled native center-row width inside each leaf `<Screen>` because
   // `react-native-screens` sizes `<Screen>` from native `frameSize` rather than its parent View.
-  return <CenterSlot>{body}</CenterSlot>;
+  return (
+    <EmbeddedNavigationBoundary>
+      <CenterSlot>{body}</CenterSlot>
+    </EmbeddedNavigationBoundary>
+  );
 }
 
 function ThemedStackBase({

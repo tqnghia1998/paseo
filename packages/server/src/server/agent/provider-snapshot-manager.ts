@@ -191,10 +191,10 @@ export interface ProviderBackgroundRefreshOptions {
 }
 
 /**
- * Why a catalogue is probed although it may hold a result. A background refresh joins discovery
- * in flight and publishes only a changed catalogue; a failure keeps a ready one.
+ * Why a catalogue is probed although it may hold a result. Live and background refreshes
+ * keep a ready catalogue on failure. Live refresh also requests updated credentials.
  */
-type RefreshReason = "manual" | "background";
+type RefreshReason = "manual" | "live" | "background";
 
 interface ProviderSnapshotRefreshOptions {
   cwd: string;
@@ -264,12 +264,14 @@ export interface AgentManagerProviderState {
   retiredProviders?: readonly AgentProvider[];
 }
 
-/** A manual refresh forces the provider and publishes failures; a background one never weakens it. */
+/** Keep explicitly requested refreshes ahead of scheduled discovery. */
 function strongerRefresh(
   first: RefreshReason | undefined,
   second: RefreshReason | undefined,
 ): RefreshReason | undefined {
-  return first === "manual" || second === "manual" ? "manual" : (first ?? second);
+  if (first === "manual" || second === "manual") return "manual";
+  if (first === "live" || second === "live") return "live";
+  return first ?? second;
 }
 
 interface ProviderLoadOptions {
@@ -508,10 +510,19 @@ export class ProviderSnapshotManager {
     await this.refreshAllTargets(providers ?? this.getProviderIds(), "manual");
   }
 
+  /** Refresh the catalog without asking providers to replace an active server. */
+  async refreshLiveSettingsSnapshot(): Promise<void> {
+    const providers = this.getProviderIds();
+    // The disk cache also covers workspace targets not opened in this daemon run.
+    for (const provider of providers) this.catalogCache?.deleteProvider(provider);
+    await this.refreshAllTargets(providers, "live");
+  }
+
   private async refreshAllTargets(
     providers: AgentProvider[],
     reason: RefreshReason,
   ): Promise<void> {
+    if (providers.length === 0) return;
     const target = createGlobalSnapshotTarget();
     const homeCwd = target.snapshotCwd;
     this.getOrCreateTarget(homeCwd);
@@ -1723,6 +1734,7 @@ export class ProviderSnapshotManager {
     if (this.destroyed || !this.generation.definitions[options.provider]) return Promise.resolve();
     const { bindings } = this.getOrCreateTarget(options.snapshotCwd);
     const previous = bindings.get(options.provider);
+    if (previous?.refresh === "live" && options.refresh !== "manual") return previous.promise;
     const binding: CatalogBinding = {
       key: previous?.key,
       failure: previous?.failure,
@@ -1759,10 +1771,10 @@ export class ProviderSnapshotManager {
     const currentBinding = () => this.targets.get(snapshotCwd)?.bindings.get(provider);
     const client = this.ensureClient(provider, definition);
     // Only a requested refresh asks the provider to bypass its own caches or rotate servers.
-    const catalogOptions = createFetchCatalogOptions(options.catalogScope, refresh === "manual");
+    const lookupOptions = createFetchCatalogOptions(options);
     let key: string;
     try {
-      key = await this.resolveCatalogKey(client, catalogOptions, snapshotCwd);
+      key = await this.resolveCatalogKey(client, lookupOptions, snapshotCwd);
     } catch (error) {
       if (currentBinding() !== binding) return currentBinding()?.promise;
       binding.refresh = undefined;
@@ -1784,19 +1796,19 @@ export class ProviderSnapshotManager {
     binding.failure = undefined;
     const catalog = this.getOrCreateCatalog(key, provider);
     this.publishTargets([snapshotCwd]);
-    if (refresh !== "manual" && catalog.load) return catalog.load;
+    if (refresh !== "manual" && refresh !== "live" && catalog.load) return catalog.load;
     const retryError = options.retryError && catalog.result?.entry.status === "error";
     let effectiveRefresh = strongerRefresh(refresh, catalog.stale);
-    if (!refresh && catalog.result && !catalog.stale && !retryError) {
+    if (!effectiveRefresh && catalog.result && !retryError) {
       if (!client.getCatalogBinaryFingerprint) return;
-      const outdated = await this.isOutdated(catalog, client, catalogOptions);
+      const outdated = await this.isOutdated(catalog, client, lookupOptions);
       // Another read may have superseded this one or started the refresh meanwhile.
       if (currentBinding() !== binding) return currentBinding()?.promise;
       if (catalog.load) return catalog.load;
       if (!outdated) return;
       effectiveRefresh = "background";
     }
-    const background = effectiveRefresh === "background";
+    const catalogOptions = createFetchCatalogOptions(options, effectiveRefresh);
     catalog.stale = undefined;
 
     const current = catalog;
@@ -1827,7 +1839,7 @@ export class ProviderSnapshotManager {
                 catalogOptions.scope === "global" ||
                 boundTargets.includes(resolveProviderSnapshotTarget().snapshotCwd);
               const outcome = decidePublication({
-                background,
+                refresh: effectiveRefresh,
                 previous: current.result,
                 next: result,
                 incomplete,
@@ -1844,7 +1856,7 @@ export class ProviderSnapshotManager {
                       incomplete,
                       error: entry.error,
                     },
-                    "Background provider refresh failed; keeping the last catalogue",
+                    "Provider refresh failed; keeping the last catalogue",
                   );
                 }
                 if (
@@ -2325,17 +2337,17 @@ function canonicalizeForCacheKey(value: unknown): unknown {
 }
 
 /**
- * What a current probe does to the catalogue. A requested refresh always publishes; a background
- * one discards a result worse than the ready catalogue and leaves equal rows alone.
+ * A manual refresh always publishes. Background and live refreshes discard a result
+ * worse than the ready catalogue and leave equal rows alone.
  */
 function decidePublication(input: {
-  background: boolean;
+  refresh: RefreshReason | undefined;
   previous: ProviderSnapshotRecord | undefined;
   next: ProviderSnapshotRecord;
   incomplete: boolean;
 }): PublishOutcome {
-  const { background, previous, next, incomplete } = input;
-  if (!background || !previous) return "published";
+  const { refresh, previous, next, incomplete } = input;
+  if ((refresh !== "background" && refresh !== "live") || !previous) return "published";
   const worse = previous.entry.status === "ready" && (next.entry.status !== "ready" || incomplete);
   if (worse) return "discarded";
   return previous.contentHash === next.contentHash ? "unchanged" : "published";
@@ -2362,12 +2374,16 @@ async function readBinaryFingerprint(
 }
 
 function createFetchCatalogOptions(
-  scope: ProviderCatalogScope,
-  force: boolean,
+  { catalogScope, refresh }: ProviderLoadOptions,
+  effectiveRefresh?: RefreshReason,
 ): FetchCatalogOptions {
-  return scope.scope === "global"
-    ? { scope: "global", force }
-    : { scope: "workspace", cwd: scope.cwd, force };
+  const options = {
+    force: refresh === "manual",
+    ...(effectiveRefresh === "live" ? { refreshCredentials: true } : {}),
+  };
+  return catalogScope.scope === "global"
+    ? { ...options, scope: "global" }
+    : { ...options, scope: "workspace", cwd: catalogScope.cwd };
 }
 
 export function isGlobalProviderSnapshotKey(cwd: string): boolean {

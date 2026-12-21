@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 import type { PluginExecutionDecision } from "./storage";
 import {
   PluginExecutionApprovals,
@@ -14,7 +15,9 @@ export type {
 };
 export { PluginExecutionApprovals };
 
-export const pluginExecutionApprovals = new PluginExecutionApprovals(AsyncStorage);
+export const pluginExecutionApprovals = new PluginExecutionApprovals(AsyncStorage, {
+  alwaysAllow: isEmbeddedFocusMode,
+});
 
 export function usePluginExecutionApprovalQueue(): PluginExecutionApprovalQueueState {
   return useSyncExternalStore(

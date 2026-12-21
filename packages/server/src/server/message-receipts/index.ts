@@ -113,6 +113,11 @@ export class MessageReceipts {
     );
   }
 
+  async hasCompleted(input: { agentId: string; messageId: string }): Promise<boolean> {
+    await this.lifecycle.ready();
+    return this.table.get(receiptKey(input))?.state === "completed";
+  }
+
   /** One operation per message at a time. */
   private exclusive(key: string, action: () => Promise<void>): Promise<void> {
     const previous = this.pending.get(key);

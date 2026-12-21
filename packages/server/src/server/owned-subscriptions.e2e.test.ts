@@ -1389,6 +1389,58 @@ test("dictation failure belongs only to its requesting source and releases speec
   }
 });
 
+test("a late server info subscriber receives the latest speech readiness on its own socket", async () => {
+  const daemon = await createTestPaseoDaemon({ mcpEnabled: false });
+  const peers: SubscriptionPeer[] = [];
+  const serverInfoFrames = (peer: SubscriptionPeer) =>
+    peer.frames.flatMap((frame) =>
+      frame.type === "session" &&
+      frame.message.type === "status" &&
+      frame.message.payload.status === "server_info"
+        ? [frame.message.payload]
+        : [],
+    );
+  try {
+    const observer = await SubscriptionPeer.connect(daemon.port, "speech-settings-observer");
+    const late = await SubscriptionPeer.connect(daemon.port, "late-speech-observer");
+    const idle = await SubscriptionPeer.connect(daemon.port, "late-speech-observer");
+    peers.push(observer, late, idle);
+    await observer.request({
+      type: "session.events.set_subscription.request",
+      requestId: "subscribe-before-configuration",
+      events: ["status.server_info"],
+    });
+    observer.frames.length = 0;
+    await observer.request({
+      type: "set_daemon_config_request",
+      requestId: "configure-dictation",
+      config: {
+        features: {
+          dictation: { enabled: true, stt: { provider: "openai", apiKey: "test-key" } },
+          voiceMode: { enabled: false },
+        },
+      },
+    });
+    await expect
+      .poll(() => serverInfoFrames(observer).at(-1)?.capabilities?.voice?.dictation?.reason)
+      .toBe("");
+    expect(serverInfoFrames(late)).toEqual([]);
+
+    await late.request({
+      type: "session.events.set_subscription.request",
+      requestId: "subscribe-after-configuration",
+      events: ["status.server_info"],
+    });
+    await expect
+      .poll(() => serverInfoFrames(late).at(-1)?.capabilities?.voice?.dictation)
+      .toEqual({ enabled: true, reason: "" });
+    expect(serverInfoFrames(idle)).toEqual([]);
+  } finally {
+    for (const peer of peers) peer.close();
+    await daemon.close();
+  }
+});
+
 test("a tool-only turn uses the generic finish notification", async () => {
   const daemon = await createTestPaseoDaemon({ mcpEnabled: false });
   const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });

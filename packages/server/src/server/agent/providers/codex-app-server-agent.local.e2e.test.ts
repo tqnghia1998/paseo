@@ -183,6 +183,8 @@ async function startMockResponsesServer(sequence: string[]): Promise<{
   };
 }
 
+const NATIVE_CODEX_INSTRUCTIONS = "Follow the team review conventions.";
+
 function writeMockCodexConfig(
   codexHome: string,
   serverUrl: string,
@@ -192,6 +194,7 @@ function writeMockCodexConfig(
     path.join(codexHome, "config.toml"),
     `
 model = "mock-model"
+developer_instructions = "${NATIVE_CODEX_INSTRUCTIONS}"
 approval_policy = "on-request"
 sandbox_mode = "read-only"
 
@@ -477,9 +480,13 @@ describe("Codex app-server provider (local e2e)", () => {
     30_000,
   );
 
-  test.runIf(isCodexInstalled())(
-    "surfaces request_user_input from the app-server as question permissions and timeline tool calls",
-    async () => {
+  test.runIf(isCodexInstalled()).each([
+    { modeId: "full-access", planMode: false },
+    { modeId: "auto", planMode: false },
+    { modeId: "auto", planMode: true },
+  ])(
+    "surfaces request_user_input as an unanswered question in $modeId with plan=$planMode",
+    async ({ modeId, planMode }) => {
       const cwd = mkdtempSync(path.join(os.tmpdir(), "codex-app-server-question-cwd-"));
       const codexHome = mkdtempSync(path.join(os.tmpdir(), "codex-app-server-question-home-"));
       const mockServer = await startMockResponsesServer([
@@ -495,7 +502,7 @@ describe("Codex app-server provider (local e2e)", () => {
           {
             provider: "codex",
             cwd,
-            modeId: "auto",
+            modeId,
             model: "mock-model",
             thinkingOptionId: "medium",
           },
@@ -507,7 +514,7 @@ describe("Codex app-server provider (local e2e)", () => {
         );
 
         try {
-          await session.applyOptions!({ plan_mode: true });
+          await session.applyOptions!({ plan_mode: planMode });
 
           const events: AgentStreamEvent[] = [];
           session.subscribe((event) => {
@@ -566,6 +573,17 @@ describe("Codex app-server provider (local e2e)", () => {
             ],
           });
 
+          expect(session.getPendingPermissions()).toEqual([permissionEvent.request]);
+          expect(mockServer.requestBodies).toHaveLength(1);
+          expect(mockServer.requestBodies[0]).toContain(
+            "Use request_user_input for user questions",
+          );
+          expect(mockServer.requestBodies[0]).toContain("Do not use request_user_input_async");
+          expect(mockServer.requestBodies[0]).toContain(NATIVE_CODEX_INSTRUCTIONS);
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          expect(mockServer.requestBodies).toHaveLength(1);
+          expect(events.some((event) => event.type === "turn_completed")).toBe(false);
+
           const runningQuestionCall = events.find(
             (event) =>
               event.type === "timeline" &&
@@ -580,7 +598,7 @@ describe("Codex app-server provider (local e2e)", () => {
             behavior: "allow",
             updatedInput: {
               answers: {
-                Confirm: "Yes (Recommended)",
+                Confirm: "No",
               },
             },
           });
@@ -606,16 +624,19 @@ describe("Codex app-server provider (local e2e)", () => {
           }
           expect(completedQuestionCall.item.metadata).toMatchObject({
             answers: {
-              confirm_path: ["Yes (Recommended)"],
+              confirm_path: ["No"],
             },
           });
-          expect(
-            mockServer.requestBodies.some(
-              (body) =>
-                body.includes('"type":"function_call_output"') &&
-                body.includes('"call_id":"call1"'),
-            ),
-          ).toBe(true);
+          expect(mockServer.requestBodies).toHaveLength(2);
+          const followUp = JSON.parse(mockServer.requestBodies[1]) as {
+            input: Array<{ type: string; call_id?: string; output?: string }>;
+          };
+          const answerOutput = followUp.input.find(
+            (item) => item.type === "function_call_output" && item.call_id === "call1",
+          )?.output;
+          expect(JSON.parse(answerOutput ?? "null")).toEqual({
+            answers: { confirm_path: { answers: ["No"] } },
+          });
 
           const finalAssistantMessage = [...events]
             .toReversed()

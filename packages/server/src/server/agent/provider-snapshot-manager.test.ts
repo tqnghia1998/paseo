@@ -1,4 +1,5 @@
 import pino from "pino";
+import { BUILTIN_PROVIDER_IDS } from "@getpaseo/protocol/provider-manifest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -170,6 +171,95 @@ async function runTestCatalogActivities(
 }
 
 describe("ProviderSnapshotManager public surface", () => {
+  test("live refresh rediscovers every harness and requests fresh credentials without forcing restarts", async () => {
+    const [cwd] = createWorkspaceDirectories(1, "live-refresh");
+    let model = "old";
+    const builtins = ["codex", "opencode", "pi", "claude"];
+    const extraClients: Record<string, AgentClient> = {};
+    for (const provider of builtins) {
+      const fetchCatalog = vi.fn(async (_options: FetchCatalogOptions) => ({
+        models: [{ provider, id: model, label: model }],
+        modes: [],
+      }));
+      extraClients[provider] = createExtraClient(provider, {
+        isAvailable: async () => true,
+        fetchCatalog,
+      });
+    }
+    const catalogRequests: Array<{ cwd?: string; refreshCredentials?: boolean }> = [];
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      providerOverrides: Object.fromEntries(
+        BUILTIN_PROVIDER_IDS.filter((id) => !builtins.includes(id)).map((id) => [
+          id,
+          { enabled: false },
+        ]),
+      ),
+      extraClients,
+    });
+    manager.replacePluginProviders([
+      {
+        id: "third-party-harness",
+        label: "Third Party Harness",
+        async connect() {
+          let listener: ((event: ProviderEvent) => void) | undefined;
+          return {
+            version: 1,
+            capabilities: [],
+            async send(input) {
+              if (input.type !== "catalog") return;
+              catalogRequests.push({
+                cwd: input.cwd,
+                refreshCredentials: input.refreshCredentials,
+              });
+              listener?.({
+                type: "catalog",
+                requestId: input.requestId,
+                catalog: { models: [{ id: model, label: model }], modes: [] },
+              });
+            },
+            onEvent(next) {
+              listener = next;
+              return () => {
+                listener = undefined;
+              };
+            },
+            async close() {},
+          };
+        },
+      },
+    ]);
+    try {
+      const providers = [...builtins, "third-party-harness"];
+      await manager.warmUpSnapshotForCwd({ cwd, providers });
+      model = "new";
+      catalogRequests.length = 0;
+      for (const client of Object.values(extraClients)) vi.mocked(client.fetchCatalog).mockClear();
+
+      await manager.refreshLiveSettingsSnapshot();
+
+      const records = manager.getSnapshot(cwd).records;
+      for (const provider of providers) {
+        expect(
+          records.find(({ entry }) => entry.provider === provider)?.entry.models,
+        ).toMatchObject([{ id: "new" }]);
+      }
+      for (const client of Object.values(extraClients)) {
+        expect(client.fetchCatalog).toHaveBeenCalledWith(
+          { scope: "global", force: false, refreshCredentials: true },
+          expect.anything(),
+        );
+      }
+      expect(catalogRequests).toEqual([
+        { cwd: undefined, refreshCredentials: true },
+        { cwd, refreshCredentials: true },
+      ]);
+    } finally {
+      await manager.shutdown();
+      manager.destroy();
+    }
+  });
+
   test("publishes one model per provider identity and retains the first definition", async () => {
     const first = { provider: "codex", id: "shared", label: "First", isDefault: true };
     const manager = new ProviderSnapshotManager({

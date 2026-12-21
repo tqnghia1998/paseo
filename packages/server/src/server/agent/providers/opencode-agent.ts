@@ -1688,7 +1688,9 @@ export class OpenCodeAgentClient implements AgentClient {
     let acquisition: OpenCodeServerAcquisition | undefined;
     try {
       await runProviderRefreshActivity(context, "server.acquire", async () => {
-        acquisition = options.force
+        const freshServer =
+          options.force || (options.scope === "global" && options.refreshCredentials);
+        acquisition = freshServer
           ? await this.serverManager.acquireNew(context?.signal)
           : await this.serverManager.acquireCurrent(context?.signal);
       });
@@ -5766,11 +5768,8 @@ class OpenCodeAgentSession implements AgentSession {
         const directory =
           (eventSessionId ? this.childSessionCwds.get(eventSessionId) : undefined) ??
           this.config.cwd;
-        const autoApproved = await this.tryAutoApproveToolPermission(
-          translatedEvent.request,
-          directory,
-        );
-        if (autoApproved) {
+        const resolved = await this.tryResolvePermission(translatedEvent.request, directory);
+        if (resolved) {
           continue;
         }
         this.pendingPermissions.set(translatedEvent.request.id, translatedEvent.request);
@@ -5804,10 +5803,23 @@ class OpenCodeAgentSession implements AgentSession {
     return true;
   }
 
-  private async tryAutoApproveToolPermission(
+  private async tryResolvePermission(
     request: AgentPermissionRequest,
     directory: string,
   ): Promise<boolean> {
+    if (this.config.providerOptions?.restrictToConfiguredMcp === true) {
+      if (request.kind === "question") {
+        await this.client.question.reject({ requestID: request.id, directory });
+      } else {
+        await this.client.permission.reply({
+          requestID: request.id,
+          directory,
+          reply: "reject",
+          message: "Tools are unavailable in restricted planning sessions.",
+        });
+      }
+      return true;
+    }
     if (!this.autoAcceptEnabled || request.kind !== "tool") {
       return false;
     }

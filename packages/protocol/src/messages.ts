@@ -809,6 +809,7 @@ const ToolCallDetailPayloadSchema: z.ZodType<ToolCallDetail, unknown> = z.discri
       command: z.string(),
       cwd: z.string().optional(),
       output: z.string().optional(),
+      stdin: z.string().optional(),
       exitCode: z.number().nullable().optional(),
     }),
     z.object({
@@ -953,6 +954,14 @@ export const UserMessageAuthorSchema = z.object({
   avatarRevision: z.string().nullable().optional(),
 });
 
+export const TimelineChatHistoryAttachmentSchema = z.object({
+  type: z.literal("text"),
+  mimeType: z.literal("text/plain"),
+  contextKind: z.literal("chat_history"),
+  title: z.string().nullable().optional(),
+  text: z.string(),
+});
+
 // zod-aot 0.20.4 miscompiles this as a nested discriminated union by omitting
 // the inner tool_call branch from the generated outer dispatch.
 export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknown> = z.union([
@@ -963,6 +972,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     clientMessageId: z.string().optional(),
     images: z.array(UploadedImageSchema).optional(),
     author: UserMessageAuthorSchema.optional(),
+    attachments: z.array(TimelineChatHistoryAttachmentSchema).optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),
@@ -1165,6 +1175,7 @@ export const AgentSnapshotPayloadSchema = z.object({
    * cross-host subscriptions cannot cycle. Absent from older daemons.
    */
   localWaitingOn: z.number().int().nonnegative().optional(),
+  runningSubagentCount: z.number().int().nonnegative().optional(),
   activeTurn: AgentActiveTurnPayloadSchema.nullable().optional(),
   nextTurnPending: z.boolean().optional(),
   /**
@@ -1216,6 +1227,7 @@ export const AgentListItemPayloadSchema = z.object({
    * notification from. Absent from a daemon that predates it; clients then use `backgroundWork`.
    */
   waitingOn: z.number().int().nonnegative().optional(),
+  runningSubagentCount: z.number().int().nonnegative().optional(),
   cwd: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -1845,12 +1857,17 @@ export const SendAgentMessageRequestSchema = z.object({
   attachments: AgentAttachmentsSchema,
 });
 
+export const QUEUED_MESSAGE_NOT_DELIVERED = "Queued message did not reach the agent";
+
 export const WaitForFinishRequestSchema = z.object({
   type: z.literal("wait_for_finish_request"),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
   agentId: z.string(),
   timeoutMs: z.number().int().positive().optional(),
+  waitForActive: z.boolean().optional(),
+  waitThroughPermission: z.boolean().optional(),
+  queueMessageId: z.string().min(1).optional(),
 });
 
 export const DaemonTailscaleSetRequestSchema = z.object({
@@ -2402,6 +2419,7 @@ export const CancelAgentRequestMessageSchema = z.object({
   type: z.literal("cancel_agent_request"),
   agentId: z.string(),
   requestId: z.string().optional(),
+  preventAutoResume: z.boolean().optional(),
 });
 
 export const RestartServerRequestMessageSchema = z.object({
@@ -2693,6 +2711,15 @@ export const AgentDetachRequestMessageSchema = z.object({
 export const AgentDetachResponseMessageSchema = z.object({
   type: z.literal("agent.detach.response"),
   payload: AgentActionResponsePayloadSchema,
+});
+
+export const AgentSuggestTitleRequestMessageSchema = AgentDetachRequestMessageSchema.extend({
+  type: z.literal("agent.suggest_title.request"),
+});
+
+export const AgentSuggestTitleResponseMessageSchema = z.object({
+  type: z.literal("agent.suggest_title.response"),
+  payload: AgentActionResponsePayloadSchema.extend({ title: z.string().max(72).nullable() }),
 });
 
 export const AgentRewindModeSchema = z.enum(["conversation", "files", "both"]);
@@ -4417,6 +4444,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentFeatureRequestMessageSchema,
   AgentConfigApplyRequestMessageSchema,
   AgentDetachRequestMessageSchema,
+  AgentSuggestTitleRequestMessageSchema,
   AgentRewindRequestMessageSchema,
   AgentPermissionResponseMessageSchema,
   DiffSubscribeRequestSchema,
@@ -9028,6 +9056,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentFeatureResponseMessageSchema,
   AgentConfigApplyResponseMessageSchema,
   AgentDetachResponseMessageSchema,
+  AgentSuggestTitleResponseMessageSchema,
   AgentRewindResponseMessageSchema,
   UpdateAgentResponseMessageSchema,
   ProjectRenameResponseSchema,

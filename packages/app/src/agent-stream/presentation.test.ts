@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { runPluginClientBundle, type PluginClientRuntime } from "@/plugins/evaluate";
 import { transformTimelineItem, type TimelineItemTransform } from "@/plugins/timeline/model";
@@ -13,6 +14,7 @@ import {
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
+import { compilePlugin } from "../../../server/src/server/plugins/compiler";
 import { buildAgentStreamRenderModel } from "./model";
 import { createStreamPresentation } from "./presentation";
 import { createReadingAnchor } from "./reading-anchor";
@@ -60,8 +62,12 @@ function installProbe(
       return function() {};
     } };
   })`;
+  return installTestPlugin("probe-plugin", clientBundle);
+}
+
+function installTestPlugin(pluginId: string, clientBundle: string): InstalledPlugin {
   const evaluated = runPluginClientBundle(
-    { serverId: "test-host", pluginId: "probe-plugin" },
+    { serverId: "test-host", pluginId },
     clientBundle,
     runtime,
   );
@@ -161,6 +167,45 @@ describe("whole-message Markdown presentation", () => {
 });
 
 describe("stream presentation through installed plugins", () => {
+  it("hides GenUI repair prompts in live and saved chats while keeping the reply", async () => {
+    const entry = new URL("../../../../plugins/genui/index.client.ts", import.meta.url);
+    const { clientBundle } = await compilePlugin({ client: fileURLToPath(entry), server: null });
+    const plugin = installTestPlugin("genui", clientBundle!);
+    const timestamp = new Date("2026-12-17T00:00:00Z");
+    const repair = [
+      "[genui] Your last reply has ```ui blocks the user sees as errors:",
+      "Block 2:\n3:29 error: Chart series needs a list of numbers",
+      "Send the corrected blocks only, using components from the Inline UI reference. Do not explain the fix.",
+    ].join("\n\n");
+    const timeline: StreamItem[] = [
+      { kind: "user_message", id: "user", text: "[genui] Explain this error.", timestamp },
+      { kind: "user_message", id: "quote", text: `I saw this:\n\n${repair}`, timestamp },
+      { kind: "user_message", id: "repair", text: repair, timestamp },
+      { kind: "assistant_message", id: "reply", text: '```ui\nText("Fixed")\n```', timestamp },
+    ];
+
+    try {
+      const present = createStreamPresentation();
+      const transform = installedTransform(plugin);
+      for (const active of [true, false]) {
+        const rendered = present({
+          ...presentationOptions,
+          isTurnActive: active,
+          head: active ? timeline : [],
+          tail: active ? [] : timeline,
+          transform,
+        });
+        expect(rows(rendered)).toEqual([
+          timeline[0],
+          timeline[1],
+          expect.objectContaining({ kind: "plugin", pluginId: "genui", source: timeline[3] }),
+        ]);
+      }
+    } finally {
+      await plugin.cleanup();
+    }
+  });
+
   it("offers every source tool call to an installed transformer in Overview mode", () => {
     const calls = [toolCall("call-1", "bash"), toolCall("call-2", "read")];
     const rendered = createStreamPresentation()({
@@ -1191,4 +1236,85 @@ it("folds a completed turn whose plugin replaces every tool and reasoning row", 
     "plugin",
     "assistant_message",
   ]);
+});
+
+it("strips reply-followups footers before plugin transformers and while streaming when enabled", () => {
+  const present = createStreamPresentation();
+  const timestamp = new Date("2026-01-01T00:00:00.000Z");
+  const reply: StreamItem = {
+    kind: "assistant_message",
+    id: "reply-1",
+    text: "Done.\n\n**Possible next prompts**\n- Run the focused tests",
+    timestamp,
+  };
+  const live: StreamItem = {
+    kind: "assistant_message",
+    id: "reply-2",
+    text: "Working on it.\n\n**Possible next prompts**\n- Check",
+    timestamp,
+  };
+  const transform = installedTransform(installProbe("assistant_message"));
+
+  const withPluginOff = present({
+    ...presentationOptions,
+    transform: undefined,
+    stripReplyFollowups: false,
+    tail: [reply],
+    head: [live],
+  });
+  expect(withPluginOff.tail[0]).toMatchObject({
+    kind: "assistant_message",
+    text: reply.text,
+  });
+  expect(withPluginOff.head[0]).toMatchObject({
+    kind: "assistant_message",
+    text: live.text,
+  });
+
+  const withPluginOn = present({
+    ...presentationOptions,
+    transform: undefined,
+    stripReplyFollowups: true,
+    tail: [reply],
+    head: [live],
+  });
+  expect(withPluginOn.tail[0]).toMatchObject({ kind: "assistant_message", text: "Done." });
+  expect(withPluginOn.head[0]).toMatchObject({
+    kind: "assistant_message",
+    text: "Working on it.",
+  });
+
+  const transformed = present({
+    ...presentationOptions,
+    transform,
+    stripReplyFollowups: true,
+    tail: [reply],
+    head: [live],
+  });
+  expect(transformed.tail[0]).toMatchObject({
+    kind: "plugin",
+    itemKind: "probe",
+    data: { text: "Done.", phase: "complete" },
+  });
+  expect(transformed.head[0]).toMatchObject({
+    kind: "plugin",
+    itemKind: "probe",
+    data: { text: "Working on it.", phase: "streaming" },
+  });
+
+  const footerOnly: StreamItem = {
+    kind: "assistant_message",
+    id: "reply-empty",
+    text: "**Possible next prompts**\n- Run tests",
+    timestamp,
+  };
+  expect(
+    present({
+      ...presentationOptions,
+      transform: undefined,
+      stripReplyFollowups: true,
+      tail: [footerOnly],
+      head: [],
+    }).tail,
+  ).toEqual([]);
 });

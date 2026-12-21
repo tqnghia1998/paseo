@@ -128,6 +128,9 @@ import {
 } from "@/desktop/browser/automation/handler";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { mountHeartbeatSync } from "@/schedules/heartbeat-sync";
+import { enqueueComposerAgentMessage } from "@/composer/actions";
+import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
+import { migrateLegacyQueuedMessages } from "@/patches/vibing/queued-messages";
 import {
   applyFailedStartupSettings,
   discardFailedStartupSettings,
@@ -281,14 +284,6 @@ export function isHostRuntimeDirectoryLoading(snapshot: HostRuntimeSnapshot | nu
 
 function toErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function hashForLog(value: string): string {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0;
-  }
-  return `h_${Math.abs(hash).toString(16)}`;
 }
 
 /** A daemon identity that negotiated protected relay security. */
@@ -957,7 +952,6 @@ export class HostRuntimeController {
   private inactiveOnlineProbeBackoffStep = 0;
   private activeRttSamples: Array<{ at: number; rttMs: number }> = [];
   private clientIdPromise: Promise<string> | null = null;
-  private clientIdHash: string | null = null;
   private hostUpdateVersion = 0;
   private switchRequestVersion = 0;
   private probeRequestVersion = 0;
@@ -2279,10 +2273,7 @@ export class HostRuntimeController {
 
   private resolveClientId(): Promise<string> {
     if (!this.clientIdPromise) {
-      this.clientIdPromise = this.deps.getClientId().then((value) => {
-        this.clientIdHash = hashForLog(value);
-        return value;
-      });
+      this.clientIdPromise = this.deps.getClientId();
     }
     return this.clientIdPromise;
   }
@@ -3589,17 +3580,40 @@ export class HostRuntimeStore {
       this.agentArchiveReconciler.flushForServer(serverId);
     }
     if (didTransitionOnline) {
-      useSessionStore.getState().bumpHistorySyncGeneration(serverId);
-      for (const child of this.controllers.values()) void child.reconnectVia(serverId);
-      // Checkout git data is push-driven; pushes emitted while disconnected are gone for
-      // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
-      // queries refetch now and evicted ones on their next mount.
-      void invalidateCheckoutGitQueriesForServer(queryClient, serverId);
-      invalidateServerDataQueriesAfterReconnect({ queryClient, serverId });
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryBaseKey });
-      if (this.agentArchiveReconciler.hasPendingForServer(serverId)) {
-        void this.reconcilePendingArchivesAfterReconnect(serverId);
-      }
+      this.handleDirectoryOnline(serverId, snapshot.client);
+    }
+  }
+
+  private handleDirectoryOnline(serverId: string, client: HostRuntimeSnapshot["client"]): void {
+    useSessionStore.getState().bumpHistorySyncGeneration(serverId);
+    for (const child of this.controllers.values()) void child.reconnectVia(serverId);
+    // Checkout git data is push-driven; pushes emitted while disconnected are gone for
+    // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
+    // queries refetch now and evicted ones on their next mount.
+    void invalidateCheckoutGitQueriesForServer(queryClient, serverId);
+    invalidateServerDataQueriesAfterReconnect({ queryClient, serverId });
+    void queryClient.invalidateQueries({ queryKey: schedulesQueryBaseKey });
+    if (this.agentArchiveReconciler.hasPendingForServer(serverId)) {
+      void this.reconcilePendingArchivesAfterReconnect(serverId);
+    }
+    const features = client?.getLastServerInfoMessage()?.features;
+    if (client && features?.agentMessageQueue) {
+      void migrateLegacyQueuedMessages(
+        serverId,
+        (agentId, message) =>
+          enqueueComposerAgentMessage({
+            client,
+            agentId,
+            messageId: message.id,
+            text: message.text,
+            attachments: message.attachments,
+            attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+              supportsForgeAttachments: features.forgeSearch === true,
+            }),
+          }),
+        (error) =>
+          console.warn("[HostRuntime] Could not migrate a queued message", { serverId, error }),
+      );
     }
   }
 

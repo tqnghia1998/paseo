@@ -105,6 +105,7 @@ export interface WorkspaceFileComposerAttachment {
 
 export type UserComposerAttachment =
   | { kind: "image"; metadata: AttachmentMetadata }
+  | { kind: "text"; attachment: Extract<AgentAttachment, { type: "text" }> }
   | { kind: "file"; attachment: UploadedFileAttachment }
   | WorkspaceFileComposerAttachment
   | PluginResourceComposerAttachment
@@ -189,6 +190,7 @@ export interface AttachmentStore {
   find?(input: FindAttachmentInput): Promise<AttachmentMetadata | null>;
   encodeBase64(input: EncodeAttachmentInput): Promise<string>;
   readBytes(input: EncodeAttachmentInput): Promise<Uint8Array>;
+  has?(input: EncodeAttachmentInput): Promise<boolean>;
   resolvePreviewUrl(input: ResolvePreviewUrlInput): Promise<string>;
   releasePreviewUrl?(input: ReleasePreviewUrlInput): Promise<void>;
   delete(input: DeleteAttachmentInput): Promise<void>;

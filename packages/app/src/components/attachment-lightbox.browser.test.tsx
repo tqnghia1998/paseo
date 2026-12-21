@@ -1,7 +1,11 @@
-import React, { act, useCallback, useState } from "react";
+import React, { act, useCallback, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { persistAttachmentFromBlob } from "@/attachments/service";
+import {
+  deleteAttachments,
+  persistAttachmentFromBlob,
+  readAttachmentBytes,
+} from "@/attachments/service";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { i18n } from "@/i18n/i18next";
 import { WindowLayoutProvider } from "@/window-layout";
@@ -9,6 +13,8 @@ import { RetainedPanelActivity } from "@/components/retained-panel";
 import { RetainedChatContent as NativeChatContent } from "@/panels/retained-chat-content.native";
 import { RetainedChatContent as WebChatContent } from "@/panels/retained-chat-content.web";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { Pressable } from "react-native";
+import { AttachmentLeadView } from "./compact-attachments/lead";
 import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
 
 interface FrameSample {
@@ -117,6 +123,64 @@ async function expectOpeningPaintsOnlyTheFittedImage(source: ImageLightboxSource
 }
 
 describe("AttachmentLightbox opening in the browser", () => {
+  it("opens a rendered thumbnail after the stored copy is collected", async () => {
+    const metadata = await persistAttachmentFromBlob({
+      blob: await createPng(798, 160),
+      mimeType: "image/png",
+      fileName: "screenshot.png",
+    });
+
+    function ImageMessage({ showThumbnail }: { showThumbnail: boolean }) {
+      const [source, setSource] = useState<ImageLightboxSource | null>(null);
+      const open = useCallback(() => setSource({ type: "attachment", metadata }), []);
+      const close = useCallback(() => setSource(null), []);
+      const imageLead = useMemo(() => ({ type: "image" as const, metadata }), []);
+      return (
+        <>
+          {showThumbnail ? (
+            <Pressable testID="sent-image-thumbnail" onPress={open}>
+              <AttachmentLeadView lead={imageLead} size={24} radius={4} />
+            </Pressable>
+          ) : null}
+          <AttachmentLightbox source={source} onClose={close} />
+        </>
+      );
+    }
+
+    const renderMessage = (showThumbnail: boolean) =>
+      root.render(
+        <CoreRegistriesProvider>
+          <SafeAreaProvider>
+            <WindowLayoutProvider>
+              <ImageMessage showThumbnail={showThumbnail} />
+            </WindowLayoutProvider>
+          </SafeAreaProvider>
+        </CoreRegistriesProvider>,
+      );
+    await act(async () => renderMessage(true));
+    const thumbnail = container.querySelector<HTMLElement>('[data-testid="sent-image-thumbnail"]');
+    if (!thumbnail) throw new Error("Thumbnail did not render");
+    const thumbnailUrl = await vi.waitFor(() => {
+      const image = thumbnail.querySelector("img");
+      if (image?.naturalWidth !== 798) throw new Error("Thumbnail did not load");
+      return image.src;
+    });
+
+    // An independent workspace frame can collect the shared IndexedDB record while the
+    // current frame's thumbnail is still displaying its object URL.
+    await deleteAttachments([metadata]);
+    await expect(readAttachmentBytes(metadata)).rejects.toThrow("was not found in IndexedDB");
+
+    const samples = await recordOpening(() => thumbnail.click());
+    expect(samples.some((sample) => sample.error)).toBe(false);
+    expect(samples.at(-1)?.image?.width).toBeGreaterThan(0);
+
+    await act(async () => renderMessage(false));
+    expect((await fetch(thumbnailUrl)).ok).toBe(true);
+    await act(async () => root.render(null));
+    await vi.waitFor(() => expect(fetch(thumbnailUrl)).rejects.toThrow());
+  });
+
   it("paints the fitted attachment image as its first image frame", async () => {
     const metadata = await persistAttachmentFromBlob({
       blob: await createPng(2400, 1600),

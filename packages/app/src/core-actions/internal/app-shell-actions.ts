@@ -8,6 +8,7 @@ import {
   useSubscribeRouteLocation,
   type RouteLocation,
 } from "@/navigation/route-location";
+import { getEmbeddedWorkspace } from "@/patches/vibing/workspace-boundary";
 import { useSettingsCoversWorkspace } from "@/navigation/settings-presentation/covers-workspace";
 import {
   navigateToLastWorkspace,
@@ -95,6 +96,7 @@ export function useAppShellActions({
       back: () => router.back(),
     },
     selectedWorkspace: readSelectedWorkspace,
+    hasEmbeddedWorkspace: () => getEmbeddedWorkspace() !== null,
     navigateToWorkspace: (target) => {
       const location = getRouteLocation();
       const current = location.activeWorkspace;

@@ -1,4 +1,5 @@
 import { ActionScope } from "@/actions";
+import { scrimColor } from "@/styles/scrim";
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
@@ -97,7 +98,6 @@ const SCROLL_CONTENT_GROW = { flexGrow: 1 };
 // content rail and a 44pt touch frame does not grow the row.
 const HEADER_BUTTON_HANG = iconButtonChromeHang("large");
 const NATIVE_DIALOG_SNAP_POINTS = ["100%"];
-const DESKTOP_BACKDROP_COLOR = "rgba(0,0,0,0.55)";
 
 const styles = StyleSheet.create((theme) => ({
   nativeDialogSurface: {
@@ -885,6 +885,7 @@ function AdaptiveModalSheetPresentation({
   onSheetDismissed: () => void;
 }) {
   const { t } = useTranslation();
+  const { theme } = useUnistyles();
   const { dismissible, onClose, showCloseButton } = resolveDismissal({
     dismissible: requestedDismissible,
     onClose: requestedClose,
@@ -1058,7 +1059,7 @@ function AdaptiveModalSheetPresentation({
       closing={!visible}
       inert={dialog.inert}
       dim={dialog.dim}
-      backdropColor={DESKTOP_BACKDROP_COLOR}
+      backdropColor={scrimColor(theme.scrimStrength, 0.55)}
       style={desktopOverlayStyle}
       layerStyle={styles.desktopLayer}
       testID={testID}

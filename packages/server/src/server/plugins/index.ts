@@ -119,6 +119,7 @@ interface PluginServiceDependencies {
   authenticationOptions?: ConstructorParameters<
     typeof import("../authentication/index.js").AuthenticationService
   >[0];
+  paseoHome?: string;
   usageAgents?: AgentUsageLookup;
   tunnelManager?: TunnelManager;
   settingsDirectory?: string;
@@ -183,7 +184,7 @@ export class PluginService {
     this.logger = logger.child({ module: "plugin-service" });
     this.usageSources = new UsageSourceRegistry(
       Date.now,
-      300_000,
+      undefined,
       this.logger,
       dependencies.usageAgents,
       undefined,
@@ -194,6 +195,7 @@ export class PluginService {
       dependencies.runtime ??
       new PluginRuntime(logger, daemonVersion, {
         authenticationOptions: dependencies.authenticationOptions,
+        paseoHome: dependencies.paseoHome,
         settingsDirectory: dependencies.settingsDirectory,
         dataDirectory: dependencies.dataDirectory,
         isPluginRequired: (pluginId) => this.isEnabledRequired(pluginId),
@@ -888,6 +890,15 @@ export class PluginService {
           force: true,
         });
     });
+  }
+
+  /** Daemon-owned brokers call only built-ins; client RPCs use scoped invocation below. */
+  async invokeBuiltinRpc(pluginId: string, method: string, input: unknown): Promise<unknown> {
+    if (!this.builtinPluginIds.has(pluginId)) {
+      throw new Error(`Plugin is not built in: ${pluginId}`);
+    }
+    const { output } = await this.runtime.invokeWithPermissions(pluginId, method, input);
+    return output;
   }
 
   invokePluginRpc(
