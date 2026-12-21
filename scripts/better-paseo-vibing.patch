@@ -1,5 +1,5 @@
 diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
-index 9af9f1f749ac08a9f9609bbdf7114f69cef88087..a2ffc0fd1a1b43ff8e61a30e6f59c5dd6302b8fa 100644
+index 1d8704b3..dc187d64 100644
 --- a/client/components/markdown/render/local-link.tsx
 +++ b/client/components/markdown/render/local-link.tsx
 @@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
@@ -20,7 +20,7 @@ index 9af9f1f749ac08a9f9609bbdf7114f69cef88087..a2ffc0fd1a1b43ff8e61a30e6f59c5dd
              .then((result) => {
                if (result.errorKind === "missing") return copyLabel();
 diff --git a/client/components/markdown/render/local-path.ts b/client/components/markdown/render/local-path.ts
-index 1dc96767e89bbcc0f1b43ffeb2831771443e5a17..b02709a93a29d61cc5f90fd096c1e73d3e2a280a 100644
+index 6655110a..bf5df7b5 100644
 --- a/client/components/markdown/render/local-path.ts
 +++ b/client/components/markdown/render/local-path.ts
 @@ -3,8 +3,11 @@ import { isNetworkOrDevicePath } from "../../../../shared/network-path";
@@ -28,7 +28,7 @@ index 1dc96767e89bbcc0f1b43ffeb2831771443e5a17..b02709a93a29d61cc5f90fd096c1e73d
  import { isImagePath } from "../../../image-file";
  import { normalizePath } from "../../../paths/format-path";
 +import { fileLocation } from "../../../paths/file-location";
- import { lexBlock } from "../lex";
+ import { lexBlock, type DirectiveMode } from "../lex";
  
 +export { fileLocation };
 +
@@ -55,7 +55,7 @@ index 1dc96767e89bbcc0f1b43ffeb2831771443e5a17..b02709a93a29d61cc5f90fd096c1e73d
   * The filesystem path a link points at, or null for a web or mail address.
   *
 diff --git a/client/components/use-link-card.ts b/client/components/use-link-card.ts
-index 0e4cd2cedbe0058bd7b9fcccacdcb37dd947c1a7..bfaa0c40560576bfc3af3cb2862a46d4ca560084 100644
+index 0e4cd2ce..bfaa0c40 100644
 --- a/client/components/use-link-card.ts
 +++ b/client/components/use-link-card.ts
 @@ -7,6 +7,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
@@ -94,7 +94,7 @@ index 0e4cd2cedbe0058bd7b9fcccacdcb37dd947c1a7..bfaa0c40560576bfc3af3cb2862a46d4
    // own: a settings change never releases the pane, so an open card stays.
    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per pane; the effect below keeps it current
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index ff642d317c557841b173d0f5297801ecdd9ac1b1..a7e5dedb8582224b3f7d80ad11985c5ad201f11f 100644
+index 19cc88ab..1522c2ea 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
 @@ -5,7 +5,7 @@ import * as pluginClient from "@getpaseo/plugin/client";
@@ -104,9 +104,9 @@ index ff642d317c557841b173d0f5297801ecdd9ac1b1..a7e5dedb8582224b3f7d80ad11985c5a
 -import { copyOpenerFallback, fileOpenError } from "../i18n/file-open-error";
 +import { copyOpenerFallback, fileOpenError, tryOpenInEmbeddedHost } from "../i18n/file-open-error";
  import { BlockPlacementContext, DetailsShellContext, type BlockEntry, type Detent, type DetailsShellValue, type DetailsZoom } from "./contracts";
+ import { SIDEBAR_SURFACE_SELECTOR, type StageRect } from "./layout-model";
  import { FloatingPanel } from "./shell/floating-panel";
- import { BottomDrawer } from "./shell/bottom-drawer";
-@@ -423,6 +423,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -521,6 +521,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    // Only pass an explicit workspace directory (never fall back to a bare cwd root,
    // which could be a multi-repo parent folder like ~/workspace).
    const searchWorkspaceDirectory = paths.workspace?.directory;
@@ -114,7 +114,7 @@ index ff642d317c557841b173d0f5297801ecdd9ac1b1..a7e5dedb8582224b3f7d80ad11985c5a
    const canDocumentPdf = hostDocumentFrame() !== null && Platform.OS === "web";
    // Only route workspace PDFs into `paseo/file` when the host supports DocumentFrame + useFileUrl
    // (or our PDF file panel actually registered) and we're not on Android (where native DocumentFrame rejects PDFs).
-@@ -433,11 +434,13 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -531,11 +532,13 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    return (target, onMissing, onUnreadable, options) => {
      if (sidebar && /\.xcresult[\\/]?$/i.test(target)) {
        const path = resolveLocalLink(target.replace(/[\\/]$/, ""), cwd);
@@ -127,9 +127,9 @@ index ff642d317c557841b173d0f5297801ecdd9ac1b1..a7e5dedb8582224b3f7d80ad11985c5a
 +    if (tryOpenInEmbeddedHost(embeddedRoot, resolveLocalLink(target, cwd))) return true;
      const { path: targetPath, lines, pdf } = fileTarget;
      const absolutePath = home && targetPath.startsWith("~/") ? home + targetPath.slice(1) : targetPath;
-     if (sidebar) {
+     if (bridgeHost && bridgeAgent && !pdf && previewsAsText(absolutePath) && openTaskSidebarFile({
 diff --git a/client/details/markdown-file-panel.tsx b/client/details/markdown-file-panel.tsx
-index 8ab8536c920ebeb2279961993caa94d294110233..ab3ed4d980094537de842e65cabd2d3198c0f91b 100644
+index 3150443c..c71d4259 100644
 --- a/client/details/markdown-file-panel.tsx
 +++ b/client/details/markdown-file-panel.tsx
 @@ -1,5 +1,7 @@
@@ -161,7 +161,7 @@ index 8ab8536c920ebeb2279961993caa94d294110233..ab3ed4d980094537de842e65cabd2d31
    return <View style={{ flex: 1, minHeight: 0 }}>
      <View style={{ flexDirection: "row", justifyContent: "flex-end", borderBottomWidth: 1, borderColor: border }}>
 diff --git a/client/details/shell/details-shell.tsx b/client/details/shell/details-shell.tsx
-index e4bc6e1e47ffed1866dfe5fb88bfd6e3fda48402..68fce7de24c0677f86333cb729f39484c0897f4c 100644
+index e4bc6e1e..68fce7de 100644
 --- a/client/details/shell/details-shell.tsx
 +++ b/client/details/shell/details-shell.tsx
 @@ -135,12 +135,12 @@ function OpenShell({ agentId, tokens, entry, openId, detent, fullscreen, storeFo
@@ -181,7 +181,7 @@ index e4bc6e1e47ffed1866dfe5fb88bfd6e3fda48402..68fce7de24c0677f86333cb729f39484
    // A handover takes the panel over as the last holder left it: no entrance, the same scroll and wrap.
    const [quiet] = useState(() => takesOver(agentId, entry.id));
 diff --git a/client/highlight.ts b/client/highlight.ts
-index 4f1986ff5331fe6f4d02e87f9794ba4ee2b457f3..f58b317648818f4b1212005945e5913da7bebe96 100644
+index 4f1986ff..f58b3176 100644
 --- a/client/highlight.ts
 +++ b/client/highlight.ts
 @@ -196,33 +196,9 @@ function fetchLines(key: string, call: HighlightCall, request: HighlightRequest)
@@ -223,7 +223,7 @@ index 4f1986ff5331fe6f4d02e87f9794ba4ee2b457f3..f58b317648818f4b1212005945e5913d
 +  return EMPTY_RESPONSE;
  }
 diff --git a/client/i18n/file-open-error.ts b/client/i18n/file-open-error.ts
-index cedb81c0bf517127df6841e0a701fbb4f5468151..57b2f0e3230cde22df6e85f789fe6d5c445893b1 100644
+index cedb81c0..57b2f0e3 100644
 --- a/client/i18n/file-open-error.ts
 +++ b/client/i18n/file-open-error.ts
 @@ -1,4 +1,5 @@
@@ -287,7 +287,7 @@ index cedb81c0bf517127df6841e0a701fbb4f5468151..57b2f0e3230cde22df6e85f789fe6d5c
        if (result.errorKind === "missing" && onMissing) return onMissing();
        if (result.error && !copyOpenerFallback(result, cwd, path, toast)) toast.error(fileOpenError(result));
 diff --git a/client/live-renderers.tsx b/client/live-renderers.tsx
-index 6e7dac5550440c9f26631fa20c2f8d2247be6c5d..dc1ecfb726f15b0f37437c120460c546fbcc7eff 100644
+index 4462ebe2..570aafe4 100644
 --- a/client/live-renderers.tsx
 +++ b/client/live-renderers.tsx
 @@ -248,16 +248,16 @@ function LiveToolCallRendererBody(props: PluginTimelineItemProps<LiveToolCallPay
@@ -295,7 +295,7 @@ index 6e7dac5550440c9f26631fa20c2f8d2247be6c5d..dc1ecfb726f15b0f37437c120460c546
    // The daemon side owns the shell, so revealing a file is one RPC. Paths
    // arrive absolute (PathText resolves them); errors are shown in a toast.
 -  const pathCwdRef = useRef<string | undefined>(undefined);
-+  const pathsRef = useRef<ReturnType<typeof usePathContextValue> | null>(null);
++  const pathsRef = useRef<ReturnType<typeof useAgentPathContext> | null>(null);
    const handleRevealPath = useCallback(
      (path: string, onMissing?: () => void) => {
 -      revealWithSetting(revealPath, toast, pathCwdRef.current ?? "", path, onMissing);
@@ -304,7 +304,7 @@ index 6e7dac5550440c9f26631fa20c2f8d2247be6c5d..dc1ecfb726f15b0f37437c120460c546
      [revealPath, toast],
    );
    // Roots for relative paths (plan §3.9): workspace, project, agent cwd.
-   const pathContext = usePathContextValue(agentId, handleRevealPath);
+   const pathContext = useAgentPathContext(agentId, handleRevealPath);
 -  pathCwdRef.current = pathContext.cwd;
 +  pathsRef.current = pathContext;
  
@@ -325,14 +325,14 @@ index 6e7dac5550440c9f26631fa20c2f8d2247be6c5d..dc1ecfb726f15b0f37437c120460c546
    const probe = probeCard("assistant", textItemKey("assistant", item.data.text), false);
    const hostSlotKey = useRef(`assistant:${agentId}:${timestamp.getTime()}:${item.data.blockIndex ?? "block"}`).current;
    const wholeShown = useWholeReplyTranslationVisible(replyTranslationKey(agentId, timestamp.getTime()));
-@@ -732,6 +726,7 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
+@@ -733,6 +727,7 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
      return next;
-   }, [splitImagePaths, shown, codex]);
+   }, [splitImagePaths, shown, directives]);
    const replyPaths = useReplyPaths(imagePaths, timestamp.getTime());
 +  const onRevealPath = useReplyReveal(replyPaths);
    if (wholeShown) return null;
-   const codexDirectives = codex;
    return <View {...surfaceProps(itemRootFont(preferences.uiFont), pluginRoot)} {...probe.viewProps}
+     style={assistantBlockStyles.continuation}>
 @@ -750,6 +745,16 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
    </View>;
  }
@@ -352,7 +352,7 @@ index 6e7dac5550440c9f26631fa20c2f8d2247be6c5d..dc1ecfb726f15b0f37437c120460c546
    return useMemo(() => imageBatch.length ? { ...paths, imageBatch, imageReplyAt } : paths, [paths, imageBatch, imageReplyAt]);
 @@ -827,17 +832,7 @@ function LiveAssistantMessageRenderer({
      return next;
-   }, [splitImagePaths, imageSource, codexDirectives]);
+   }, [splitImagePaths, imageSource, directives]);
    const replyPaths = useReplyPaths(imagePaths, timestamp.getTime());
 -  // A path in the prose reveals like a path in a tool card: one daemon RPC,
 -  // relative to the agent's directory.
@@ -371,7 +371,7 @@ index 6e7dac5550440c9f26631fa20c2f8d2247be6c5d..dc1ecfb726f15b0f37437c120460c546
    const hostFooter = useHostDrawsTurnFooter();
 diff --git a/client/paths/file-location.ts b/client/paths/file-location.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..69631b616c355555d4f0c08810c809a1c812e365
+index 00000000..69631b61
 --- /dev/null
 +++ b/client/paths/file-location.ts
 @@ -0,0 +1,11 @@
@@ -387,7 +387,7 @@ index 0000000000000000000000000000000000000000..69631b616c355555d4f0c08810c809a1
 +  return { path, lines: { lineStart, lineEnd } };
 +}
 diff --git a/client/settings-page.tsx b/client/settings-page.tsx
-index 3bbf4419c9b21706f4c0a132456784d925441de8..12bf838df0f3b8848d386c028899bbe94e540208 100644
+index 3bbf4419..12bf838d 100644
 --- a/client/settings-page.tsx
 +++ b/client/settings-page.tsx
 @@ -1,23 +1,13 @@
@@ -763,7 +763,7 @@ index 3bbf4419c9b21706f4c0a132456784d925441de8..12bf838df0f3b8848d386c028899bbe9
            <View style={styles.optionsColumn}>
              {options}
 diff --git a/client/settings-screen.ts b/client/settings-screen.ts
-index 7a192ecc9c9a992225791404313ccea8c43af4db..e79fe9c35d34075e9780e68b00ada675c7d669bf 100644
+index 7a192ecc..e79fe9c3 100644
 --- a/client/settings-screen.ts
 +++ b/client/settings-screen.ts
 @@ -1,24 +1,17 @@
@@ -821,7 +821,7 @@ index 7a192ecc9c9a992225791404313ccea8c43af4db..e79fe9c35d34075e9780e68b00ada675
      remove();
    };
 diff --git a/client/tasks/board/board-screen.tsx b/client/tasks/board/board-screen.tsx
-index f539876d4166ca2d9bc0da39a30ff109414f823d..4561192edfe2b6d74290849ccac7010f296da68a 100644
+index f539876d..4561192e 100644
 --- a/client/tasks/board/board-screen.tsx
 +++ b/client/tasks/board/board-screen.tsx
 @@ -23,6 +23,12 @@ import { BoardProjectIcons } from "../cards/project-icon";
@@ -856,7 +856,7 @@ index f539876d4166ca2d9bc0da39a30ff109414f823d..4561192edfe2b6d74290849ccac7010f
      <TasksTypography theme={props.theme}>
        <View {...pluginRoot} style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }}>
 diff --git a/client/tasks/board/desktop-board.tsx b/client/tasks/board/desktop-board.tsx
-index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f877b7634f3 100644
+index da41c9aa..74dca415 100644
 --- a/client/tasks/board/desktop-board.tsx
 +++ b/client/tasks/board/desktop-board.tsx
 @@ -26,7 +26,7 @@ import { SWITCH_MS } from "../../ui/switch-track";
@@ -905,7 +905,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
  }) {
    const { screen, rootRef } = props;
    const [filtersOpen, setFiltersOpen] = useState(false);
-@@ -290,9 +297,13 @@ export function DesktopBoard(props: {
+@@ -292,9 +299,13 @@ export function DesktopBoard(props: {
    // The lanes read it from here: a new room once the sheet is in, out or at another height drew every lane again (50-95 ms on an Android foldable).
    const [laneRoom] = useState(createLaneRoom);
    useLayoutEffect(() => laneRoom.set(sheetRoom), [laneRoom, sheetRoom]);
@@ -920,7 +920,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
    const lanesWidth = Math.max(0, boardWidth - (inline ? panelWidth + SIDEBAR.gap : 0));
    const laneSizing = touch ? "stable" : "fit";
    const laneWidth = boardLaneLayout(boardWidth, laneOrder, collapsed, board.laneWidth, lanesWidth, laneSizing).laneWidth;
-@@ -342,9 +353,9 @@ export function DesktopBoard(props: {
+@@ -344,9 +355,9 @@ export function DesktopBoard(props: {
      if (selectedGone) dispatch({ type: "clear" });
    }, [selectedGone]);
  
@@ -933,7 +933,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
    latest.current = rendered;
    // What the keys act on: the lanes, focus ring and selection on screen (the
    // last commit). A deferred render may already hold the next lanes, where the
-@@ -370,8 +381,8 @@ export function DesktopBoard(props: {
+@@ -372,8 +383,8 @@ export function DesktopBoard(props: {
    // not the sidebar's (`boardLaneLayout`).
    const dragViewRef = useRef<(width: number) => string>(() => "");
    dragViewRef.current = (width: number) => {
@@ -944,7 +944,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
      const lanes = boardLaneLayout(boardWidth, archivedSwitch.drawn, collapsedState, board.laneWidth, viewport, laneSizing);
      return `${lanes.scroll}${lanesInView(laneOrder, collapsed, lanes.laneWidth, rowScrollX.current, viewport)}`;
    };
-@@ -391,8 +402,8 @@ export function DesktopBoard(props: {
+@@ -393,8 +404,8 @@ export function DesktopBoard(props: {
      floatingView.current = view;
      setFloatingDragWidth(width);
    }, []);
@@ -955,7 +955,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
    // The view the board last drew for the dragged width.
    const dragView = useRef<string | null>(null);
    // `drawn`: the column already took the width on the page. The board then
-@@ -410,25 +421,33 @@ export function DesktopBoard(props: {
+@@ -412,25 +423,33 @@ export function DesktopBoard(props: {
    }, []);
    const highlightedLane = board.highlighted ? findCard(lanes, board.highlighted.id, board.highlighted.host, board.highlighted.subagentParentId)?.lane ?? null : null;
  
@@ -1002,7 +1002,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
  
    // A stat in the sidebar: its lane opens if folded, scrolls into view if it
    // is not all in view (beside the inline sidebar, or out from under a
-@@ -490,7 +509,9 @@ export function DesktopBoard(props: {
+@@ -492,7 +511,9 @@ export function DesktopBoard(props: {
    };
  
    // A click, tap or keyboard preview puts a card in the sidebar.
@@ -1013,7 +1013,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
    const showCard = useCallback(
      (card: TaskCard, preview = false, parent?: string) => {
        if (!preview) setFocus(null);
-@@ -498,18 +519,36 @@ export function DesktopBoard(props: {
+@@ -500,18 +521,36 @@ export function DesktopBoard(props: {
        dispatch({ type: "click", id: card.id, host: hostKeyOf(card), parent, subagentParentId: subParent });
        const now = latest.current;
        if (!now.open) setShown("card");
@@ -1055,7 +1055,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
    const callbacks = useMemo<CardCallbacks>(() => ({ ...board.callbacks, onSelect: showCard }), [board.callbacks, showCard]);
  
    // A click or tap on the lanes that no card, button or list takes: the lanes'
-@@ -551,7 +590,7 @@ export function DesktopBoard(props: {
+@@ -553,7 +592,7 @@ export function DesktopBoard(props: {
      const active = document.activeElement as HTMLElement | null;
      if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
      if (active && active !== document.body && root && !root.contains(active)) return;
@@ -1064,7 +1064,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
      const now = onScreen.current;
      const domCard = focusedTaskCard(root);
      // The card in focus, on its host and subagent scope: once another task holds its id, the keys act on nothing.
-@@ -724,6 +763,7 @@ export function DesktopBoard(props: {
+@@ -726,6 +765,7 @@ export function DesktopBoard(props: {
        const root = rootRef.current as unknown as HTMLElement | null;
        if (root?.querySelector?.('[data-testid="task-card-menu"]')) return;
        const active = document.activeElement as HTMLElement | null;
@@ -1072,7 +1072,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
        const inBoard = !!active && !!root && root.contains(active);
        const disarmed = latest.current.board.stop.cancelAll();
        if (inBoard && latest.current.searchExpanded) {
-@@ -748,7 +788,6 @@ export function DesktopBoard(props: {
+@@ -750,7 +790,6 @@ export function DesktopBoard(props: {
    }, [board.visible, rootRef, showCard, keyTarget, navigate]);
  
    const breathing = useBreathing(!tasks.ready && board.visible);
@@ -1080,7 +1080,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
    // Native: after a switch that adds or hides cards in every lane (subtasks),
    // a lane out of the row's view shows its cards as they were for a moment,
    // so only the cards on screen mount in the switch's frame. A lane wanted in
-@@ -801,6 +840,7 @@ export function DesktopBoard(props: {
+@@ -803,6 +842,7 @@ export function DesktopBoard(props: {
        tabs={!inSheet || touch}
        sheetToggle={inSheet ? sheetToggle : undefined}
        onSheetClose={inSheet ? closeSheet : undefined}
@@ -1088,34 +1088,31 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
      />
    );
    const activeCardId = focus ? `task-card-${searchMessageKey(lanes[focus.lane].cards[focus.index]!)}` : undefined;
-@@ -941,7 +981,7 @@ export function DesktopBoard(props: {
+@@ -944,12 +984,12 @@ export function DesktopBoard(props: {
            {unfilteredEmpty ? <BoardEmpty board={board} theme={theme} /> : null}
          </View>
          {mode === "inline" && !floating ? (
--          <SidebarColumn open={inline} width={panelWidth} theme={theme} label={strings.sidebar.resize} fit={fitInline} onDrag={dragSidebar} onResize={(width) => setPreference((current) => ({ ...current, width }))}>
-+          <SidebarColumn open={inline} width={panelWidth} defaultWidth={defaultSidebarWidth} maxWidth={maxSidebarWidth} theme={theme} label={strings.sidebar.resize} fit={fitInline} onDrag={dragSidebar} onResize={(width) => setPreference((current) => (chatSelected ? { ...current, chatWidth: width } : { ...current, width }))}>
+-          <SidebarColumn open={inline} width={panelWidth} bottomInset={hostBottomInset} theme={theme} label={strings.sidebar.resize} fit={fitInline} onDrag={dragSidebar} onResize={(width) => setPreference((current) => ({ ...current, width }))}>
++          <SidebarColumn open={inline} width={panelWidth} defaultWidth={defaultSidebarWidth} maxWidth={maxSidebarWidth} bottomInset={hostBottomInset} theme={theme} label={strings.sidebar.resize} fit={fitInline} onDrag={dragSidebar} onResize={(width) => setPreference((current) => (chatSelected ? { ...current, chatWidth: width } : { ...current, width }))}>
              {sidebar}
            </SidebarColumn>
          ) : null}
-@@ -962,7 +1002,7 @@ export function DesktopBoard(props: {
-             {sidebar}
-           </BoardSheet>
-         ) : !touch ? (
+         {mode === "sheet" ? null : !touch ? (
 -          <SidebarColumn open={floating} floating width={panelWidth} theme={theme} label={strings.sidebar.resize} fit={fitFloating} onDrag={dragSidebar} onResize={(width) => setPreference((current) => ({ ...current, width }))}>
 +          <SidebarColumn open={floating} floating width={panelWidth} defaultWidth={defaultSidebarWidth} maxWidth={maxSidebarWidth} theme={theme} label={strings.sidebar.resize} fit={fitFloating} onDrag={dragSidebar} onResize={(width) => setPreference((current) => (chatSelected ? { ...current, chatWidth: width } : { ...current, width }))}>
              {sidebar}
            </SidebarColumn>
          ) : floating ? (
-@@ -1146,6 +1186,8 @@ function SidebarColumn(props: {
-   open: boolean;
+@@ -1153,6 +1193,8 @@ function SidebarColumn(props: {
    floating?: boolean;
    width: number;
+   bottomInset?: number;
 +  defaultWidth?: number;
 +  maxWidth?: number;
    theme: PluginTheme;
    label: string;
    fit(width: number): number;
-@@ -1231,7 +1273,7 @@ function SidebarColumn(props: {
+@@ -1238,7 +1280,7 @@ function SidebarColumn(props: {
      const at = Date.now();
      if (at - lastDown.current < 350) {
        lastDown.current = 0;
@@ -1124,7 +1121,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
        return;
      }
      lastDown.current = at;
-@@ -1254,7 +1296,7 @@ function SidebarColumn(props: {
+@@ -1261,7 +1303,7 @@ function SidebarColumn(props: {
      let frame = 0;
      let pointerY = event.nativeEvent.clientY;
      const move = (moved: PointerEvent) => {
@@ -1133,7 +1130,7 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
        if (moved.pageX !== x0) setResizing(handle, true);
        pointerY = moved.clientY;
        if (!frame) {
-@@ -1297,7 +1339,7 @@ function SidebarColumn(props: {
+@@ -1304,7 +1346,7 @@ function SidebarColumn(props: {
        accessible
        accessibilityRole="adjustable"
        accessibilityLabel={props.label}
@@ -1143,21 +1140,22 @@ index 0cd4822c414c56f7e96e30e339a0291324663e1c..ff199e6bc121e60d4345eb772e4c8f87
        onAccessibilityAction={(event) => {
          const action = event.nativeEvent.actionName;
 diff --git a/client/tasks/board/details-sidebar.tsx b/client/tasks/board/details-sidebar.tsx
-index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f1a871cc2 100644
+index c0266bee..0dea11cf 100644
 --- a/client/tasks/board/details-sidebar.tsx
 +++ b/client/tasks/board/details-sidebar.tsx
-@@ -17,9 +17,8 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
+@@ -17,10 +17,9 @@ import { liftStyle, scaleStyle, surfaceLift } from "../cards/surface-lift";
  import { usePressCue } from "../cards/action-pressable";
  import { hoverFill } from "../hover-fill";
  import { HoverControl } from "../hover-control";
--import { BrandMark, DETAIL_CARD, DetailActionBar, DetailCard, detailGutter, detailScrollProps, outsideIndicator, ProjectIcon, requestInSection, StatusIcon, TagMark, TaskDetailCards, taskTokens, tildePath, type DetailNotice, type TaskTokens } from "../cards";
+-import { BrandMark, DETAIL_CARD, DetailActionBar, DetailCard, detailGutter, detailScrollProps, outsideIndicator, ProjectIcon, requestInSection, RoundIcon, StatusIcon, TagMark, TaskDetailCards, taskTokens, tildePath, type DetailNotice, type TaskTokens } from "../cards";
 +import { BrandMark, DETAIL_CARD, DetailActionBar, DetailCard, detailCardFrame, detailGutter, detailScrollProps, outsideIndicator, ProjectIcon, requestInSection, RoundIcon, StatusIcon, TagMark, TaskDetailCards, taskTokens, tildePath, type DetailNotice, type TaskTokens } from "../cards";
+ import { TASK_TOOLBAR_METRICS } from "../toolbar-metrics";
  import { LANE_STATUS, searchMessageKey, taskKey, turnRunning, type LaneId, type TaskCard } from "../model";
 -
  import { activeStopChildren } from "../actions/stop-targets";
  import { SheetFoot, SheetScrollRoom } from "../sheet-motion";
  import { useFirstPrompt } from "../data/first-prompt";
-@@ -45,6 +44,17 @@ import { cardApi } from "../data/route-owner";
+@@ -46,6 +45,17 @@ import { cardApi } from "../data/route-owner";
  type GroupKind = (typeof FILTER_GROUP_ORDER)[number];
  const GROUP_KINDS: readonly GroupKind[] = FILTER_GROUP_ORDER;
  
@@ -1175,7 +1173,7 @@ index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f
  export interface DetailsSidebarProps {
    board: BoardController;
    theme: PluginTheme;
-@@ -63,6 +73,7 @@ export interface DetailsSidebarProps {
+@@ -64,6 +74,7 @@ export interface DetailsSidebarProps {
    tabs?: boolean;
    sheetToggle?: { full: boolean; label: string; onPress(): void };
    onSheetClose?(): void;
@@ -1183,9 +1181,9 @@ index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f
    testID?: string;
  }
  
-@@ -134,7 +145,9 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
-   const backCard = back ? board.cardOn(back.id, back.host ?? null, back.subagentParentId ?? null) : undefined;
-   const menuCard = menu ? board.cardOn(menu.id, menu.host, menu.subagentParentId) : undefined;
+@@ -147,7 +158,9 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+   const rawMenuCard = menu ? board.cardOn(menu.id, menu.host, menu.subagentParentId) : undefined;
+   const menuCard = rawMenuCard && (!menu?.updatedAt || rawMenuCard.timing.updatedAt === menu.updatedAt) ? rawMenuCard : undefined;
  
 -  const showStats = props.stats !== false;
 +  const BotChatSlot = props.sidebarBotChat;
@@ -1194,7 +1192,7 @@ index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f
    // The counts' summary and the groups read the same options: built once here, and only while one of them is shown.
    const optionsShown = showStats || card === undefined;
    const showEmpty = board.showEmptyGroups;
-@@ -148,6 +161,43 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+@@ -161,6 +174,43 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
    const columns = !tabs && props.scrollAll === true && card !== undefined && layout.wide;
    const short = !tabs && !columns && (props.scrollAll === true || layout.short);
    const tabletSheet = props.touch && props.scrollAll === true;
@@ -1238,7 +1236,7 @@ index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f
    const content = (
      <>
        {menu && menuCard ? <SidebarCardMenu board={board} card={menuCard} theme={theme} point={menu.point} onClose={() => setMenu(null)} /> : null}
-@@ -180,20 +230,6 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
+@@ -193,20 +243,6 @@ function DetailsSidebarView(props: DetailsSidebarProps) {
      </>
    );
    const sheetActions = !tabs && card && props.onSheetClose && !requestInSection(card, board.buttonsFor(card)) ? <SheetFoot><DetailActionBar {...detailActions(board, card)} theme={theme} sidebar onClose={props.onSheetClose} horizontalInset={Platform.OS === "web" ? DETAIL_CARD.padH : SHEET_EDGE - SHEET_SURFACE_INSET} /></SheetFoot> : null;
@@ -1259,22 +1257,7 @@ index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f
    const onLayout = (event: { nativeEvent: { layout: { width: number; height: number } } }) => {
      const height = Math.round(event.nativeEvent.layout.height);
      const short = height > 0 && height < SHORT_COLUMN;
-@@ -448,12 +484,12 @@ function StatsCard(props: { board: BoardController; options: ShownFilterOptions;
-       gap: 6,
-       ...(props.tabletSheet ? { ...SHEET_SECTION, borderBottomWidth: StyleSheet.hairlineWidth } : null),
-     }} testID="sidebar-stats">
--      <View style={{ paddingHorizontal: 4, flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-+      <View style={{ paddingHorizontal: 4, flexDirection: "row", alignItems: "center", gap: 8 }}>
-         <View style={{ flexShrink: 0 }}>
-           <RollingTotal board={board} style={{ fontSize: F.base, fontWeight: "600", color: tokens.foreground, fontVariant: ["tabular-nums"] }} />
-         </View>
-         {summary ? (
--          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: F.sm, color: tokens.foregroundMuted }}>
-+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: F.sm, color: tokens.foregroundMuted }}>
-             {summary}
-           </Text>
-         ) : null}
-@@ -608,7 +644,7 @@ function GroupCard(props: { board: BoardController; options: ShownFilterOptions;
+@@ -655,7 +691,7 @@ function GroupCard(props: { board: BoardController; options: ShownFilterOptions;
    }, []);
    // All four labels appear together, only after every current measurement fits.
    const showLabels = GROUP_KINDS.every((id) => labelFits[id]?.key === `${strings.groups[id]}|${scale}` && labelFits[id]?.fits);
@@ -1283,7 +1266,7 @@ index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f
    const [queries, setQueries] = useState<Record<GroupKind, string>>({ agent: "", project: "", workspace: "", label: "" });
    const [searchFocused, setSearchFocused] = useState(false);
    const query = queries[kind];
-@@ -869,6 +905,176 @@ function GroupRowView(props: { row: GroupRow; tokens: TaskTokens; touch: boolean
+@@ -916,6 +952,176 @@ function GroupRowView(props: { row: GroupRow; tokens: TaskTokens; touch: boolean
    );
  }
  
@@ -1461,7 +1444,7 @@ index f52b730d0adbeeb01c1252f9b14f4dc1fb5cc0b4..b85d81f2c6cf2974b36c1b316fd5762f
  export function sidebarCard(board: BoardController, id: string | null): TaskCard | undefined {
    return id ? board.cardById(id) : undefined;
 diff --git a/client/tasks/board/filter-bar.tsx b/client/tasks/board/filter-bar.tsx
-index 3f85a475a28cc473ac9a26b38215092f7bc8bd52..387290ee489f99dd46ecd7f2b7587e89233ca0e8 100644
+index 3f85a475..387290ee 100644
 --- a/client/tasks/board/filter-bar.tsx
 +++ b/client/tasks/board/filter-bar.tsx
 @@ -573,10 +573,10 @@ function DesktopFilterBarView(props: {
@@ -1533,10 +1516,10 @@ index 3f85a475a28cc473ac9a26b38215092f7bc8bd52..387290ee489f99dd46ecd7f2b7587e89
              />
            </MenuButton>
 diff --git a/client/tasks/board/filter-options.ts b/client/tasks/board/filter-options.ts
-index 99ed0fa395ce193c8d5605cb39964114a02b216d..ee6d3dc921b34ac4d5ec2c8dfc0ad05ff341bdba 100644
+index 6b769777..b24bf036 100644
 --- a/client/tasks/board/filter-options.ts
 +++ b/client/tasks/board/filter-options.ts
-@@ -293,19 +293,18 @@ export type ChipGroupKind = "workspace" | "label" | "agent" | "host";
+@@ -308,19 +308,18 @@ export type ChipGroupKind = "workspace" | "label" | "agent" | "host";
  export type FilterUnit = "agent" | "project" | "workspace" | "label" | "host";
  
  /**
@@ -1563,7 +1546,7 @@ index 99ed0fa395ce193c8d5605cb39964114a02b216d..ee6d3dc921b34ac4d5ec2c8dfc0ad05f
  };
  
  /**
-@@ -485,8 +484,8 @@ export function clearedParams(params: BoardParams): BoardParams {
+@@ -500,8 +499,8 @@ export function clearedParams(params: BoardParams): BoardParams {
    return { ...params, query: "", workspaceIds: [], providers: [], labels: [], hosts: [], hideSubtasks: null, doneWindow: null };
  }
  
@@ -1574,7 +1557,7 @@ index 99ed0fa395ce193c8d5605cb39964114a02b216d..ee6d3dc921b34ac4d5ec2c8dfc0ad05f
  
  /** Per kind: null when the card lacks the value (no workspace, a project Paseo does not list), else whether the board shows only it now. */
  export type CardFilterState = Record<CardFilterKind, boolean | null>;
-@@ -500,7 +499,8 @@ function projectWorkspaceIds(card: TaskCard, workspaces: readonly WorkspaceOptio
+@@ -515,7 +514,8 @@ function projectWorkspaceIds(card: TaskCard, workspaces: readonly WorkspaceOptio
  const sameSet = (list: readonly string[], ids: readonly string[]): boolean =>
    ids.length > 0 && list.length === ids.length && ids.every((id) => list.includes(id));
  
@@ -1584,7 +1567,7 @@ index 99ed0fa395ce193c8d5605cb39964114a02b216d..ee6d3dc921b34ac4d5ec2c8dfc0ad05f
    if (by === "agent") return { key: "providers", ids: card.provider ? [card.provider] : [] };
    if (by === "workspace") return { key: "workspaceIds", ids: card.location.workspaceId ? [card.location.workspaceId] : [] };
    return { key: "workspaceIds", ids: projectWorkspaceIds(card, workspaces) };
-@@ -511,7 +511,7 @@ export function cardFilterState(params: BoardParams, card: TaskCard, workspaces:
+@@ -526,7 +526,7 @@ export function cardFilterState(params: BoardParams, card: TaskCard, workspaces:
      const { key, ids } = cardFilterValue(card, workspaces, by);
      return ids.length ? sameSet(params[key], ids) : null;
    };
@@ -1594,7 +1577,7 @@ index 99ed0fa395ce193c8d5605cb39964114a02b216d..ee6d3dc921b34ac4d5ec2c8dfc0ad05f
  
  /**
 diff --git a/client/tasks/board/filter-sheet.tsx b/client/tasks/board/filter-sheet.tsx
-index af7372a987f6e8aae53f87eee1f7b87caf52b21f..602de94913aa8df76e965a4a07ed623dde43db51 100644
+index 8b3005df..5729dd0b 100644
 --- a/client/tasks/board/filter-sheet.tsx
 +++ b/client/tasks/board/filter-sheet.tsx
 @@ -183,40 +183,40 @@ export function FilterSheetBody(props: {
@@ -1664,10 +1647,10 @@ index af7372a987f6e8aae53f87eee1f7b87caf52b21f..602de94913aa8df76e965a4a07ed623d
            {workspacesOpen && shown.workspaceGroups.length > 0 ? (
              <SheetSearch
 diff --git a/client/tasks/board/phone-board.tsx b/client/tasks/board/phone-board.tsx
-index f3a840325418764441441a0f2657d71de3e06492..399dcb8bde68a2eecc20060c4d10e0a6d0b0128b 100644
+index 272c16ac..8b157bce 100644
 --- a/client/tasks/board/phone-board.tsx
 +++ b/client/tasks/board/phone-board.tsx
-@@ -51,7 +51,7 @@ import { PhoneSearch } from "./phone-search";
+@@ -52,7 +52,7 @@ import { PhoneSearch } from "./phone-search";
  import { defaultLane, laneAfter, swallowsTap, swipeStep, tabsOverflow, type TabBox } from "./navigation";
  import { useSidebarLane } from "./sidebar-lane";
  import { activeFilterCount, rememberLane, rememberedLane, rememberPhoneLaneOffset, rememberedPhoneLaneOffset, rememberPhoneTabsOffset, rememberedPhoneTabsOffset, resolveBoardParams } from "./params";
@@ -1676,7 +1659,7 @@ index f3a840325418764441441a0f2657d71de3e06492..399dcb8bde68a2eecc20060c4d10e0a6
  import { LANE_EMPTY_ICON, sortLabel } from "./strings";
  import { sortsLoadedOnly } from "./sort";
  import { findCard, type BoardController, type BoardLayoutHandlers } from "./use-board";
-@@ -87,6 +87,7 @@ export function PhoneBoard(props: {
+@@ -90,6 +90,7 @@ export function PhoneBoard(props: {
    board: BoardController;
    rootRef: RefObject<View | null>;
    handlers: RefObject<BoardLayoutHandlers | null>;
@@ -1685,7 +1668,7 @@ index f3a840325418764441441a0f2657d71de3e06492..399dcb8bde68a2eecc20060c4d10e0a6
    const { screen, board, rootRef } = props;
    const theme = screen.theme;
 diff --git a/client/tasks/board/sidebar-model.ts b/client/tasks/board/sidebar-model.ts
-index 88355383313d2723bc44b4b4f8e9607be3fcc06f..1be8f4060ed1f08589f48e8a4d76a92c874a6d6d 100644
+index 88355383..1be8f406 100644
 --- a/client/tasks/board/sidebar-model.ts
 +++ b/client/tasks/board/sidebar-model.ts
 @@ -13,8 +13,12 @@ import { deviceSidebarSource, LEGACY_SIDEBAR_KEY } from "../device-settings";
@@ -1780,7 +1763,7 @@ index 88355383313d2723bc44b4b4f8e9607be3fcc06f..1be8f4060ed1f08589f48e8a4d76a92c
        ? { floatingWidth: tabletSidebarWidth(Number.POSITIVE_INFINITY, parsed.floatingWidth) }
        : {}),
 diff --git a/client/tasks/board/strings.ts b/client/tasks/board/strings.ts
-index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab560deff314 100644
+index 720b1e79..fcd5870f 100644
 --- a/client/tasks/board/strings.ts
 +++ b/client/tasks/board/strings.ts
 @@ -6,39 +6,39 @@ import type { TasksLanguage } from "../i18n";
@@ -1922,15 +1905,16 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
    details: "Details",
    stoppedManually: "Stopped manually",
    closeMenu: "Close menu",
-@@ -150,33 +150,33 @@ const en = {
+@@ -150,7 +150,7 @@ const en = {
      row: "Show the archived lane",
      saveFailed: "Couldn't save the archived lane setting",
      /** A toast when an archived task is asked to open: Paseo would show another tab. */
 -    cannotOpen: "Unarchive this task to open it in Paseo",
 +    cannotOpen: "Unarchive this chat to open it in Bots",
-   },
-   emptyGroups: {
-     /** The round switch's name, in the filter bar and the phone and narrow board headers. */
+     /** Notice when an archived card is outside the active history window. */
+     outsideWindow: "Outside the current time range",
+     showAllHistory: "Show all time",
+@@ -161,26 +161,26 @@ const en = {
      row: "Show all",
      show: "Show empty groups",
      hide: "Hide empty groups",
@@ -1966,7 +1950,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
      branch: "Branch",
      folder: "Folder",
      title: "Title",
-@@ -192,8 +192,8 @@ const en = {
+@@ -196,8 +196,8 @@ const en = {
      length: { asc: "shortest first", desc: "longest first" },
    } as Record<"name" | "time" | "amount" | "length", Record<SortDirection, string>>,
    sortedAmong: (count: number) => `Sorted among the ${count} loaded`,
@@ -1977,7 +1961,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
    openSettings: "Open settings",
    settings: "Settings",
    answerFailed: (message: string) => `Could not answer: ${message}`,
-@@ -205,51 +205,51 @@ const en = {
+@@ -209,51 +209,51 @@ const en = {
      close: "Close",
      sheetGrow: "Expand details",
      sheetShrink: "Collapse details",
@@ -2056,7 +2040,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
    cancelSearch: "停止搜索",
    resumeSearch: "继续搜索",
    searchStopped: "搜索已停止，结果不完整",
-@@ -258,7 +258,7 @@ const zh: typeof en = {
+@@ -262,7 +262,7 @@ const zh: typeof en = {
    fullConversationSearch: "全文搜索",
    fullConversationShort: "全文",
    fullConversationHint: (on) => on
@@ -2065,7 +2049,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
      : "开启全文搜索\n搜索可用会话中的消息和思考内容，结果会随着内容加载逐步显示。",
    fullConversationToast: (on) => on ? "已开启全文搜索" : "已关闭全文搜索",
    conversationSearchCoverage: {
-@@ -267,42 +267,42 @@ const zh: typeof en = {
+@@ -271,42 +271,42 @@ const zh: typeof en = {
      title: "会话全文搜索",
      close: "点空白处关闭",
      readingHint: "逐页搜索消息和思考内容，找到匹配后实时加入结果。",
@@ -2124,7 +2108,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
      host: (count) => `${count} 台主机`,
    },
    keys: { move: "移动", lane: "换列", open: "打开", space: "空格", preview: "预览", search: "搜索" },
-@@ -314,20 +314,20 @@ const zh: typeof en = {
+@@ -318,20 +318,20 @@ const zh: typeof en = {
    shown: (count) => `已显示 ${count}`,
    filters: "筛选",
    more: "更多",
@@ -2151,14 +2135,16 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
    details: "详情",
    stoppedManually: "已手动停止",
    closeMenu: "关闭菜单",
-@@ -344,31 +344,31 @@ const zh: typeof en = {
+@@ -348,7 +348,7 @@ const zh: typeof en = {
      hint: "在已完成之后显示已归档泳道",
      row: "显示已归档泳道",
      saveFailed: "已归档泳道的设置没有保存成功",
 -    cannotOpen: "已归档的任务需要先取消归档，才能在 Paseo 中打开",
 +    cannotOpen: "已归档的对话需要先取消归档，才能在 Bots 中打开",
+     outsideWindow: "不在当前时间范围内",
+     showAllHistory: "显示全部时间",
    },
-   emptyGroups: {
+@@ -357,25 +357,25 @@ const zh: typeof en = {
      row: "显示全部",
      show: "显示空分组",
      hide: "隐藏空分组",
@@ -2194,7 +2180,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
      branch: "分支",
      folder: "文件夹",
      title: "标题",
-@@ -384,8 +384,8 @@ const zh: typeof en = {
+@@ -391,8 +391,8 @@ const zh: typeof en = {
      length: { asc: "短\u2192长", desc: "长\u2192短" },
    },
    sortedAmong: (count) => `仅对已加载的 ${count} 条排序`,
@@ -2205,7 +2191,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
    openSettings: "打开设置",
    settings: "设置",
    answerFailed: (message) => `回答失败：${message}`,
-@@ -397,19 +397,19 @@ const zh: typeof en = {
+@@ -404,19 +404,19 @@ const zh: typeof en = {
      close: "关闭",
      sheetGrow: "展开详情",
      sheetShrink: "收起详情",
@@ -2233,7 +2219,7 @@ index 66f5336f5e1bb22b1f6a14419df29276e3ffe612..b68515664319f95912ec550e0c29ab56
  };
  
 diff --git a/client/tasks/cards/card-menu.tsx b/client/tasks/cards/card-menu.tsx
-index 48363151338b6b2fc2734fdb5818c961a5c9f6ee..74a1878d67ad647b537e009373af42e0a673d5c8 100644
+index 48363151..74a1878d 100644
 --- a/client/tasks/cards/card-menu.tsx
 +++ b/client/tasks/cards/card-menu.tsx
 @@ -76,12 +76,12 @@ export function cardMenuSections(card: TaskCard, strings: ReturnType<typeof card
@@ -2255,7 +2241,7 @@ index 48363151338b6b2fc2734fdb5818c961a5c9f6ee..74a1878d67ad647b537e009373af42e0
    const filterItems = filters
      ? filterRows.flatMap(([by, label, icon, shortcut, detail]) => {
 diff --git a/client/tasks/cards/strings.ts b/client/tasks/cards/strings.ts
-index 50a8fb9d16010beee4348747953bd3ae15f8ed24..97c5feda93341ea58ff83ddf5ea509fd48caf937 100644
+index 50a8fb9d..97c5feda 100644
 --- a/client/tasks/cards/strings.ts
 +++ b/client/tasks/cards/strings.ts
 @@ -15,7 +15,7 @@ const en = {
@@ -2567,20 +2553,20 @@ index 50a8fb9d16010beee4348747953bd3ae15f8ed24..97c5feda93341ea58ff83ddf5ea509fd
      cachedHint: (count) => `缓存 ${count}`,
      createdAgo: (when) => `${when}创建`,
 diff --git a/client/tasks/chunk/entry.ts b/client/tasks/chunk/entry.ts
-index e689460d609c3795ab4a17035d4ce49a9b79fa9c..3fd522b16101fa1dd1a88ffdd22058934537faf4 100644
+index a188c559..64a49b07 100644
 --- a/client/tasks/chunk/entry.ts
 +++ b/client/tasks/chunk/entry.ts
 @@ -1,7 +1,7 @@
  import type { PluginClientContext } from "@getpaseo/plugin/client";
  import { lastTurnsRpc } from "../../../shared/turn-usage-rpc";
--import { tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadsRpc, tasksSessionTokensRpc, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksUnreadClearRpc, tasksUnreadsRpc } from "../../../shared/tasks-rpc";
--import { setLabelDefinitionsLoader, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentLoader, setUnreadClearer, setUnreadMarksLoader } from "../data";
-+import { tasksBotsRpc, tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadsRpc, tasksSessionTokensRpc, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksUnreadClearRpc, tasksUnreadsRpc } from "../../../shared/tasks-rpc";
-+import { setBotDefinitionsLoader, setLabelDefinitionsLoader, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentLoader, setUnreadClearer, setUnreadMarksLoader } from "../data";
+-import { tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadsRpc, tasksSessionTokensRpc, tasksSubagentArchivesRpc, tasksSubagentMarksRpc, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksSyncRpc, tasksUnreadClearRpc, tasksUnreadsRpc } from "../../../shared/tasks-rpc";
+-import { setLabelDefinitionsLoader, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentArchiveMarksLoader, setSubagentLoader, setTasksSyncLoader, setSubagentMarksLoader, setUnreadClearer, setUnreadMarksLoader } from "../data";
++import { tasksBotsRpc, tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadsRpc, tasksSessionTokensRpc, tasksSubagentArchivesRpc, tasksSubagentMarksRpc, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksSyncRpc, tasksUnreadClearRpc, tasksUnreadsRpc } from "../../../shared/tasks-rpc";
++import { setBotDefinitionsLoader, setLabelDefinitionsLoader, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentArchiveMarksLoader, setSubagentLoader, setTasksSyncLoader, setSubagentMarksLoader, setUnreadClearer, setUnreadMarksLoader } from "../data";
+ 
  import { sessionTokensWatcher, setSessionTokensLoader, setSessionTokensWatcher } from "../data/session-tokens";
  import { setSubagentTimelineLoader } from "../data/subagent-timeline";
- import { conversationSearchRpc } from "../../../shared/conversation-search";
-@@ -45,6 +45,8 @@ export function startTasksData(client: PluginClientContext): () => void {
+@@ -55,6 +55,8 @@ export function startTasksData(client: PluginClientContext): () => void {
    setParentOriginsLoader((since) => client.rpc(tasksParentOriginsRpc, since === undefined ? {} : { since }));
    // Label colors as Paseo's sidebar draws them, for a host whose API lists no label definitions.
    setLabelDefinitionsLoader(() => client.rpc(tasksLabelsRpc, {}).then((result) => result.labels));
@@ -2589,7 +2575,7 @@ index e689460d609c3795ab4a17035d4ce49a9b79fa9c..3fd522b16101fa1dd1a88ffdd2205893
    // Project icons as Paseo's sidebar draws them, for a host whose API has no icon call.
    setProjectIconsLoader((projectIds) => client.rpc(tasksProjectIconsRpc, { projectIds }).then((result) => result.icons));
    // A running task's session tokens, read by the server from the provider's session files.
-@@ -64,6 +66,7 @@ export function startTasksData(client: PluginClientContext): () => void {
+@@ -78,6 +80,7 @@ export function startTasksData(client: PluginClientContext): () => void {
      setUnreadClearer(null);
      setParentOriginsLoader(null);
      setLabelDefinitionsLoader(null);
@@ -2598,7 +2584,7 @@ index e689460d609c3795ab4a17035d4ce49a9b79fa9c..3fd522b16101fa1dd1a88ffdd2205893
      setSessionTokensLoader(null);
      setSessionTokensWatcher(null);
 diff --git a/client/tasks/contribute.tsx b/client/tasks/contribute.tsx
-index 61d204ea35d1f032a692b2e56ebb4c22f0a1b28e..9a5049f6ddb41267f49e71454b55b0ef812b70ef 100644
+index 50a70bfb..e70fb737 100644
 --- a/client/tasks/contribute.tsx
 +++ b/client/tasks/contribute.tsx
 @@ -75,6 +75,11 @@ export function contributeTasks(client: PluginClientContext): () => void {
@@ -2630,19 +2616,19 @@ index 61d204ea35d1f032a692b2e56ebb4c22f0a1b28e..9a5049f6ddb41267f49e71454b55b0ef
        return () => { removeCommand(); removeBinding(); removeAction(); };
      }
 diff --git a/client/tasks/data/index.ts b/client/tasks/data/index.ts
-index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd79358247 100644
+index 89c2cb0f..c850f0e0 100644
 --- a/client/tasks/data/index.ts
 +++ b/client/tasks/data/index.ts
-@@ -20,7 +20,7 @@ import type {
- } from "@getpaseo/client";
+@@ -21,7 +21,7 @@ import type {
  import { doneWindowMs, type DoneWindow } from "../../../shared/tasks-settings";
  import type { LastTurn } from "../../../shared/turn-usage-rpc";
--import type { ParentOrigin, ProviderSubagent } from "../../../shared/tasks-rpc";
-+import type { ParentOrigin, ProviderSubagent, TasksBotDefinition } from "../../../shared/tasks-rpc";
+ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+-import type { ParentOrigin, ProviderSubagent, tasksSyncRpc } from "../../../shared/tasks-rpc";
++import type { ParentOrigin, ProviderSubagent, TasksBotDefinition, tasksSyncRpc } from "../../../shared/tasks-rpc";
  import { footerModel } from "../../state/footer-model";
  import { MARK_IDS } from "../../components/marks";
  import { normalizeProvider } from "../../components/provider-logo";
-@@ -520,16 +520,47 @@ const compareText: (left: string, right: string) => number = (() => {
+@@ -532,16 +532,47 @@ const compareText: (left: string, right: string) => number = (() => {
    return (left, right) => left.localeCompare(right);
  })();
  
@@ -2695,7 +2681,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
  }
  
  /**
-@@ -730,6 +761,15 @@ export function setLabelDefinitionsLoader(next: LabelDefinitionsLoader | null):
+@@ -774,6 +805,15 @@ export function setLabelDefinitionsLoader(next: LabelDefinitionsLoader | null):
    labelDefinitionsLoader = next;
  }
  
@@ -2711,7 +2697,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
  /** `tasks.project-icons`: the projects' icons, for a host whose API has no icon call; null when the server cannot read them. */
  export type ProjectIconsLoader = (projectIds: string[]) => Promise<Array<{ projectId: string; icon: ProjectIconData | null }> | null>;
  
-@@ -1155,6 +1195,7 @@ function buildBaseCard(
+@@ -1266,6 +1306,7 @@ function buildBaseCard(
    colorNames: ReadonlyMap<string, TaskLabel>,
    modelCatalog: PaseoProviderModelsResult | undefined,
    icon: ProjectIconValue | undefined,
@@ -2719,7 +2705,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
  ): TaskCard {
    const { agent, placement } = entry;
    const pendingPermissions = agent.pendingPermissions ?? [];
-@@ -1241,7 +1282,7 @@ function buildBaseCard(
+@@ -1352,7 +1393,7 @@ function buildBaseCard(
          ? { number: pullRequest.number ?? null, title: pullRequest.title, url: pullRequest.url }
          : null,
      },
@@ -2728,7 +2714,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
      timing: {
        createdAt: agent.createdAt,
        updatedAt: agent.updatedAt,
-@@ -1448,6 +1489,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -1561,6 +1602,7 @@ function createStore(api: PaseoApi): TaskStore {
    const projects = new Map<string, PaseoProject>();
    /** Label definitions by normalized daemon key (`labelKey`), carrying display name and resolved hex color. */
    const colorNames = new Map<string, TaskLabel>();
@@ -2736,7 +2722,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
    const modelCatalogs = new Map<string, PaseoProviderModelsResult>();
    const modelRequests = new Set<string>();
    const baseCards = new Map<string, TaskCard>();
-@@ -1962,13 +2004,18 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -2088,13 +2130,18 @@ function createStore(api: PaseoApi): TaskStore {
  
    /** An agent is background when it was created so or its workspace is. */
    function isBackground(card: TaskCard): boolean {
@@ -2757,7 +2743,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
      if (!isBackground(card)) return false;
      // A dispatch's requester label does not establish a Paseo parent link.
      return parentByChild.has(card.id) || labels?.["paseo-bots.session-role"] !== "dispatched-worker";
-@@ -2210,7 +2257,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -2336,7 +2383,7 @@ function createStore(api: PaseoApi): TaskStore {
      const projectId = workspace?.projectId ?? project?.projectId ?? null;
      const catalog = modelCatalogs.get(agent.provider);
      const icon = projectId ? projectIcons.get(projectId) : undefined;
@@ -2766,7 +2752,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
      const oldBase = baseCards.get(agent.id);
      if (!shallowCardEqual(oldBase, base)) baseCards.set(agent.id, base);
      else if (!oldBase) baseCards.set(agent.id, base);
-@@ -3833,7 +3880,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4257,7 +4304,7 @@ function createStore(api: PaseoApi): TaskStore {
            const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
            const project = projectFor(entry, workspace, projects);
            const projectId = workspace?.projectId ?? project?.projectId ?? null;
@@ -2775,16 +2761,16 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
            baseCards.set(id, base);
            refreshFinalCard(id);
            for (const child of childrenByParent.get(id) ?? []) refreshFinalCard(child);
-@@ -4017,7 +4064,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4441,7 +4488,7 @@ function createStore(api: PaseoApi): TaskStore {
      for (const [id, entry] of entries) {
        if (entry.agent.workspaceId !== workspace.id) continue;
-       const project = projects.get(workspace.projectId);
--      const base = buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectIcons.get(workspace.projectId));
-+      const base = buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), projectIcons.get(workspace.projectId), botsById);
+       const project = workspace.projectId ? projects.get(workspace.projectId) : undefined;
+-      const base = buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), workspace.projectId ? projectIcons.get(workspace.projectId) : undefined);
++      const base = buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), workspace.projectId ? projectIcons.get(workspace.projectId) : undefined, botsById);
        baseCards.set(id, base);
        if (refreshWithKin(id)) changed = true;
      }
-@@ -4072,7 +4119,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4496,7 +4543,7 @@ function createStore(api: PaseoApi): TaskStore {
          if (!entry.agent.workspaceId || next.has(entry.agent.workspaceId)) continue;
          if (removedIds.has(entry.agent.workspaceId)) {
            const project = projectFor(entry, undefined, projects);
@@ -2793,7 +2779,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
          }
          refreshWithKin(id);
        }
-@@ -4157,7 +4204,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4581,7 +4628,7 @@ function createStore(api: PaseoApi): TaskStore {
            workspaceStamps.set(envelope.payload.id, ++recordClock);
            for (const [id, entry] of entries) {
              if (entry.agent.workspaceId !== envelope.payload.id) continue;
@@ -2802,7 +2788,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
              baseCards.set(id, base);
              refreshWithKin(id);
            }
-@@ -4200,7 +4247,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4624,7 +4671,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const project = projectFor(entry, workspace, projects);
          const projectId = workspace?.projectId ?? project?.projectId ?? null;
@@ -2811,7 +2797,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
          refreshFinalCard(id);
        }
        notify();
-@@ -4236,6 +4283,23 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4660,6 +4707,23 @@ function createStore(api: PaseoApi): TaskStore {
      refreshLabelCards();
    }
  
@@ -2835,7 +2821,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
    async function startLabelSubscription(run: Run, replace = false): Promise<Landing> {
      const labelApi = api.workspaces as unknown as OptionalLabelsApi;
      if (typeof labelApi.listLabels !== "function") {
-@@ -4320,7 +4384,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4744,7 +4808,7 @@ function createStore(api: PaseoApi): TaskStore {
        const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
        const projectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
        if (projectId !== project.projectId) continue;
@@ -2844,7 +2830,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
        refreshFinalCard(id);
        for (const childId of childrenByParent.get(id) ?? []) refreshFinalCard(childId);
      }
-@@ -4338,7 +4402,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4762,7 +4826,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const matchesProject = workspace?.projectId === payload.projectId || Boolean(removed?.projectKey && entry.placement?.projectKey === removed.projectKey);
          if (!matchesProject) continue;
@@ -2853,16 +2839,16 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
          refreshFinalCard(id);
        }
        notify();
-@@ -4399,7 +4463,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4823,7 +4887,7 @@ function createStore(api: PaseoApi): TaskStore {
        if (entry.agent.workspaceId !== workspaceId) continue;
        const workspace = workspaces.get(workspaceId);
-       const project = workspace ? projects.get(workspace.projectId) : undefined;
+       const project = workspace?.projectId ? projects.get(workspace.projectId) : undefined;
 -      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), project ? projectIcons.get(project.projectId) : undefined));
 +      baseCards.set(id, buildBaseCard(entry, workspace, project, colorNames, modelCatalogs.get(entry.agent.provider), project ? projectIcons.get(project.projectId) : undefined, botsById));
        refreshFinalCard(id);
        for (const childId of linkedChildrenOf(id)) refreshFinalCard(childId);
      }
-@@ -4417,6 +4481,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4841,6 +4905,7 @@ function createStore(api: PaseoApi): TaskStore {
      sourceMembers.set(WAITING_KEY, new Set());
      void openAgentSubscription(WAITING_KEY, waitingOptions(), { generation, tier: "waiting", tierRun: ++waitingRun });
      void startWorkspaceSubscription({ generation, tier: "workspaces", tierRun: ++workspaceRun });
@@ -2870,7 +2856,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
      scheduleSubagents(0);
    }
  
-@@ -4431,6 +4496,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -4855,6 +4920,7 @@ function createStore(api: PaseoApi): TaskStore {
      const run: Run = { generation, tier: "board", tierRun: ++boardRun };
      labelsReady = false;
      void startLabelSubscription({ generation, tier: "labels", tierRun: ++labelsRun });
@@ -2878,7 +2864,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
      void startProjects(run);
      void startProviders(run);
      for (const entry of entries.values()) {
-@@ -4756,7 +4822,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -5188,7 +5254,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2887,7 +2873,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -4787,7 +4853,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -5219,7 +5285,7 @@ function createStore(api: PaseoApi): TaskStore {
        for (const id of [...entries.keys()]) dropIfUnreferenced(id);
        for (const [id, entry] of entries) {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
@@ -2896,7 +2882,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
        }
        for (const id of entries.keys()) refreshFinalCard(id);
        notify();
-@@ -4831,6 +4897,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -5268,6 +5334,7 @@ function createStore(api: PaseoApi): TaskStore {
      workspaceStamps.clear();
      projects.clear();
      colorNames.clear();
@@ -2904,7 +2890,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
      modelCatalogs.clear();
      modelRequests.clear();
      projectIcons.clear();
-@@ -4988,6 +5055,10 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -5455,6 +5522,10 @@ function createStore(api: PaseoApi): TaskStore {
      const providersById = new Map<string, string>(enabledProviders);
      // Every label Paseo defines or a live workspace carries, then any other on a card (deduped by daemon key).
      const labelsByKey = new Map<string, TaskLabel>(colorNames);
@@ -2915,7 +2901,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
      for (const { id } of workspaceOptions) {
        for (const rawName of workspaces.get(id)?.labels ?? []) {
          const name = normalizeLabelName(rawName);
-@@ -5402,7 +5473,7 @@ function createStore(api: PaseoApi): TaskStore {
+@@ -5966,7 +6037,7 @@ function createStore(api: PaseoApi): TaskStore {
          const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
          const entryProjectId = workspace?.projectId ?? projectFor(entry, workspace, projects)?.projectId ?? null;
          if (entryProjectId !== projectId) continue;
@@ -2925,7 +2911,7 @@ index 821ab85f7c8fd8d1a12eefc47aa50548a38a5005..0517149162142667c249e5eaa2b3c4bd
        }
        notify();
 diff --git a/client/tasks/shortcut-model.ts b/client/tasks/shortcut-model.ts
-index a16750b615d2652726839cef900757e929130323..ab8e17ce52998166df4057d79e98358376b0aaaa 100644
+index a16750b6..ab8e17ce 100644
 --- a/client/tasks/shortcut-model.ts
 +++ b/client/tasks/shortcut-model.ts
 @@ -1,4 +1,4 @@
@@ -2935,7 +2921,7 @@ index a16750b615d2652726839cef900757e929130323..ab8e17ce52998166df4057d79e983583
  
  type ShortcutInput = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 diff --git a/client/tools/transform.ts b/client/tools/transform.ts
-index 68ae6879b93731a0c6162dbec2aaf133cf629170..e9f3f6925c25ce013bab174d07f7e15fad523231 100644
+index 68ae6879..e9f3f692 100644
 --- a/client/tools/transform.ts
 +++ b/client/tools/transform.ts
 @@ -30,6 +30,126 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
@@ -3084,7 +3070,7 @@ index 68ae6879b93731a0c6162dbec2aaf133cf629170..e9f3f6925c25ce013bab174d07f7e15f
    if (leavesToolToOtherPlugins(input.item, preferences.passThroughTools)) return undefined;
    if (!showToolAtLevel(input.item, preferences.timelineLevel, standardFoldActive(preferences))) return { items: [] };
 diff --git a/index.client.tsx b/index.client.tsx
-index 794e9b87025ce82fbbd5f4de63ecfff9f5bb3040..29662c5b9e40e03cdd8d019915a724f3f598815d 100644
+index 794e9b87..29662c5b 100644
 --- a/index.client.tsx
 +++ b/index.client.tsx
 @@ -1,24 +1,18 @@
@@ -3204,7 +3190,7 @@ index 794e9b87025ce82fbbd5f4de63ecfff9f5bb3040..29662c5b9e40e03cdd8d019915a724f3
      removeToolTransformer();
      removeCompactionTransformer();
 diff --git a/index.server.ts b/index.server.ts
-index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add6436410e0ea6a9 100644
+index a429600d..c63958cd 100644
 --- a/index.server.ts
 +++ b/index.server.ts
 @@ -1,19 +1,11 @@
@@ -3227,7 +3213,7 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
  import { PREFERENCES_SETTINGS, type FileOpenApp } from "./shared/preferences-settings";
  import { homeDirectoryRpc, isHtmlPath, installedEditorsRpc, MISSING_PREFIX, revealPathRpc, type FileOpenErrorKind } from "./shared/file-rpc";
  import { embeddedFontsRpc } from "./shared/font-rpc";
-@@ -23,22 +15,14 @@ import { readUploadImage } from "./server/upload-images";
+@@ -23,23 +15,14 @@ import { readUploadImage } from "./server/upload-images";
  import { readCodexImage } from "./server/codex-image";
  import { imageRpc } from "./shared/image-rpc";
  import { fileStatRpc } from "./shared/file-stat-rpc";
@@ -3247,12 +3233,13 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
 -import { HIGHLIGHT_WORKER } from "./server/highlight-worker-source";
  import { MARK_BITMAPS } from "./server/mark-bitmaps";
 -import { writePerfDump } from "./server/perf-dump";
+-import { workspaceApi } from "./server/tasks/provider-subagents";
 -import { registerTasksServer } from "./server/tasks/register";
 -import { registerTimelineTranslation } from "./server/translation/service";
  import { registerTurnUsageServer } from "./server/turn-usage";
  import { launches } from "./server/open-path";
  import { createProjectRootsCache, findBesideCwd, findInWorkspace, type ProjectRootsProvider } from "./server/beside-path";
-@@ -211,12 +195,16 @@ async function resolveMaterializedProviderImage(target: string): Promise<string
+@@ -212,12 +195,16 @@ async function resolveMaterializedProviderImage(target: string): Promise<string
      return null;
    }
    if (!PROVIDER_IMAGE_FILENAME.test(basename(realTarget))) return null;
@@ -3275,7 +3262,7 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
    }
    try {
      const realTmp = await realpath(tmpdir());
-@@ -262,33 +250,10 @@ function revealFailure(error: unknown, errorKind?: FileOpenErrorKind, errorApp?:
+@@ -263,33 +250,10 @@ function revealFailure(error: unknown, errorKind?: FileOpenErrorKind, errorApp?:
    return { revealed: null, error: error instanceof Error ? error.message : String(error), ...(errorKind && { errorKind }), ...(errorApp && { errorApp }) };
  }
  
@@ -3312,7 +3299,7 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
    // Each turn's token usage, kept on disk for the turn details.
    registerTurnUsageServer(server);
  
-@@ -366,10 +331,8 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -367,10 +331,8 @@ export default function contribute(hostContext: PluginServerContext) {
      }
    });
  
@@ -3325,7 +3312,7 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
  
    server.handle(textFileRpc, async (input, context) => {
      const root = input.workspaceDirectory;
-@@ -406,42 +369,6 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -407,42 +369,6 @@ export default function contribute(hostContext: PluginServerContext) {
      return { path: target, text: result.text, bytes: result.bytes, error: null, ...(root && { inWorkspace }) };
    });
  
@@ -3368,7 +3355,16 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
    server.handle(fileStatRpc, async (input) => {
      const resolved = await resolveSelector(input.path, input.cwd);
      if ("error" in resolved) return { exists: true, isFile: false, bytes: null, error: resolved.error };
-@@ -488,7 +415,10 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -476,7 +402,7 @@ export default function contribute(hostContext: PluginServerContext) {
+       if (!confined) {
+         const denied = { ...empty, error: "Image is outside the workspace" };
+         if (!input.agentId || !context?.paseo) return denied;
+-        const owner = (await workspaceApi(context.paseo)).agents.ref(input.agentId);
++        const owner = context.paseo.agents.ref(input.agentId);
+         const agent = (await owner.refresh())?.agent;
+         if (!agent || agent.cwd !== input.cwd) return denied;
+         const attachment = input.imageReplyAt !== undefined && input.imageBatch?.includes(input.path)
+@@ -489,7 +415,10 @@ export default function contribute(hostContext: PluginServerContext) {
            bytes = await attachment.save(input.importPath, mime, MAX_IMAGE_BYTES);
          }
          const source = upload ? "upload:" : bytes ? "attachment:" : "codex:";
@@ -3380,7 +3376,7 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
          if (!bytes) {
            const importPath = await attachment?.offer(mime, MAX_IMAGE_BYTES);
            return importPath ? { ...denied, importPath } : denied;
-@@ -540,7 +470,8 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -541,7 +470,8 @@ export default function contribute(hostContext: PluginServerContext) {
      }
    });
  
@@ -3390,7 +3386,7 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
  
    // The embedded faces, asked for only by a web reader who picks Inter.
    server.handle(embeddedFontsRpc, async () => ({ faces: [...EMBEDDED_FONTS] }));
-@@ -555,16 +486,5 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -556,16 +486,5 @@ export default function contribute(hostContext: PluginServerContext) {
      return { bitmaps };
    });
  
@@ -3409,7 +3405,7 @@ index ff6531bb3ef1a8957b36ca22c608d016b65e969c..c63958cd1c67843de8e1be0add643641
 +  return () => {};
  }
 diff --git a/server/codex-image.ts b/server/codex-image.ts
-index e8f46009c43201f3803ea7164153b80027d46882..6dc308292f07dc69d60945696535d83d1ee34e3e 100644
+index e8f46009..6dc30829 100644
 --- a/server/codex-image.ts
 +++ b/server/codex-image.ts
 @@ -1,4 +1,5 @@
@@ -3657,7 +3653,7 @@ index e8f46009c43201f3803ea7164153b80027d46882..6dc308292f07dc69d60945696535d83d
      await file.close();
    }
 diff --git a/server/tasks/provider-subagents.ts b/server/tasks/provider-subagents.ts
-index f7ee1018993066a22281fcd540f842047bef772d..a1d501a7368340aae2218f26af9261872bcb8987 100644
+index 08e0f185..9e7bae20 100644
 --- a/server/tasks/provider-subagents.ts
 +++ b/server/tasks/provider-subagents.ts
 @@ -45,6 +45,8 @@ export interface SeedDaemon {
@@ -3684,17 +3680,26 @@ index f7ee1018993066a22281fcd540f842047bef772d..a1d501a7368340aae2218f26af926187
    const entry = process.argv[1];
    if (!entry) return false;
    try {
-@@ -214,6 +222,8 @@ export function hasHostDaemon(): boolean {
-  * `PASEO_HOME`, as the CLI finds them. Null where any of it is missing.
-  */
+@@ -250,6 +258,8 @@ async function openHostClient(clientId: string, forWorkspaceApi = false) {
+ }
+ 
  export async function connectHostDaemon(clientId = "cid_better_paseo_tasks"): Promise<HostDaemon | null> {
 +  const injected = injectedHostDaemon();
 +  if (injected) return injected;
-   const entry = process.argv[1];
-   if (!entry) return null;
+   if (!process.argv[1]) return null;
    try {
+     return await openHostClient(clientId);
+@@ -280,7 +290,7 @@ let session: ReturnType<typeof openWorkspaceSession> | undefined;
+ 
+ export async function withWorkspaceApi<T>(paseo: PaseoApi, run: (api: PaseoApi) => T | Promise<T>): Promise<T> {
+   if (!session) {
+-    if (!hasHostDaemon()) return run(paseo);
++    if (injectedHostDaemon() || !hasHostDaemon()) return run(paseo);
+     session = openWorkspaceSession().catch((error) => {
+       session = undefined;
+       throw error;
 diff --git a/server/tasks/register.ts b/server/tasks/register.ts
-index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bce36044f4 100644
+index 47505ef3..59869601 100644
 --- a/server/tasks/register.ts
 +++ b/server/tasks/register.ts
 @@ -1,7 +1,7 @@
@@ -3708,16 +3713,16 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
  import { execCommand, type PluginServerContext } from "@getpaseo/plugin/server";
  import type { PaseoApi } from "../paseo-types";
  import { TASKS_SETTINGS } from "../../shared/tasks-settings";
-@@ -11,7 +11,7 @@ import { connectHostDaemon, createSubagentWatch, hasHostDaemon, type HostDaemon,
+@@ -11,7 +11,7 @@ import { withWorkspaceApi, workspaceApi, closeWorkspaceSession, connectHostDaemo
  import { iconThemeColor } from "./icon-color";
  import { createSessionTokenReader, createSessionTokenWatch, type SessionTokenReader } from "./session-tokens";
  import { createParentOriginWatch, type ParentOriginWatch } from "./parent-origins";
--import { tasksCapabilitiesRpc, tasksChunkRpc, tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadRpc, tasksReadSubagentRpc, tasksReadsRpc, tasksRenameRpc, tasksStopRpc, tasksStoppedRpc, tasksSessionTokensRpc, tasksSessionTokensWatch, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksUnarchiveRpc, tasksUnreadClearRpc, tasksUnreadRpc, tasksUnreadsRpc } from "../../shared/tasks-rpc";
-+import { tasksBotsRpc, tasksCapabilitiesRpc, tasksChunkRpc, tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadRpc, tasksReadSubagentRpc, tasksReadsRpc, tasksRenameRpc, tasksStopRpc, tasksStoppedRpc, tasksSessionTokensRpc, tasksSessionTokensWatch, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksUnarchiveRpc, tasksUnreadClearRpc, tasksUnreadRpc, tasksUnreadsRpc, type TasksBotDefinition } from "../../shared/tasks-rpc";
+-import { tasksArchiveSubagentRpc, tasksCapabilitiesRpc, tasksChunkRpc, tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadRpc, tasksReadSubagentRpc, tasksReadsRpc, tasksRenameRpc, tasksStopRpc, tasksStoppedRpc, tasksSessionTokensRpc, tasksSessionTokensWatch, tasksSubagentArchivesRpc, tasksSubagentMarksRpc, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksSyncRpc, tasksUnarchiveRpc, tasksUnarchiveSubagentRpc, tasksUnreadClearRpc, tasksUnreadRpc, tasksUnreadSubagentRpc, tasksUnreadsRpc } from "../../shared/tasks-rpc";
++import { tasksArchiveSubagentRpc, tasksBotsRpc, tasksCapabilitiesRpc, tasksChunkRpc, tasksLabelsRpc, tasksParentOriginsRpc, tasksProjectIconsRpc, tasksReadRpc, tasksReadSubagentRpc, tasksReadsRpc, tasksRenameRpc, tasksStopRpc, tasksStoppedRpc, tasksSessionTokensRpc, tasksSessionTokensWatch, tasksSubagentArchivesRpc, tasksSubagentMarksRpc, tasksSubagentTimelineRpc, tasksSubagentsRpc, tasksSyncRpc, tasksUnarchiveRpc, tasksUnarchiveSubagentRpc, tasksUnreadClearRpc, tasksUnreadRpc, tasksUnreadSubagentRpc, tasksUnreadsRpc, type TasksBotDefinition } from "../../shared/tasks-rpc";
+ 
  import { TASKS_CHUNK } from "../tasks-chunk";
  import { registerTitleGeneration } from "./title-generation";
- import { tasksAvailabilityRpc } from "../../shared/task-availability";
-@@ -43,17 +43,6 @@ interface CliCommand {
+@@ -45,17 +45,6 @@ interface CliCommand {
  
  let cliPromise: Promise<CliCommand | null> | null = null;
  
@@ -3735,7 +3740,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
  async function packageVersion(path: string): Promise<string | null> {
    try {
      const version = (JSON.parse(await readFile(path, "utf8")) as { version?: unknown }).version;
-@@ -111,16 +100,8 @@ async function hostCli(entry: string | undefined): Promise<CliCommand | null> {
+@@ -113,16 +102,8 @@ async function hostCli(entry: string | undefined): Promise<CliCommand | null> {
    return { command: process.execPath, args: [...quiet, bin] };
  }
  
@@ -3753,7 +3758,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
    return await hostCli(process.argv[1]);
  }
  
-@@ -155,7 +136,7 @@ function cliErrorMessage(error: unknown, doing = "stopping", verb = "stop"): str
+@@ -157,7 +138,7 @@ function cliErrorMessage(error: unknown, doing = "stopping", verb = "stop"): str
    return `Paseo CLI failed to ${verb} the agent.`;
  }
  
@@ -3762,7 +3767,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
    if (!AGENT_ID_PATTERN.test(agentId)) return { ok: false, error: "Invalid agent ID." };
  
    const agent = paseo.agents.ref(agentId);
-@@ -175,6 +156,34 @@ async function stopAgent(cli: CliCommand, agentId: string, paseo: PaseoApi): Pro
+@@ -177,6 +158,34 @@ async function stopAgent(cli: CliCommand, agentId: string, paseo: PaseoApi): Pro
      return { ok: false, error: error instanceof Error ? error.message : String(error) };
    }
  
@@ -3797,7 +3802,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
    try {
      const { stdout } = await runCli(cli, ["agent", "stop", agentId, "--json"], STOP_TIMEOUT_MS);
  
-@@ -192,9 +201,37 @@ async function stopAgent(cli: CliCommand, agentId: string, paseo: PaseoApi): Pro
+@@ -194,9 +203,37 @@ async function stopAgent(cli: CliCommand, agentId: string, paseo: PaseoApi): Pro
    }
  }
  
@@ -3836,7 +3841,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
    try {
      // A reload interrupts a live agent: only an archived one is reloaded.
      const { stdout } = await runCli(cli, ["agent", "inspect", agentId, "--json"], STOP_TIMEOUT_MS);
-@@ -301,6 +338,52 @@ export async function readSubagentTimeline(
+@@ -303,6 +340,52 @@ export async function readSubagentTimeline(
    }
  }
  
@@ -3889,37 +3894,37 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
  /** The daemon's label definitions; null when it cannot be reached, has no labels API or does not answer in time. */
  async function readLabels(host: HostDaemonAccess): Promise<Array<{ name: string; color: string }> | null> {
    const daemon = await host.connect();
-@@ -473,7 +556,8 @@ export function registerTasksServer(
+@@ -498,7 +581,8 @@ export function registerTasksServer(
        await daemon.close();
      }
    });
 -  const availability = createTaskAvailability(titleSettings, host.available, async () => (await resolveCli()) !== null, host.connect);
 +  const canControlAgents = async () => host.available() || (await resolveCli()) !== null;
 +  const availability = createTaskAvailability(titleSettings, host.available, canControlAgents, host.connect);
-   server.handle(tasksAvailabilityRpc, (input, { paseo }) => availability(paseo, input.agentIds, input.roundId));
-   server.handle(conversationSearchRpc, (input, { paseo }) => searchConversationPage(paseo, host, input));
+   server.handle(tasksAvailabilityRpc, async (input, { paseo }) => availability(await workspaceApi(paseo), input.agentIds, input.roundId));
+   server.handle(conversationSearchRpc, async (input, { paseo }) => searchConversationPage(await workspaceApi(paseo), host, input));
    // A new turn means a new prompt: the agent is no longer "stopped manually", nor read.
-@@ -531,7 +615,7 @@ export function registerTasksServer(
+@@ -592,7 +676,7 @@ export function registerTasksServer(
    });
    server.handle(tasksSubagentTimelineRpc, (input) => readSubagentTimeline(host, input));
    server.handle(tasksChunkRpc, ({ id }) => ({ code: TASKS_CHUNK?.id === id ? TASKS_CHUNK.code : null }));
 -  server.handle(tasksCapabilitiesRpc, async () => ({ stop: (await resolveCli()) !== null, read: host.available() }));
 +  server.handle(tasksCapabilitiesRpc, async () => ({ stop: await canControlAgents(), read: host.available() }));
-   server.handle(tasksReadSubagentRpc, async (input) => {
-     await subagentReads.mark(subagentReadKey(input.parentAgentId, input));
-     return { ok: true, error: null };
-@@ -567,6 +651,7 @@ export function registerTasksServer(
-     unreads: (await unreads.list()).map(({ agentId, stoppedAt }) => ({ agentId, unreadAt: stoppedAt })),
-   }));
+   // Serialize mutually exclusive transitions (read / unread / archive / unarchive) per provider subagent occurrence key.
+   // The lock map stores a settled cleanup promise so rejecting `run` never leaves an unhandled rejection behind.
+   const subagentLocks = new Map<string, Promise<void>>();
+@@ -745,6 +829,7 @@ export function registerTasksServer(
+     };
+   });
    server.handle(tasksLabelsRpc, async () => ({ labels: await readLabels(host) }));
 +  server.handle(tasksBotsRpc, async () => ({ bots: await readConfiguredBots() }));
-   server.handle(tasksRenameRpc, async ({ agentId, title }, { paseo }) => {
+   server.handle(tasksRenameRpc, async ({ agentId, title }, { paseo: embedded }) => {
+     const paseo = await workspaceApi(embedded);
      const issue = await taskUpdateIssue(await paseo.agents.ref(agentId).refresh(), paseo);
-     if (issue) return { ok: false, error: taskIssueError(issue) };
-@@ -577,16 +662,16 @@ export function registerTasksServer(
-     reads: [...await reads.list(), ...await subagentReads.list()].map(({ stoppedAt, ...mark }) => ({ ...mark, readAt: stoppedAt })),
-   }));
-   server.handle(tasksStopRpc, async ({ agentIds }, { paseo }) => {
+@@ -768,16 +853,16 @@ export function registerTasksServer(
+ 
+   server.handle(tasksStopRpc, async ({ agentIds }, { paseo: embedded }) => {
+     const paseo = await workspaceApi(embedded);
 -    const cli = await resolveCli();
 +    const cli = host.available() ? null : await resolveCli();
      const results: Array<{ agentId: string; ok: boolean; error: string | null }> = [];
@@ -3936,10 +3941,10 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
        if (result.ok) await stops.mark(agentId);
        results.push({ agentId, ...result });
      }
-@@ -594,8 +679,8 @@ export function registerTasksServer(
-     return { results };
+@@ -786,8 +871,8 @@ export function registerTasksServer(
    });
-   server.handle(tasksUnarchiveRpc, async ({ agentId }, { paseo }) => {
+   server.handle(tasksUnarchiveRpc, async ({ agentId }, { paseo: embedded }) => {
+     const paseo = await workspaceApi(embedded);
 -    const cli = await resolveCli();
 -    if (!cli) return { ok: false, error: "Paseo CLI is unavailable." };
 +    const cli = host.available() ? null : await resolveCli();
@@ -3947,7 +3952,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
      if (!AGENT_ID_PATTERN.test(agentId)) return { ok: false, error: "Invalid agent ID." };
      const readState = async () => taskUpdateState(await paseo.agents.ref(agentId).refresh(), paseo);
      const { issue, archivedWorkspaceId } = await readState();
-@@ -628,7 +713,7 @@ export function registerTasksServer(
+@@ -820,7 +905,7 @@ export function registerTasksServer(
          if (!current || current.issue) return { ok: false, error: recoveryError };
        }
      }
@@ -3957,7 +3962,7 @@ index 253fbf5a7bc56da40223be498fb54ea16fdfb2ab..987d125bc84fe1ac3c665dfed593e9bc
    return () => {
      disposed = true;
 diff --git a/server/update-check.ts b/server/update-check.ts
-index 293d9b0985e15e658146fdbf1f397c0ee22a187e..61b06dd8a1c391b808dfbf8f38b0058cf0f50f44 100644
+index 293d9b09..61b06dd8 100644
 --- a/server/update-check.ts
 +++ b/server/update-check.ts
 @@ -105,10 +105,6 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
@@ -3983,10 +3988,10 @@ index 293d9b0985e15e658146fdbf1f397c0ee22a187e..61b06dd8a1c391b808dfbf8f38b0058c
        let notes: Notes = { status: "unavailable" };
        let versions: Versions = { status: "unavailable" };
 diff --git a/shared/tasks-rpc.ts b/shared/tasks-rpc.ts
-index 5dcf1caa7246631f8f057c1af23d0cc552657761..f2b40916185e6a30ce13f0b052d5f2873c3ca4f9 100644
+index beb01c29..39447dee 100644
 --- a/shared/tasks-rpc.ts
 +++ b/shared/tasks-rpc.ts
-@@ -296,6 +296,24 @@ export const tasksLabelsRpc = defineRpc({
+@@ -355,6 +355,24 @@ export const tasksLabelsRpc = defineRpc({
    output: z.object({ labels: z.array(z.object({ name: z.string(), color: z.string() })).nullable() }),
  });
  
@@ -4012,7 +4017,7 @@ index 5dcf1caa7246631f8f057c1af23d0cc552657761..f2b40916185e6a30ce13f0b052d5f287
   * Projects' icons as Paseo's sidebar draws them: the uploaded image, or the
   * one the daemon found in the repository. `PaseoApi` has no icon call on
 diff --git a/test/unit/file-link-opener.test.ts b/test/unit/file-link-opener.test.ts
-index 9bb771e34babe5012107bbe985e93b3972e9efd7..dd38e2c79b8ed18c1cff48ef291fd68b464ac98a 100644
+index 9bb771e3..dd38e2c7 100644
 --- a/test/unit/file-link-opener.test.ts
 +++ b/test/unit/file-link-opener.test.ts
 @@ -68,3 +68,46 @@ it("updates link card translationAllowed when translation settings toggle off an
@@ -4063,10 +4068,10 @@ index 9bb771e34babe5012107bbe985e93b3972e9efd7..dd38e2c79b8ed18c1cff48ef291fd68b
 +  vi.unstubAllGlobals();
 +});
 diff --git a/test/unit/file-preview.test.ts b/test/unit/file-preview.test.ts
-index 5ffbbdf851f4227aebf33fce7af5019f034ccf00..eae3b0a5dc55af2c60b13af95e0ae1a64f2ff82b 100644
+index 0a99dfb1..95483299 100644
 --- a/test/unit/file-preview.test.ts
 +++ b/test/unit/file-preview.test.ts
-@@ -822,6 +822,32 @@ describe("file links in the timeline", () => {
+@@ -849,6 +849,32 @@ describe("file links in the timeline", () => {
      });
    };
  
@@ -4100,7 +4105,7 @@ index 5ffbbdf851f4227aebf33fce7af5019f034ccf00..eae3b0a5dc55af2c60b13af95e0ae1a6
      const path = "/repo/" + relative;
      renderChat(relative, true, true, "See `" + relative + "`");
 diff --git a/test/unit/highlight-cache.test.ts b/test/unit/highlight-cache.test.ts
-index 205825505d498f283e779545debc52b5d14d0fa3..c1f2ca61e1ec968afbd64c6793aa6a3510732f9e 100644
+index 20582550..c1f2ca61 100644
 --- a/test/unit/highlight-cache.test.ts
 +++ b/test/unit/highlight-cache.test.ts
 @@ -94,6 +94,14 @@ afterEach(() => {
@@ -4119,7 +4124,7 @@ index 205825505d498f283e779545debc52b5d14d0fa3..c1f2ca61e1ec968afbd64c6793aa6a35
    it("reads a completed cache hit during the remount render", async () => {
      const pending = deferred<unknown>();
 diff --git a/test/unit/markdown-file-panel.test.ts b/test/unit/markdown-file-panel.test.ts
-index 0267bbab65e6fd9a096fe8a895d788d416bb936a..767b4ea75cf62b46b5ddf9cb162f5d4673bfe4a8 100644
+index 6c2d3c1d..5f95b45c 100644
 --- a/test/unit/markdown-file-panel.test.ts
 +++ b/test/unit/markdown-file-panel.test.ts
 @@ -15,7 +15,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
@@ -4151,7 +4156,7 @@ index 0267bbab65e6fd9a096fe8a895d788d416bb936a..767b4ea75cf62b46b5ddf9cb162f5d46
    const toggle = (index: number) => act(() => {
      renderer.root.findAllByType(Pressable).filter((button) => button.props.accessibilityState?.selected !== undefined)[index]!.props.onPress();
 diff --git a/test/unit/settings-screen.test.ts b/test/unit/settings-screen.test.ts
-index 08828fb2c83a7df6b9392bbce1e9d147dad159cc..a8b84da135a19c28f4e14f792dc8e7eddbe0fc92 100644
+index 08828fb2..a8b84da1 100644
 --- a/test/unit/settings-screen.test.ts
 +++ b/test/unit/settings-screen.test.ts
 @@ -3,12 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
@@ -4199,7 +4204,7 @@ index 08828fb2c83a7df6b9392bbce1e9d147dad159cc..a8b84da135a19c28f4e14f792dc8e7ed
      // The same component: an open page keeps its state.
      expect(plugin.active[0]!.Component).toBe(component);
 diff --git a/test/unit/startup-preferences.test.ts b/test/unit/startup-preferences.test.ts
-index 9d0235272bae2422c44aa06a932bc7dfae90bfed..038ca8c5360d87cfc2cdc667e5b4f867e39e5fdc 100644
+index 9d023527..038ca8c5 100644
 --- a/test/unit/startup-preferences.test.ts
 +++ b/test/unit/startup-preferences.test.ts
 @@ -7,12 +7,14 @@ import "./helpers/quiet-renderer";
@@ -4252,7 +4257,7 @@ index 9d0235272bae2422c44aa06a932bc7dfae90bfed..038ca8c5360d87cfc2cdc667e5b4f867
      const { contribute } = await load();
      const plugin = fakeClient(() => new Promise(() => {}));
 diff --git a/test/unit/tasks-board-enabled.test.ts b/test/unit/tasks-board-enabled.test.ts
-index 1dbe782c693e9314d31780211f90f4a382ec80f6..40fb87dbfa3ea76b68e1a651fb985704d32fdc91 100644
+index 36c6cde7..32a38376 100644
 --- a/test/unit/tasks-board-enabled.test.ts
 +++ b/test/unit/tasks-board-enabled.test.ts
 @@ -255,7 +255,7 @@ describe("Tasks board screen, opt-in", () => {
@@ -4377,7 +4382,7 @@ index 1dbe782c693e9314d31780211f90f4a382ec80f6..40fb87dbfa3ea76b68e1a651fb985704
    });
  });
 diff --git a/test/unit/tasks-board-menu.test.ts b/test/unit/tasks-board-menu.test.ts
-index f32a14b7edea7b6292b4040893797cd0c6ed0fd5..4b930b03b983ef782ffcc95a9ffda804f2eba4be 100644
+index f32a14b7..4b930b03 100644
 --- a/test/unit/tasks-board-menu.test.ts
 +++ b/test/unit/tasks-board-menu.test.ts
 @@ -74,7 +74,7 @@ describe("the sort menu's structure", () => {
@@ -4390,10 +4395,10 @@ index f32a14b7edea7b6292b4040893797cd0c6ed0fd5..4b930b03b983ef782ffcc95a9ffda804
    });
  
 diff --git a/test/unit/tasks-board-render.test.ts b/test/unit/tasks-board-render.test.ts
-index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c338afd56f 100644
+index b439876c..e891097f 100644
 --- a/test/unit/tasks-board-render.test.ts
 +++ b/test/unit/tasks-board-render.test.ts
-@@ -650,7 +650,7 @@ describe("a real ExitPlanMode request on the board", () => {
+@@ -655,7 +655,7 @@ describe("a real ExitPlanMode request on the board", () => {
          const controls = mounted.root.find((node) => typeof node.type === "string" && node.props.testID === (surface === "phone card" ? "task-card-actions" : "task-card-control-row"));
          const nodes = mounted.root.findAll((node) => typeof node.type === "string");
          expect(nodes.indexOf(controls)).toBeLessThan(nodes.indexOf(mounted.answers));
@@ -4402,7 +4407,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        } else {
          // No bottom bar: the task's controls on the row above the section, the plan's answers inside it.
          expect(hostsById("detail-action-bar")).toHaveLength(0);
-@@ -1290,7 +1290,7 @@ describe("Tasks search coverage and centred toolbar", () => {
+@@ -1295,7 +1295,7 @@ describe("Tasks search coverage and centred toolbar", () => {
      expect(textOf(summary)).not.toContain("Contains");
      expect(textOf(summary)).not.toContain("status");
      expect(textOf(summary)).toContain("api");
@@ -4411,7 +4416,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(textOf(summary)).toContain("Clear filters");
      const filterBar = hostsById("filter-bar")[0]!;
      expect(textOf(filterBar)).not.toContain("Contains");
-@@ -1547,9 +1547,9 @@ describe("Tasks search coverage and centred toolbar", () => {
+@@ -1552,9 +1552,9 @@ describe("Tasks search coverage and centred toolbar", () => {
        act(() => renderer!.unmount());
      }
      renderer = undefined;
@@ -4424,7 +4429,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
    });
  
  
-@@ -1751,7 +1751,7 @@ describe("Tasks board, desktop", () => {
+@@ -1800,7 +1800,7 @@ describe("Tasks board, desktop", () => {
    it("rolls the counts and moves the cards through a filter, a done window or the subtasks switch, never through a search or a sort", async () => {
      const scopes = () => renderer!.root.findAll((node) => node.type === RollingCount).map((node) => node.props.scope as unknown);
      const pick = (window: "24h" | "7d" | "all") => act(() => renderer!.root.findAll((node) => node.type === WindowSegments)[0]!.props.onChange(window));
@@ -4433,7 +4438,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const filter = () => act(() => renderer!.root.findAll((node) => node.type === DesktopFilterBar)[0]!.props.board.setParams((params: BoardParams) => ({ ...params, providers: ["codex"] })));
      act(() => { renderer = TestRenderer.create(screen(false)); });
      layOut(1600);
-@@ -1906,7 +1906,7 @@ describe("Tasks board, desktop", () => {
+@@ -1955,7 +1955,7 @@ describe("Tasks board, desktop", () => {
      const title = renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.testID === "task-card-title")[0]!;
      // The phone card's title: the host's base step (14) at 21 / 14.
      expect(StyleSheet.flatten(title.props.style)).toMatchObject({ fontSize: 21, lineHeight: 30 });
@@ -4442,7 +4447,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      // The host's large step (16) at 21 / 14.
      expect(StyleSheet.flatten(header.props.style).fontSize).toBe(24);
    });
-@@ -3131,7 +3131,7 @@ describe("Tasks board, desktop", () => {
+@@ -3183,7 +3183,7 @@ describe("Tasks board, desktop", () => {
      if (os === "ios") toggleSidebarControl();
      const layout = (node: ReactTestInstance, width: number) => act(() => node.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width, height: 36 } } }));
      const tabs = () => renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityRole === "tab");
@@ -4451,7 +4456,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const labels = () => hostsById("sidebar-group-tab-label");
      const measureTab = (tab: ReactTestInstance, width: number) => layout(tab.find((node) => (node.type as unknown) === "Text" && node.props.testID === "sidebar-group-tab-measure"), width);
      // The tabs share their row equally, so it alone is laid out: four tabs `width` wide.
-@@ -3222,7 +3222,7 @@ describe("Tasks board, desktop", () => {
+@@ -3274,7 +3274,7 @@ describe("Tasks board, desktop", () => {
      });
      layOut(2000);
      const groups = () => renderer!.root.findByProps({ testID: "sidebar-groups" });
@@ -4460,7 +4465,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const row = () => groups().findAll((node) => node.props.accessibilityRole === "checkbox" && typeof node.props.onPress === "function")[0]!;
      // The workspace, its project muted after it, and every loaded card in it, including done and archived.
      const active = (["needs_input", "running", "review", "done", "archived"] as const).reduce((sum, lane) => sum + (data as unknown as { __handle: { lanes: Record<string, { cards: unknown[] }> } }).__handle.lanes[lane]!.cards.length, 0);
-@@ -3240,7 +3240,7 @@ describe("Tasks board, desktop", () => {
+@@ -3292,7 +3292,7 @@ describe("Tasks board, desktop", () => {
      });
      layOut(2000);
      const groups = () => renderer!.root.findByProps({ testID: "sidebar-groups" });
@@ -4469,7 +4474,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const row = () => groups().findAll((node) => node.props.accessibilityRole === "checkbox" && typeof node.props.onPress === "function")[0]!;
      const tag = () => row().findByType(TagMark).props;
      const resting = tag().hole;
-@@ -3276,7 +3276,7 @@ describe("Tasks board, desktop", () => {
+@@ -3328,7 +3328,7 @@ describe("Tasks board, desktop", () => {
        const fill = (node: ReturnType<typeof groups>) => StyleSheet.flatten(node.findByProps({ testID: "project-icon-generated" }).props.style).backgroundColor;
        const cardIcon = renderer!.root.findAllByProps({ testID: "project-icon-generated" }).find((node) => !groups().findAll((inner) => inner === node).length)!;
        const cardFill = StyleSheet.flatten(cardIcon.props.style).backgroundColor;
@@ -4478,7 +4483,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
          act(() => groups().findByProps({ accessibilityRole: "tab", accessibilityLabel: tab }).props.onPress());
          expect(fill(groups())).toBe(cardFill);
        }
-@@ -4739,7 +4739,7 @@ describe("Tasks board, desktop", () => {
+@@ -4813,7 +4813,7 @@ describe("Tasks board, desktop", () => {
        const card = cards()[0]!;
        act(() => card.props.onOpen("archived-task"));
        expect(openAgent).not.toHaveBeenCalled();
@@ -4487,7 +4492,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        expect(clearer).not.toHaveBeenCalled();
        await act(async () => {
          card.props.onOpen("sample-done");
-@@ -5377,7 +5377,7 @@ describe("Tasks board, desktop", () => {
+@@ -5451,7 +5451,7 @@ describe("Tasks board, desktop", () => {
      const controls = () => view("filter-bar-controls");
      const group = () => hostParentOf(controls())!;
      const words = () => controls().findAll((node) => (node.type as unknown) === "Text").map(textOf);
@@ -4496,7 +4501,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const dividers = () => ["board-switches-divider", "lane-width-divider", "done-window-divider"].flatMap(hostsById);
      expect(dividers()).toHaveLength(3);
  
-@@ -5389,7 +5389,7 @@ describe("Tasks board, desktop", () => {
+@@ -5463,7 +5463,7 @@ describe("Tasks board, desktop", () => {
      expect(dividers()).toHaveLength(0);
      expect(view("filter-bar-end").findAll((node) => (node.type as unknown) === "Text" && textOf(node) === "Sort")).toHaveLength(0);
      const named = (bar: ReactTestInstance) => bar.findAll((node) => (node.type as unknown) === "Pressable").map((node) => node.props.accessibilityLabel);
@@ -4505,7 +4510,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(named(view("filter-bar-end"))).toContain("Sort");
  
      // All five labels measure 40pt, including Sort in the end group.
-@@ -5397,7 +5397,7 @@ describe("Tasks board, desktop", () => {
+@@ -5471,7 +5471,7 @@ describe("Tasks board, desktop", () => {
      expect(hidden.props["aria-hidden"]).toBe(true);
      expect(StyleSheet.flatten(hidden.props.style)).toMatchObject({ position: "absolute", opacity: 0 });
      const dropped = hidden.findAll((node) => (node.type as unknown) === "Text");
@@ -4514,7 +4519,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      lay(controls(), { width: 300 });
      lay(view("filter-bar-end"), { width: 300 });
      for (const text of dropped) act(() => text.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 40, height: 18 } } }));
-@@ -5420,7 +5420,7 @@ describe("Tasks board, desktop", () => {
+@@ -5494,7 +5494,7 @@ describe("Tasks board, desktop", () => {
      lay(group(), { width: 723 });
      expect(words()).toEqual([]);
      lay(group(), { width: 724 });
@@ -4523,7 +4528,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(dividers()).toHaveLength(3);
      expect(renderer!.root.findAll((node) => node.props.testID === "filter-bar-words")).toHaveLength(0);
  
-@@ -5463,7 +5463,7 @@ describe("Tasks board, desktop", () => {
+@@ -5537,7 +5537,7 @@ describe("Tasks board, desktop", () => {
          continue;
        }
        expect(hints).toHaveLength(1);
@@ -4532,7 +4537,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      }
      act(() => renderer!.unmount());
  
-@@ -5472,7 +5472,7 @@ describe("Tasks board, desktop", () => {
+@@ -5546,7 +5546,7 @@ describe("Tasks board, desktop", () => {
      act(() => {
        renderer = TestRenderer.create(screen(true, { agent: "codex" }));
      });
@@ -4541,7 +4546,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
    });
  
    it("updates a lane's hidden count when only a filtered-out card changes, drawing no other lane", () => {
-@@ -5490,7 +5490,7 @@ describe("Tasks board, desktop", () => {
+@@ -5564,7 +5564,7 @@ describe("Tasks board, desktop", () => {
        handle.lanes = { ...original, review: { ...review, cards: [...review.cards, extra] } };
        const rows = host.rowRenders;
        act(() => renderer!.update(screen(false, { agent: "codex" })));
@@ -4550,7 +4555,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        // Only the review lane drew again, and it shows no more cards than before.
        expect(host.rowRenders - rows).toBe(review.cards.length - before);
      } finally {
-@@ -5569,20 +5569,20 @@ describe("Tasks board, sorting", () => {
+@@ -5643,20 +5643,20 @@ describe("Tasks board, sorting", () => {
      const text = textOf(summary);
      // A single pick's chip draws its filter's icon, not the word, and reads the word out; a label's is its own solid tag.
      expect(text).toContain("api");
@@ -4576,7 +4581,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      act(() => chip.props.onPress());
      const menu = renderer!.root.find((node) => node.props.testID === "chip-group-menu");
      const rows = menu.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityRole).startsWith("menuitem"));
-@@ -5592,7 +5592,7 @@ describe("Tasks board, sorting", () => {
+@@ -5666,7 +5666,7 @@ describe("Tasks board, sorting", () => {
      // One left: a plain chip again, and the menu closed with the group.
      expect(renderer!.root.findAll((node) => node.props.testID === "chip-group-menu")).toHaveLength(0);
      expect(textOf(summary)).toContain("apiCodex");
@@ -4585,7 +4590,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
    });
  
    it("leaves out Clear filters while only the switches or the done window are set", () => {
-@@ -5638,7 +5638,7 @@ describe("Tasks board, sorting", () => {
+@@ -5712,7 +5712,7 @@ describe("Tasks board, sorting", () => {
      const rows = (testID: string) =>
        sheet().find((node) => node.props.testID === testID).findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityRole).startsWith("menuitem"));
      const fields = rows("sort-fields");
@@ -4594,7 +4599,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      act(() => fields.find((row) => textOf(row) === "Updated")!.props.onPress());
      const directions = rows("sort-directions");
      expect(directions.map(textOf)).toEqual(["BackUpdated", "Newest first", "Oldest first"]);
-@@ -6363,12 +6363,12 @@ describe("Tasks board, toolbar tips", () => {
+@@ -6437,12 +6437,12 @@ describe("Tasks board, toolbar tips", () => {
      layOut(2400);
      expect(tips()).toEqual(
        expect.arrayContaining([
@@ -4613,7 +4618,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
          "How far back Done and Archived reach",
          "Show the archived lane (⇧A)",
          "Order the cards in each lane",
-@@ -6383,12 +6383,12 @@ describe("Tasks board, toolbar tips", () => {
+@@ -6457,12 +6457,12 @@ describe("Tasks board, toolbar tips", () => {
      expect(subtasks.find((node) => (node.type as unknown) === "Icon").props).toMatchObject({ name: "Network", color: "#1b1b1f" });
      act(() => subtasks.props.onPress());
      expect(hostsById("subtasks-toggle")[0]!.find((node) => (node.type as unknown) === "Icon").props).toMatchObject({ name: "ListTree", color: "#1b1b1f" });
@@ -4630,7 +4635,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
    });
  
    it("leads an icon-only button's tip with the words it dropped", () => {
-@@ -6398,14 +6398,14 @@ describe("Tasks board, toolbar tips", () => {
+@@ -6472,14 +6472,14 @@ describe("Tasks board, toolbar tips", () => {
      layOut(1440);
      const view = (testID: string) => renderer!.root.find((node) => (node.type as unknown) === "View" && node.props.testID === testID);
      const lay = (node: ReactTestInstance, width: number) => act(() => node.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, height: 28, width } } }));
@@ -4648,7 +4653,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
          "Sort\nOrder the cards in each lane",
          "Lanes · Default",
        ]),
-@@ -7029,11 +7029,11 @@ describe("Tasks board, tablet filters", () => {
+@@ -7103,11 +7103,11 @@ describe("Tasks board, tablet filters", () => {
        expect(hostsById("tablet-filter-popover")).toHaveLength(1);
        act(() => hostsById("tablet-view")[0]!.props.onPress());
        const rows = () => hostsById("tablet-view-menu")[0]!.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityRole).startsWith("menuitem"));
@@ -4664,7 +4669,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        expect(hostsById("tablet-view-menu")).toHaveLength(1);
        expect(hostsById("subtasks-toggle")[0]!.props.accessibilityState.selected).toBe(false);
        expect(deviceTasksStore().snapshot().values).toMatchObject({ hideSubtasks: true, showEmptyGroups: false });
-@@ -7044,9 +7044,9 @@ describe("Tasks board, tablet filters", () => {
+@@ -7118,9 +7118,9 @@ describe("Tasks board, tablet filters", () => {
        await act(async () => emptyGroups().props.onPress());
        expect(textOf(hostsById("filter-sheet-scroll")[0]!)).toContain("Pi");
        act(() => hostsById("tablet-view")[0]!.props.onPress());
@@ -4677,7 +4682,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        expect(deviceTasksStore().snapshot().values).toMatchObject({ hideSubtasks: false, showEmptyGroups: true });
      } finally {
        handle.providers = saved;
-@@ -7198,7 +7198,7 @@ describe("Tasks board, tablet filters", () => {
+@@ -7272,7 +7272,7 @@ describe("Tasks board, tablet filters", () => {
      expect(lastBoardParams("host-1").doneWindow).toBe("all");
    });
  
@@ -4686,7 +4691,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      (globalThis as { __rnMockOS?: string }).__rnMockOS = "web";
      act(() => { renderer = TestRenderer.create(screen(false, { agent: "codex", label: "frontend", ws: "wks_sample", q: "test" })); });
      layOut(2400);
-@@ -7218,11 +7218,11 @@ describe("Tasks board, tablet filters", () => {
+@@ -7292,11 +7292,11 @@ describe("Tasks board, tablet filters", () => {
      act(() => { renderer = TestRenderer.create(screen(false)); });
      layOut(2400);
      act(() => renderer!.root.findAll((node) => node.type === DesktopFilterBar)[0]!.props.board.setParams((params: BoardParams) => ({ ...params, labels: ["   ", "\t"] })));
@@ -4700,7 +4705,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const handle = (data as unknown as { __handle: { providers: object[] } }).__handle;
      const saved = handle.providers;
      handle.providers = [...saved, { id: "pi", label: "Pi" }];
-@@ -7234,6 +7234,7 @@ describe("Tasks board, tablet filters", () => {
+@@ -7308,6 +7308,7 @@ describe("Tasks board, tablet filters", () => {
        layOut(2400);
        // Not among the filter bar's switches: at the foot of the menus whose groups it trims, and in the top row.
        expect(hostsById("filter-bar-end")[0]!.findAll((node) => node.props.testID === "empty-groups-toggle")).toHaveLength(0);
@@ -4708,7 +4713,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        act(() => renderer!.root.find((node) => (node.type as unknown) === "Pressable" && node.props.dataSet?.bctip === `Filter by ${menu}`).props.onPress());
        const rowsOf = () => renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityRole).startsWith("menuitem"));
        const toggle = () => rowsOf().find((node) => textOf(node).startsWith("Show all"))!;
-@@ -7270,6 +7271,7 @@ describe("Tasks board, tablet filters", () => {
+@@ -7344,6 +7345,7 @@ describe("Tasks board, tablet filters", () => {
          renderer = TestRenderer.create(screen(false));
        });
        layOut(2400);
@@ -4716,7 +4721,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        const rows = () => renderer!.root.findByProps({ testID: "sidebar-groups" }).findAll((node) => node.props.accessibilityRole === "checkbox" && typeof node.props.onPress === "function").map((node) => node.props.accessibilityLabel);
        act(() => hostsById("desktop-toolbar-more")[0]!.props.onPress());
        expect(menuOption(strings.emptyGroups.hide).props.accessibilityState.checked).toBeUndefined();
-@@ -7316,7 +7318,7 @@ describe("Tasks board, tablet filters", () => {
+@@ -7390,7 +7392,7 @@ describe("Tasks board, tablet filters", () => {
        act(() => hostsById("desktop-toolbar-more")[0]!.props.onPress());
        expect(menuOption("Show empty groups").props.accessibilityState.checked).toBeUndefined();
        act(() => hostsById("desktop-toolbar-more")[0]!.props.onPress());
@@ -4725,7 +4730,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        const row = renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityRole).startsWith("menuitem") && textOf(node).startsWith("Show all"));
        expect(row[0]!.props.accessibilityState).toMatchObject({ checked: false });
      }
-@@ -7399,7 +7401,7 @@ describe("Tasks board, tablet filters", () => {
+@@ -7473,7 +7475,7 @@ describe("Tasks board, tablet filters", () => {
      expect(switches.filter((node) => !barSwitches.has(node.props.testID))).toHaveLength(0);
      const end = renderer!.root.find((node) => (node.type as unknown) === "View" && node.props.testID === "filter-bar-end");
      expect(end.findAll((node) => (node.type as unknown) === "Pressable" && node.props.testID === "subtasks-toggle")).toHaveLength(1);
@@ -4734,7 +4739,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(toggle().find((node) => (node.type as unknown) === "Icon").props.name).toBe("Network");
      expect(slashed()).toBe(false);
      expect(look().backgroundColor).toBe("#ffffff");
-@@ -7463,7 +7465,7 @@ describe("Tasks filter brand marks", () => {
+@@ -7537,7 +7539,7 @@ describe("Tasks filter brand marks", () => {
        renderer = TestRenderer.create(screen(false));
      });
      layOut(1600);
@@ -4743,7 +4748,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      act(() => agentPill.props.onPress());
      // The menu's rows; the cards draw their own marks elsewhere.
      const rows = renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityRole).startsWith("menuitem"));
-@@ -7555,7 +7557,7 @@ describe("Tasks board, project icons", () => {
+@@ -7629,7 +7631,7 @@ describe("Tasks board, project icons", () => {
      });
      layOut(1600);
      const pill = (label: string) => renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityState?.expanded !== undefined && textOf(node) === label)[0]!;
@@ -4752,7 +4757,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        requestProjectIcon().mockClear();
        act(() => pill(label).props.onPress());
        expect(requestProjectIcon()).toHaveBeenCalledWith("prj_sample");
-@@ -8160,7 +8162,7 @@ describe("Tasks board, phone", () => {
+@@ -8252,7 +8254,7 @@ describe("Tasks board, phone", () => {
      // Done has more pages (the sample handle's `hasMore`): its end is the loaded cards' end.
      act(() => pager().props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 390 * 3, y: 0 } } }));
      overflow("done");
@@ -4761,7 +4766,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const loadMore = (data as unknown as { __handle: { loadMoreDone: ReturnType<typeof vi.fn> } }).__handle.loadMoreDone;
      loadMore.mockClear();
      act(() => bottom("done").props.onPress());
-@@ -8393,7 +8395,7 @@ describe("Tasks board, phone", () => {
+@@ -8485,7 +8487,7 @@ describe("Tasks board, phone", () => {
        renderer = TestRenderer.create(screen(true, { q: "nothing matches" }));
      });
      const text = textOf(renderer!.root);
@@ -4770,7 +4775,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(text).toContain("Clear filters");
    });
  
-@@ -8437,7 +8439,7 @@ describe("Tasks board, phone", () => {
+@@ -8529,7 +8531,7 @@ describe("Tasks board, phone", () => {
      // The footer and sections start on the sheet's 16 content line.
      expect(StyleSheet.flatten(footer.props.style).paddingHorizontal).toBe(16);
      expect(StyleSheet.flatten(hostsById("filter-sheet-workspace-header")[0]!.props.style).paddingHorizontal).toBe(16);
@@ -4779,7 +4784,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const fields = sheet.find((node) => (node.type as unknown) === "View" && node.props.testID === "sort-fields");
      act(() => fields.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 512 } } }));
      const branch = fields.find((node) => (node.type as unknown) === "Pressable" && textOf(node).startsWith("Branch"));
-@@ -8574,11 +8576,11 @@ describe("Tasks board, phone", () => {
+@@ -8666,11 +8668,11 @@ describe("Tasks board, phone", () => {
      expect(at(BOARD_STRINGS.en.emptyGroups.row)).toBe(-1);
      expect(hostParentOf(hostsById("filter-sheet-visibility")[0]!)).toBe(hostParentOf(scroll));
      expect(textOf(hostsById("filter-sheet-visibility")[0]!)).toContain(BOARD_STRINGS.en.emptyGroups.row);
@@ -4796,7 +4801,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      const range = () => hostsById("filter-sheet-range-toggle")[0]!;
      expect(range().props.accessibilityState.expanded).toBe(true);
      expect(hostsById("filter-sheet-range-content")[0]!.props.accessibilityElementsHidden).toBe(false);
-@@ -8608,7 +8610,7 @@ describe("Tasks board, phone", () => {
+@@ -8700,7 +8702,7 @@ describe("Tasks board, phone", () => {
        const field = () => header().find((node) => (node.type as unknown) === "TextInput");
        expect(sheet().props.stickyHeaderIndices).toEqual([1, 3, 5]);
        act(() => hostsById("filter-sheet-workspaces-toggle")[0]!.props.onPress());
@@ -4805,7 +4810,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        expect(chips().map((chip) => chip.replace(/\d+$/, ""))).toEqual(["tasks-board", "idle-branch"]);
        // A project's name keeps its whole group; every word must match.
        act(() => field().props.onChangeText("IDLE proj"));
-@@ -8650,7 +8652,7 @@ describe("Tasks board, phone", () => {
+@@ -8742,7 +8744,7 @@ describe("Tasks board, phone", () => {
        // On by default: the whole list.
        expect(button().props).toMatchObject({ accessibilityRole: "switch", accessibilityState: { checked: true } });
        expect(textOf(button())).toContain("Show all");
@@ -4814,7 +4819,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        expect(icon()).toBe("Layers");
        const sheet = () => renderer!.root.find((node) => (node.type as unknown) === "ScrollView" && node.props.testID === "filter-sheet-scroll");
        expect(sheet().findAll((node) => node === button())).toHaveLength(0);
-@@ -8661,8 +8663,8 @@ describe("Tasks board, phone", () => {
+@@ -8753,8 +8755,8 @@ describe("Tasks board, phone", () => {
        expect(host.save).not.toHaveBeenCalled();
      expect(deviceTasksStore().snapshot().values).toMatchObject({ showEmptyGroups: false });
        expect(button().props.accessibilityState).toEqual({ checked: false });
@@ -4825,7 +4830,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        expect(icon()).toBe("ListFilter");
        expect(chips().some((chip) => /^(idle-branch|Pi|unused)/.test(chip))).toBe(false);
        expect(chips().every((chip) => !/\D0$/.test(chip))).toBe(true);
-@@ -8861,7 +8863,7 @@ describe("Tasks board, phone", () => {
+@@ -8989,7 +8991,7 @@ describe("Tasks board, phone", () => {
        await act(async () => hostsById("detail-subtask-sample-child-1")[0]!.props.onPress());
        await act(async () => renderer!.root.findByType(TaskDetailCards).props.onJumpWithScroll(parent.id, { info: 0, messages: 0 }));
        expect(hostsById("detail-back")).toHaveLength(1);
@@ -4834,7 +4839,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
        expect(hostsById("detail-back")).toHaveLength(0);
        expect(hostsById("detail-tab-messages")[0]!.props.accessibilityState.selected).toBe(true);
        expect(renderer!.root.findByType(TaskDetailCards).props.initialScrollOffsets).toBeUndefined();
-@@ -8931,7 +8933,7 @@ describe("Tasks board, phone", () => {
+@@ -9059,7 +9061,7 @@ describe("Tasks board, phone", () => {
      await act(async () => card.props.onSelect(card.props.card));
      await act(async () => hostsById("detail-tab-info")[0]!.props.onPress());
      expect(hostsById("detail-tab-info")[0]!.props.accessibilityState.selected).toBe(true);
@@ -4843,7 +4848,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(renderer!.root.findByType(TaskDetailCards).props.card.id).not.toBe(card.props.card.id);
      expect(hostsById("detail-tab-messages")[0]!.props.accessibilityState.selected).toBe(true);
      expect(hostsById("detail-back")).toHaveLength(0);
-@@ -10631,7 +10633,7 @@ describe("Tasks board, new tasks", () => {
+@@ -10759,7 +10761,7 @@ describe("Tasks board, new tasks", () => {
      expect((list("running").props.data as TaskCard[]).map((card) => card.id)).toEqual(["a", "b", "fresh"]);
      const pill = () => hostsById("phone-new-pill-running");
      expect(pill()).toHaveLength(1);
@@ -4852,7 +4857,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(outlined("fresh")).toBe(false);
      act(() => pill()[0]!.props.onPress());
      expect(scrollToIndex).toHaveBeenLastCalledWith({ index: 2, viewPosition: 0.5, animated: true });
-@@ -10741,6 +10743,7 @@ describe("Tasks sidebar filter options", () => {
+@@ -10869,6 +10871,7 @@ describe("Tasks sidebar filter options", () => {
      expect(builds()).toBe(new Set(vi.mocked(buildFilterOptions).mock.calls.map(([tasks]) => tasks)).size);
      expect(builds()).toBeGreaterThan(0);
      expect(repeats()).toBe(0);
@@ -4860,7 +4865,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(groupRows()).toEqual(expect.arrayContaining([expect.stringMatching(/^Claude \d+$/), expect.stringMatching(/^Codex \d+$/)]));
      const before = statsText();
  
-@@ -10842,7 +10845,7 @@ describe("the host filter on the desktop bar", () => {
+@@ -10970,7 +10973,7 @@ describe("the host filter on the desktop bar", () => {
      expect(hostButton()).toHaveLength(1);
      const controls = hostsById("filter-bar-controls")[0]!;
      const labels = controls.findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityRole === "button").map((node) => textOf(node));
@@ -4869,7 +4874,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      act(() => hostButton()[0]!.props.onPress());
      // Each host as an agent: its count of cards on the board beside its name.
      expect(textOf(menuOption("Local"))).toBe("Local6");
-@@ -11389,20 +11392,20 @@ describe("the host filter on the desktop bar", () => {
+@@ -11555,20 +11558,20 @@ describe("the host filter on the desktop bar", () => {
      act(() => { renderer = TestRenderer.create(screen(false, {}, theme, setTitle)); });
      layOut(1600);
      const summary = () => hostsById("desktop-toolbar-search-summary");
@@ -4894,7 +4899,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(textOf(summary()[0]!)).toContain("Local");
    });
  
-@@ -11411,9 +11414,9 @@ describe("the host filter on the desktop bar", () => {
+@@ -11577,9 +11580,9 @@ describe("the host filter on the desktop bar", () => {
      updateEnhancerPreferences({ language: "zh" });
      const setTitle = vi.fn();
      act(() => { renderer = TestRenderer.create(screen(true, {}, theme, setTitle)); });
@@ -4906,7 +4911,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      act(() => { renderer!.unmount(); });
      expect(setTitle).toHaveBeenLastCalledWith(null);
    });
-@@ -11431,7 +11434,7 @@ describe("the host filter on the desktop bar", () => {
+@@ -11597,7 +11600,7 @@ describe("the host filter on the desktop bar", () => {
      const setTitle = vi.fn();
      act(() => { renderer = TestRenderer.create(screen(false, { host: "host-1,studio" }, theme, setTitle)); });
      layOut(1600);
@@ -4916,7 +4921,7 @@ index c73716cc8db3e0ddef6dec990fb718ded7493fb1..2039da760555e7541dcee33aa33711c3
      expect(folded.length).toBeGreaterThan(0);
      act(() => folded[0]!.props.onPress());
 diff --git a/test/unit/tasks-board.test.ts b/test/unit/tasks-board.test.ts
-index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a607fc54c 100644
+index 5a8f3a36..bbe4e12e 100644
 --- a/test/unit/tasks-board.test.ts
 +++ b/test/unit/tasks-board.test.ts
 @@ -595,7 +595,7 @@ describe("filter options", () => {
@@ -4928,7 +4933,7 @@ index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a
      expect(chips[0]!.clear(params).workspaceIds).toEqual(["wks_o2", "wks_s1", "wks_o3", "wks_gone"]);
      expect(chips[1]!.clear(params).workspaceIds).toEqual(["wks_p1", "wks_p2", "wks_s1", "wks_p3", "wks_gone"]);
      const one = { ...EMPTY_PARAMS, workspaceIds: ["wks_o2"] };
-@@ -620,7 +620,7 @@ describe("filter options", () => {
+@@ -632,7 +632,7 @@ describe("filter options", () => {
      expect(picked.workspaceIds).toEqual(["wks_p2", "wks_gone", "wks_p1"]);
      const again = projectOptions(buildFilterOptions(tasks, picked));
      expect(again[0]!.on).toBe(true);
@@ -4937,7 +4942,7 @@ index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a
      // Picked whole, it drops all its workspaces.
      expect(toggleProject(picked, again[0]!).workspaceIds).toEqual(["wks_gone"]);
    });
-@@ -635,7 +635,7 @@ describe("filter options", () => {
+@@ -647,7 +647,7 @@ describe("filter options", () => {
        ({ ...sampleCards()[0]!, provider, location: { ...sampleCards()[0]!.location, workspaceId, projectId } }) as TaskCard;
      const pay = card("claude", "wks_p2", "prj_pay");
      const start: BoardParams = { ...EMPTY_PARAMS, query: "refund", labels: ["bug"], providers: ["codex"], workspaceIds: ["wks_w1"] };
@@ -4946,7 +4951,7 @@ index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a
      // One filter becomes the card's; search and labels stay.
      const agent = filterToCard(start, pay, workspaces, "agent");
      expect(agent).toEqual({ ...start, providers: ["claude"] });
-@@ -645,13 +645,13 @@ describe("filter options", () => {
+@@ -657,13 +657,13 @@ describe("filter options", () => {
      expect(workspace.workspaceIds).toEqual(["wks_p2"]);
      const project = filterToCard(workspace, pay, workspaces, "project");
      expect(project.workspaceIds).toEqual(["wks_p1", "wks_p2"]);
@@ -4962,7 +4967,7 @@ index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a
      expect(filterToCard(start, loose, workspaces, "project")).toBe(start);
    });
  
-@@ -670,16 +670,16 @@ describe("filter options", () => {
+@@ -682,16 +682,16 @@ describe("filter options", () => {
      const params: BoardParams = { ...EMPTY_PARAMS, labels: ["docs", "api"], workspaceIds: ["wks_p1", "wks_p2", "wks_w1", "wks_w2", "wks_s1"], providers: ["claude"], query: "ring" };
      const entries = groupChips(activeChips(params, defaults, buildFilterOptions(tasks, params), BOARD_STRINGS.zh), BOARD_STRINGS.zh);
      expect(entries.map((entry) => (isChipGroup(entry) ? `[${entry.label}]` : `${entry.kind}|${entry.value}`))).toEqual([
@@ -4983,7 +4988,7 @@ index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a
    });
  
    it("lists applied filters as chips that clear one at a time", () => {
-@@ -687,9 +687,9 @@ describe("filter options", () => {
+@@ -699,9 +699,9 @@ describe("filter options", () => {
      const options = buildFilterOptions(handle(), params);
      const chips = activeChips(params, defaults, options, BOARD_STRINGS.zh);
      expect(chips.map((chip) => `${chip.kind}|${chip.value}`)).toEqual([
@@ -4996,7 +5001,7 @@ index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a
        "包含|「ring」",
        "已完成|全部",
      ]);
-@@ -1045,9 +1045,9 @@ describe("tasks language", () => {
+@@ -1057,9 +1057,9 @@ describe("tasks language", () => {
    });
  
    it("names the board 任务 in Chinese", () => {
@@ -5010,10 +5015,10 @@ index 6fab4b756c31910d0b62d4d75352820de727a099..d5f0440c26d4222de85226cce9ed405a
  });
  
 diff --git a/test/unit/tasks-card-action-layout.test.ts b/test/unit/tasks-card-action-layout.test.ts
-index 02f7defe04423d9fc113665728a1c5c6f02a30d2..d15a05cbf55d36357ec2c6421c278e3056ef6b1d 100644
+index 1faab308..9a426d3a 100644
 --- a/test/unit/tasks-card-action-layout.test.ts
 +++ b/test/unit/tasks-card-action-layout.test.ts
-@@ -206,7 +206,7 @@ const row = () => renderer!.root.find((node) => typeof node.type === "string" &&
+@@ -210,7 +210,7 @@ const row = () => renderer!.root.find((node) => typeof node.type === "string" &&
  const questionRow = () => renderer!.root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-question-actions");
  const actionButtons = (node: ReactTestInstance) => node.findAll((child) => typeof child.type === "string" && child.props.accessibilityRole === "button");
  /** The labels a section request's controls row draws; its other labels are the request's answers. */
@@ -5022,7 +5027,7 @@ index 02f7defe04423d9fc113665728a1c5c6f02a30d2..d15a05cbf55d36357ec2c6421c278e30
  
  /** The labels drawn in the row itself; an open menu is a separate native layer. */
  function labelsOf(node: ReactTestInstance): ReactTestInstance[] {
-@@ -283,18 +283,18 @@ const WIDE_LATIN = ["Use the existing schema!", "Rebuild it from scratch."] as c
+@@ -287,18 +287,18 @@ const WIDE_LATIN = ["Use the existing schema!", "Rebuild it from scratch."] as c
  const CASES: Case[] = [
    // Every request kind as a tool permission: its answers under the divider, Stop (and Open) on the bar above.
    { name: "a mode request's Allow and Deny under Stop", card: modeInput, expected: { zh: ["允许", "拒绝", "停止"], en: ["Allow", "Deny", "Stop"] } },
@@ -5045,7 +5050,7 @@ index 02f7defe04423d9fc113665728a1c5c6f02a30d2..d15a05cbf55d36357ec2c6421c278e30
    { name: "a tool permission's Allow and Deny under an armed Stop", card: () => sample("sample-input"), props: { stopPhase: confirming }, expected: { zh: ["允许", "拒绝", "确认停止"], en: ["Allow", "Deny", "Confirm stop"] } },
    { name: "a tool permission's Allow and Deny under a parent's Stop with its menu open", card: parentAsking, openMenu: true, expected: { zh: ["允许", "拒绝", "停止"], en: ["Allow", "Deny", "Stop"] } },
    { name: "Answer beside a hugging Stop", card: question, props: { onOpen: () => {} }, expected: { zh: ["去回答", "停止"], en: ["Answer", "Stop"] } },
-@@ -303,13 +303,13 @@ const CASES: Case[] = [
+@@ -307,13 +307,13 @@ const CASES: Case[] = [
    // The widest options answered inline (QUICK_ANSWER_COLUMNS) wrap rather than run off the card or lose words.
    { name: "the widest CJK options beside Stop and Open", card: choice([WIDE_CJK[0], WIDE_CJK[1]]), props: { onOpen: () => {} }, wrap: true, expected: { zh: [...WIDE_CJK], en: [...WIDE_CJK] } },
    { name: "the widest Latin options beside Stop and Open", card: choice([WIDE_LATIN[0], WIDE_LATIN[1]]), props: { onOpen: () => {} }, wrap: true, expected: { zh: [...WIDE_LATIN], en: [...WIDE_LATIN] } },
@@ -5062,7 +5067,7 @@ index 02f7defe04423d9fc113665728a1c5c6f02a30d2..d15a05cbf55d36357ec2c6421c278e30
    { name: "a running Stop alone", card: () => sample("sample-running"), expected: { zh: ["停止"], en: ["Stop"] } },
  ];
 diff --git a/test/unit/tasks-card-hints.test.ts b/test/unit/tasks-card-hints.test.ts
-index 3c31a6855240010a5c3f9a111fa6ab2ca66a9c84..8ca5d9c9e48236d6a6e5dd432493ad5dc5dce656 100644
+index 3c31a685..8ca5d9c9 100644
 --- a/test/unit/tasks-card-hints.test.ts
 +++ b/test/unit/tasks-card-hints.test.ts
 @@ -87,8 +87,8 @@ describe("footer time hints", () => {
@@ -5078,7 +5083,7 @@ index 3c31a6855240010a5c3f9a111fa6ab2ca66a9c84..8ca5d9c9e48236d6a6e5dd432493ad5d
    });
  });
 diff --git a/test/unit/tasks-cards-web.test.ts b/test/unit/tasks-cards-web.test.ts
-index 10f37f89c26db1a46cf30f3273c2a1f12cebc0a6..f72f0781f8fc58f4cdae500104daf7c04c5fe129 100644
+index 6b3892b2..f4dd7e2a 100644
 --- a/test/unit/tasks-cards-web.test.ts
 +++ b/test/unit/tasks-cards-web.test.ts
 @@ -583,7 +583,7 @@ describe("TaskCardView on web", () => {
@@ -5242,16 +5247,16 @@ index 10f37f89c26db1a46cf30f3273c2a1f12cebc0a6..f72f0781f8fc58f4cdae500104daf7c0
      await act(async () => renderer.unmount());
    });
  
-@@ -1515,7 +1515,7 @@ describe("TaskCardView hover hints", () => {
-       expect(await show("title", { left: 134, top: 80, width: 260, height: 40 })).toBe(props("sample-running").card.title);
-       expect(openDetailsLayer).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ isConnected: true }), "below");
+@@ -1522,7 +1522,7 @@ describe("TaskCardView hover hints", () => {
+       expect((titleScroll.props.style as { maxHeight?: number }).maxHeight).toBeLessThanOrEqual(280);
        expect(await show("timer", { left: 180, top: 230, width: 60, height: 18 })).toBe("本轮已运行：12m 30s");
+       expect(root.findAll((node) => typeof node.type === "string" && node.props.testID === "task-card-hint-scroll")).toHaveLength(0);
 -      expect(await show("subtasks", { left: 112, top: 166, width: 80, height: 20 })).toBe("3 个子任务：2 运行中 · 1 已完成");
 +      expect(await show("subtasks", { left: 112, top: 166, width: 80, height: 20 })).toBe("3 个子代理：2 运行中 · 1 已完成");
  
        // Touch has no hover, and leaving the card closes the hint.
        await act(async () => listeners.get("pointerleave")!({}));
-@@ -1601,7 +1601,7 @@ describe("TaskCardView hover hints", () => {
+@@ -1673,7 +1673,7 @@ describe("TaskCardView hover hints", () => {
        await act(async () => listeners.get("pointerover")!({ pointerType: "mouse", target: mark("action-open-parent", { left: 300, top: 230, width: 28, height: 28 }) }));
        await act(async () => { vi.advanceTimersByTime(400); });
        const hint = root.find((node) => typeof node.type === "string" && node.props.testID === "task-card-hint");
@@ -5261,7 +5266,7 @@ index 10f37f89c26db1a46cf30f3273c2a1f12cebc0a6..f72f0781f8fc58f4cdae500104daf7c0
        await act(async () => row.props.onLayout({ nativeEvent: { layout: { width: 900 } } }));
        expect(keys()).not.toEqual(expect.arrayContaining(["action-open-parent", "action-open"]));
 diff --git a/test/unit/tasks-cards.test.ts b/test/unit/tasks-cards.test.ts
-index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2381e8db0 100644
+index 68cecbda..0810ae53 100644
 --- a/test/unit/tasks-cards.test.ts
 +++ b/test/unit/tasks-cards.test.ts
 @@ -425,7 +425,7 @@ describe("unavailable task operations", () => {
@@ -5452,7 +5457,37 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(hostByTestId(tree.root, "task-card-unread").props.style).flexGrow).toBe(0);
  
      await act(async () => tree.update(cardElement(sample("sample-running"), { onUnread })));
-@@ -2809,14 +2809,14 @@ describe("TaskCardView actions", () => {
+@@ -2775,25 +2775,25 @@ describe("TaskCardView actions", () => {
+     const onSubagentArchive = vi.fn();
+     const onOpenParent = vi.fn();
+     await act(async () => tree.update(cardElement(doneSub, { onUnread, onSubagentArchive, onOpen: onOpenParent })));
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["保持未读", "归档", "打开父任务"]);
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["保持未读", "归档", "打开父对话"]);
+     hostByTestId(tree.root, "task-card-unread").props.onPress();
+     expect(onUnread).toHaveBeenLastCalledWith(doneSub);
+     hostByTestId(tree.root, "task-card-archive").props.onPress();
+     expect(onSubagentArchive).toHaveBeenCalledWith(doneSub);
+     // Phone action bar on a done provider subagent.
+     await act(async () => tree.update(cardElement(doneSub, { compact: true, onUnread, onSubagentArchive, onOpen: onOpenParent })));
+-    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["保持未读", "归档", "打开父任务"]);
++    expect(texts(hostByTestId(tree.root, "task-card-actions"))).toEqual(["保持未读", "归档", "打开父对话"]);
+     // An archived provider subagent offers Unarchive and Open parent.
+     const archivedSub: TaskCard = { ...doneSub, lane: "archived", status: "archived", archived: "agent" };
+     const onSubagentUnarchive = vi.fn();
+     await act(async () => tree.update(cardElement(archivedSub, { onUnread, onSubagentArchive, onSubagentUnarchive, onOpen: onOpenParent })));
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["取消归档", "打开父任务"]);
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["取消归档", "打开父对话"]);
+     hostByTestId(tree.root, "task-card-unarchive").props.onPress();
+     expect(onSubagentUnarchive).toHaveBeenCalledWith(archivedSub);
+     // A remote provider subagent offers neither Keep unread nor Archive/Unarchive.
+     const remoteHost = { id: "studio", label: "Studio", local: false, online: true };
+     await act(async () => tree.update(cardElement({ ...doneSub, host: remoteHost }, { onUnread, onSubagentArchive, onOpen: onOpenParent })));
+-    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开父任务"]);
++    expect(texts(hostByTestId(tree.root, "task-card-control-row"))).toEqual(["打开父对话"]);
+   });
+ 
+   it("puts Unarchive where Open was on an archived task, spinning while it runs", async () => {
+@@ -2831,14 +2831,14 @@ describe("TaskCardView actions", () => {
      const row = hostByTestId(tree.root, "task-card-control-row");
      expect(flat(row.props.style)).toMatchObject({ flexDirection: "row", justifyContent: "flex-end" });
      // A subtask's Open parent sits before Open.
@@ -5469,7 +5504,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
    });
  
    it("keeps Open visible next to the question dialog button without hover", async () => {
-@@ -2826,9 +2826,9 @@ describe("TaskCardView actions", () => {
+@@ -2848,9 +2848,9 @@ describe("TaskCardView actions", () => {
      const tree = await render(cardElement(card, { onOpen, permissionButtons: permissionButtons(card.permission, "zh", true) }));
      const row = hostByTestId(tree.root, "task-card-answer-actions");
      expect(texts(row)).toContain("查看问题");
@@ -5481,7 +5516,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      const question = hostByTestId(tree.root, "task-card-permission");
      // The divider centers the label and wait together between its lines.
      const divider = hostByTestId(question, "task-card-question-divider");
-@@ -2850,47 +2850,47 @@ describe("TaskCardView actions", () => {
+@@ -2872,47 +2872,47 @@ describe("TaskCardView actions", () => {
    it("ends a phone card's action bar with Open, its arrow after the label", async () => {
      const onOpen = vi.fn();
      const running = await render(cardElement(sample("sample-running"), { compact: true, onOpen, onStop: () => {} }));
@@ -5542,7 +5577,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(hostByTestId(toolCard.root, "task-card-stop").props.style)).toMatchObject({ flexGrow: 0 });
      await act(async () => toolCard.unmount());
      const question = { ...input, permission: { requestId: "q", kind: "question" as const, title: "Which database?", summary: null, actions: [], remaining: 0 } };
-@@ -2975,7 +2975,7 @@ describe("TaskCardView actions", () => {
+@@ -2997,7 +2997,7 @@ describe("TaskCardView actions", () => {
      // A phone puts it in the action bar, at Stop's touch size.
      const phone = await render(cardElement(card, { onRead, compact: true }));
      const bar = phone.root.find((node) => node.props.testID === "task-card-actions");
@@ -5551,7 +5586,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(byLabel(bar, "标为已读").props.style)).toMatchObject({ flexGrow: 0 });
      expect(flat(byLabel(bar, "标为已读").props.style)).toMatchObject({ minHeight: 32, borderRadius: 7 });
    });
-@@ -2995,7 +2995,7 @@ describe("TaskCardView actions", () => {
+@@ -3017,7 +3017,7 @@ describe("TaskCardView actions", () => {
      // The parent's menu leads "stop only this" with the same icon.
      await act(async () => byLabel(tree.root, "停止选项").props.onPress());
      const [only] = tree.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
@@ -5560,7 +5595,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(icons(only!)).toEqual(["Power"]);
      await act(async () => tree.unmount());
      renderer = null;
-@@ -3029,10 +3029,10 @@ describe("TaskCardView actions", () => {
+@@ -3051,10 +3051,10 @@ describe("TaskCardView actions", () => {
      const card = sample("sample-running");
      const tree = await render(cardElement(card, { onStop }));
      await act(async () => byLabel(tree.root, "停止选项").props.onPress());
@@ -5573,7 +5608,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
          .props.onPress(),
      );
      expect(onStop).toHaveBeenCalledWith(card, { withChildren: true });
-@@ -3158,7 +3158,7 @@ describe("TaskCardView actions", () => {
+@@ -3180,7 +3180,7 @@ describe("TaskCardView actions", () => {
        parent: { id: "parent", title: "Parent", missing: false, archived: false } };
      const onRead = vi.fn();
      const tree = await render(cardElement(card, { compact: true, onRead, onOpen: vi.fn() }));
@@ -5582,7 +5617,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      act(() => hostByTestId(tree.root, "task-card-read").props.onPress());
      expect(onRead).toHaveBeenCalledWith(card);
    });
-@@ -3205,7 +3205,7 @@ describe("TaskCardView actions", () => {
+@@ -3227,7 +3227,7 @@ describe("TaskCardView actions", () => {
      byLabel(tree.root, "mac studio run check 运行中").props.onPress();
      expect(onReveal).toHaveBeenCalledWith("sub-1", base.id, undefined, base.id);
      expect(onOpen).not.toHaveBeenCalled();
@@ -5591,7 +5626,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(onOpen).toHaveBeenCalledWith(base.id);
    });
  
-@@ -3248,12 +3248,12 @@ describe("TaskCardView actions", () => {
+@@ -3270,12 +3270,12 @@ describe("TaskCardView actions", () => {
      expect(onSelect).toHaveBeenCalledWith(card);
      expect(onOpen).not.toHaveBeenCalled();
      // A subagent has no tab of its own, so its Open would be its parent's: Open parent alone.
@@ -5607,7 +5642,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      await act(async () => tree.update(cardElement(card, { onOpen, onSelect, onDetails, onStop })));
      expect(texts(hostByTestId(tree.root, "task-card-meta-parent"))).toEqual([base.title]);
      // Its id is a tool call's: the menu copies no session ID.
-@@ -3262,7 +3262,7 @@ describe("TaskCardView actions", () => {
+@@ -3284,7 +3284,7 @@ describe("TaskCardView actions", () => {
      const items = cardMenuSections(card, cardStrings("zh"), { copy: () => {}, open: () => {}, openParent: () => {}, revealParent: () => {}, children: 0 })[0]!.items;
      expect(items.map((item) => item.icon)).toEqual(["ArrowUpRight", "CornerLeftUp", "LocateFixed"]);
      const open = items.map((item) => item.label);
@@ -5616,7 +5651,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
    });
  
    it("offers host focus only for an openable online remote main task", () => {
-@@ -3289,7 +3289,7 @@ describe("TaskCardView actions", () => {
+@@ -3311,7 +3311,7 @@ describe("TaskCardView actions", () => {
      const sections = cardMenuSections(card, cardStrings("zh"), { copy() {}, stop, children: 2, childrenOnly: true });
      const items = sections.find((section) => section.key === "actions")!.items;
      expect(items).toHaveLength(1);
@@ -5625,7 +5660,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(items[0]!.submenu).toBeUndefined();
      items[0]!.onSelect?.();
      expect(stop).toHaveBeenCalledWith(true);
-@@ -3301,22 +3301,24 @@ describe("TaskCardView actions", () => {
+@@ -3323,22 +3323,24 @@ describe("TaskCardView actions", () => {
      const sections = cardMenuSections(card, cardStrings("zh"), {
        copy: () => {},
        children: 0,
@@ -5659,7 +5694,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      // Without the board's filters (a static preview), no Filter group.
      expect(cardMenuSections(card, cardStrings("zh"), { copy: () => {}, children: 0 }).some((section) => section.key === "filter")).toBe(false);
    });
-@@ -3470,7 +3472,7 @@ describe("TaskCardView actions", () => {
+@@ -3492,7 +3494,7 @@ describe("TaskCardView actions", () => {
      ]);
      expect(hostByTestId(groups[0]!, "status-running")).toBeDefined();
      expect(hostByTestId(groups[1]!, "status-done")).toBeDefined();
@@ -5668,7 +5703,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
    });
  });
  
-@@ -4029,7 +4031,7 @@ describe("TaskDetailCards", () => {
+@@ -4051,7 +4053,7 @@ describe("TaskDetailCards", () => {
      const onOpen = vi.fn();
      const tree = await render(details(sample("sample-running"), { onOpen, sessionTokens: { total: 15_322_587, cached: 14_943_278 } }));
      const header = hostByTestId(tree.root, "detail-header");
@@ -5677,7 +5712,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      // The turn's block: its clock, the session's tokens so far and the context ring (86% is past the warning line).
      const turn = hostByTestId(tree.root, "detail-turn");
      expect(texts(turn)).toEqual(["本轮计时", "12:30", "上一轮 18m", "累计 token", "15.3M", "缓存占 98%", "上下文", "86%", "172k / 200k"]);
-@@ -4188,7 +4190,7 @@ describe("TaskDetailCards", () => {
+@@ -4210,7 +4212,7 @@ describe("TaskDetailCards", () => {
      await act(async () => tree.update(details(inferred({}), { onJump, unarchive })));
      expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联", "取消归档"]);
      expect(icons(hostByTestId(tree.root, "detail-parent-tag"))).toEqual(["Archive"]);
@@ -5686,7 +5721,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      await act(async () => tree.update(details(inferred({ missing: false, archived: false }), { onJump, unarchive })));
      expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联"]);
      expect(icons(hostByTestId(tree.root, "detail-parent-tag"))).toEqual(["Info"]);
-@@ -4197,14 +4199,14 @@ describe("TaskDetailCards", () => {
+@@ -4219,14 +4221,14 @@ describe("TaskDetailCards", () => {
      await act(async () => tree.update(details(inferred({ archived: false }), { onJump, onOpen: vi.fn(), unarchive })));
      expect(texts(hostByTestId(tree.root, "detail-parent"))).toEqual(["多设备连接", "历史关联", "不在看板上"]);
      await act(async () => tree.update(details(inferred({ title: null, archived: null }), { onJump, unarchive }, "en")));
@@ -5704,7 +5739,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
        await act(async () => web.update(details(inferred({ missing: false, archived: false }), { onJump }, "en")));
        expect(hostByTestId(web.root, "detail-parent-tag").props.dataSet?.bctip).toContain("Parent is not currently archived");
      } finally {
-@@ -5289,7 +5291,7 @@ describe("TaskDetailCards", () => {
+@@ -5316,7 +5318,7 @@ describe("TaskDetailCards", () => {
      const bar = (card: TaskCard, more: Record<string, unknown> = {}) =>
        React.createElement(DetailActionBar, { card, theme: LIGHT, language: "zh", strings, onOpen: vi.fn(), ...more });
      const running = await render(bar(sample("sample-running"), { stop: { phase: "idle", onPress: vi.fn() } }));
@@ -5713,7 +5748,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      // Open uses the theme's accent outline, while the surface stays unchanged.
      const look = taskTokens(LIGHT).card;
      expect(flat(hostByTestId(running.root, "detail-bar-open").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: look.primaryBorder, borderWidth: 0.5 });
-@@ -5299,7 +5301,7 @@ describe("TaskDetailCards", () => {
+@@ -5326,7 +5328,7 @@ describe("TaskDetailCards", () => {
      const asking = await render(bar(card, { onPermission: vi.fn(), permissionButtons: permissionButtons(card.permission!, "zh") }));
      const labels = asking.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "button").map((node) => node.props.accessibilityLabel);
      // Deny, then allow, then the tab shrunk to a square at the right.
@@ -5722,7 +5757,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(byLabel(asking.root, "允许").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: look.primaryBorder });
      expect(flat(byLabel(asking.root, "拒绝").props.style)).toMatchObject({ backgroundColor: look.background, borderColor: taskTokens(LIGHT).danger });
      await act(async () => asking.unmount());
-@@ -5336,14 +5338,14 @@ describe("TaskDetailCards", () => {
+@@ -5363,14 +5365,14 @@ describe("TaskDetailCards", () => {
      // A done task: Archive as wide as its label, then Open taking the rest.
      const archive = { pending: vi.fn(() => false), press: vi.fn() };
      const done = await render(bar(sample("sample-done"), { archive }));
@@ -5739,7 +5774,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      const columns = done.root.findAll((node) => typeof node.type === "string" && ["detail-bar-unread", "detail-bar-archive", "detail-bar-open"].includes(node.props.testID));
      expect(columns.map((node) => node.props.testID)).toEqual(["detail-bar-unread", "detail-bar-archive", "detail-bar-open"]);
      expect(hostByTestId(done.root, "detail-bar-unread").findAll((node) => typeof node.type === "string" && node.props.testID === "unread-icon")).toHaveLength(1);
-@@ -5354,7 +5356,7 @@ describe("TaskDetailCards", () => {
+@@ -5381,7 +5383,7 @@ describe("TaskDetailCards", () => {
    it.each(["zh", "en"] as const)("names children-only stops consistently in the details and phone bar in %s", async (language) => {
      const card = { ...sample("sample-running"), stoppable: false, waitingOnSubtasks: true };
      const onPress = vi.fn();
@@ -5748,7 +5783,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      for (const surface of ["header", "bar"] as const) {
        const element = (phase: StopPhase) => surface === "header"
          ? details(card, { stop: { phase, onPress } }, language)
-@@ -5439,9 +5441,9 @@ describe("TaskDetailCards", () => {
+@@ -5466,9 +5468,9 @@ describe("TaskDetailCards", () => {
    it("leads the desktop header's actions with Open and ends the touch header's with it", async () => {
      const more = { onOpen: vi.fn(), stop: { phase: "idle", onPress: vi.fn() } };
      const desk = await render(details(sample("sample-running"), more));
@@ -5760,7 +5795,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
    });
  
    it("offers the card's Mark read in the details header and the phone's bar", async () => {
-@@ -5449,7 +5451,7 @@ describe("TaskDetailCards", () => {
+@@ -5476,7 +5478,7 @@ describe("TaskDetailCards", () => {
      const unread: TaskCard = { ...sample("sample-unread"), readable: true, openTab: false };
      const markRead = { pending: vi.fn(() => false), press: vi.fn() };
      const desk = await render(details(unread, { onOpen: vi.fn(), markRead }));
@@ -5769,7 +5804,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(icons(hostByTestId(desk.root, "detail-read"))).toEqual(["CheckCheck"]);
      // The unread green, as on the card; a failed card's stays plain.
      expect(flat(hostByTestId(desk.root, "detail-read").props.style)).toMatchObject({ borderColor: tokens.card.readBorder });
-@@ -5457,7 +5459,7 @@ describe("TaskDetailCards", () => {
+@@ -5484,7 +5486,7 @@ describe("TaskDetailCards", () => {
      expect(markRead.press).toHaveBeenCalledWith(unread);
      const failed: TaskCard = { ...unread, status: "failed" };
      await act(async () => desk.update(details(failed, { onOpen: vi.fn(), markRead, touch: true })));
@@ -5778,7 +5813,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(hostByTestId(desk.root, "detail-read").props.style)).toMatchObject({ borderColor: tokens.card.buttonBorder });
      // Not readable, or nothing to mark it with: no button.
      await act(async () => desk.update(details({ ...unread, readable: false }, { onOpen: vi.fn(), markRead })));
-@@ -5467,7 +5469,7 @@ describe("TaskDetailCards", () => {
+@@ -5494,7 +5496,7 @@ describe("TaskDetailCards", () => {
      const bar = (card: TaskCard, more: Record<string, unknown> = {}) =>
        React.createElement(DetailActionBar, { card, theme: LIGHT, language: "zh", strings: BOARD_STRINGS.zh.sidebar, onOpen: vi.fn(), markRead, ...more });
      const phone = await render(bar(unread));
@@ -5787,7 +5822,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(hostByTestId(phone.root, "detail-bar-read").props.style)).toMatchObject({ flexGrow: 0, borderColor: tokens.card.readBorder });
      // Working: the same label, dimmed, a spinner where the icon was, no second press.
      markRead.pending.mockReturnValue(true);
-@@ -5482,16 +5484,16 @@ describe("TaskDetailCards", () => {
+@@ -5509,16 +5511,16 @@ describe("TaskDetailCards", () => {
      const child: TaskCard = { ...sample("sample-child-1"), openTab: false };
      const parentId = child.parent!.id;
      const desk = await render(details(child, { onOpen }));
@@ -5807,7 +5842,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(hostByTestId(desk.root, "detail-open-parent").props.style)).toMatchObject({ flexGrow: 1 });
      // Its parent archived, it has nothing to open.
      await act(async () => desk.update(details({ ...subagent, parent: { ...child.parent!, archived: true } }, { onOpen })));
-@@ -5499,11 +5501,11 @@ describe("TaskDetailCards", () => {
+@@ -5526,11 +5528,11 @@ describe("TaskDetailCards", () => {
      // An archived parent's tab would not stay: no Open parent, as on the card.
      const archivedParent: TaskCard = { ...child, parent: { ...child.parent!, archived: true } };
      await act(async () => desk.update(details(archivedParent, { onOpen })));
@@ -5821,7 +5856,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(flat(hostByTestId(bar.root, "detail-bar-open-parent").props.style)).toMatchObject({ borderColor: taskTokens(LIGHT).card.primaryBorder });
      await act(async () => hostByTestId(bar.root, "detail-bar-open-parent").props.onPress());
      expect(onOpen).toHaveBeenLastCalledWith(parentId);
-@@ -5644,7 +5646,7 @@ describe("TaskDetailCards", () => {
+@@ -5679,7 +5681,7 @@ describe("TaskDetailCards", () => {
    it("shows hints and hover feedback on the detail chips", async () => {
      const card = { ...sample("sample-input"), labels: [{ name: "linear", color: null }] };
      const tree = await render(details(card));
@@ -5830,7 +5865,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
        const chip = hostByTestId(tree.root, id);
        expect(tree.root.findAll((node) => node.props.testID === id && node.props.tip === tip)).toHaveLength(1);
        const background = flat(chip.props.style).backgroundColor;
-@@ -5719,7 +5721,7 @@ describe("overlays in the board's menu chrome", () => {
+@@ -5754,7 +5756,7 @@ describe("overlays in the board's menu chrome", () => {
        // The menu panel's edge is its own half-point colour (`menuChrome().edge`).
        expect(flat(panel.props.style)).toMatchObject({ ...chromeOf(theme), borderColor: menuChrome(theme).edge });
        const rows = menu.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
@@ -5839,7 +5874,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
        for (const row of rows) expect(flat(row.props.style)).toMatchObject({ height: 30, borderRadius: 6, marginHorizontal: 4 });
        // Leading marks: Stop's Power; the parent and child task hierarchy.
        expect(icons(rows[0]!)).toEqual(["Power"]);
-@@ -5741,7 +5743,7 @@ describe("overlays in the board's menu chrome", () => {
+@@ -5776,7 +5778,7 @@ describe("overlays in the board's menu chrome", () => {
      await act(async () => byLabel(tree.root, "归档选项").props.onPress());
      const menu = hostByTestId(tree.root, "task-card-archive-split-menu");
      const rows = menu.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "menuitem");
@@ -5848,7 +5883,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      await act(async () => rows[1]!.props.onPress());
      expect(onArchive).toHaveBeenLastCalledWith(card.id, "tree");
    });
-@@ -6078,8 +6080,8 @@ describe("formatters", () => {
+@@ -6113,8 +6115,8 @@ describe("formatters", () => {
  
    it("summarises subtasks", () => {
      const children = sample("sample-running").children;
@@ -5859,7 +5894,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
    });
  
    it("derives the prototype's tokens from the host colours", () => {
-@@ -6196,16 +6198,16 @@ describe("responsive task actions", () => {
+@@ -6231,16 +6233,16 @@ describe("responsive task actions", () => {
          label.props.onLayout({ nativeEvent: { layout: { width: texts(label).join("").includes("父") ? 120 : 50 } } });
        }
      });
@@ -5882,7 +5917,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(texts(byLabel(tree.root, "停止"))).toEqual(["停止"]);
    });
  
-@@ -6257,10 +6259,10 @@ describe("TaskCardView long-press menu", () => {
+@@ -6292,10 +6294,10 @@ describe("TaskCardView long-press menu", () => {
      expect(onSelect).not.toHaveBeenCalled();
      expect(onDetails).not.toHaveBeenCalled();
      expect(rows(tree.root).map((row) => row.props.accessibilityLabel)).toEqual([
@@ -5895,7 +5930,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      expect(onStop).toHaveBeenCalledWith(card, { withChildren: true, dialog: true });
      expect(tree.root.findAll((node) => typeof node.type === "string" && node.props.testID === "task-card-menu")).toHaveLength(0);
    });
-@@ -6270,7 +6272,7 @@ describe("TaskCardView long-press menu", () => {
+@@ -6305,7 +6307,7 @@ describe("TaskCardView long-press menu", () => {
      const tree = await render(cardElement(sample("sample-running"), { compact }));
      const open = () => hostByTestId(tree.root, "task-card-sample-running").props.onLongPress({ nativeEvent: { pageX: 140, pageY: 280 } });
      await act(async () => open());
@@ -5905,7 +5940,7 @@ index 74374018f8a19372f3163b76950c5cb789213c4f..88cd553f964eda128ff9f2b571a9a1a2
      await act(async () => open());
      await act(async () => {
 diff --git a/test/unit/tasks-chunk-schedule.test.ts b/test/unit/tasks-chunk-schedule.test.ts
-index d482244eb5f31a9054b45c9e3f6dbc6c273750b4..f4282878a3949c517385bda690a48c5103475baa 100644
+index d482244e..f4282878 100644
 --- a/test/unit/tasks-chunk-schedule.test.ts
 +++ b/test/unit/tasks-chunk-schedule.test.ts
 @@ -164,7 +164,7 @@ describe("Tasks chunk timing, components", () => {
@@ -5976,19 +6011,19 @@ index d482244eb5f31a9054b45c9e3f6dbc6c273750b4..f4282878a3949c517385bda690a48c51
      expect(hooks.size).toBe(0);
      setTasksEnabled(true);
 diff --git a/test/unit/tasks-data.test.ts b/test/unit/tasks-data.test.ts
-index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e663f1b1590 100644
+index 59383cac..8705d1a4 100644
 --- a/test/unit/tasks-data.test.ts
 +++ b/test/unit/tasks-data.test.ts
 @@ -4,7 +4,7 @@ import TestRenderer, { act } from "react-test-renderer";
  import { afterEach, describe, expect, it, vi } from "vitest";
  import type { PaseoAgentListOptions, PaseoProject, PaseoProviderModelsResult } from "@getpaseo/client";
  import { activeStopChildren, stopTargets } from "../../client/tasks/actions/stop-targets";
--import { ATTENTION_CLEAR_HOLD_MS, LIST_RECOVERY_DELAYS_MS, START_IDLE_HOLD_MS, START_INIT_HOLD_MS, filterLanes, holdTasks, releaseTasksHolds, setLabelDefinitionsLoader, setTasksArchivedLane, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentLoader, useTaskCounts, useTasks, withActiveSubtasks, type CountScope, withLastTurn, withReadMark, withSubagentCards, withSubagents, withUnreadMark, setUnreadMarksLoader, setUnreadClearer, openedTask, planTitle, type LastTurnLoader, type TasksHandle } from "../../client/tasks/data";
-+import { ATTENTION_CLEAR_HOLD_MS, LIST_RECOVERY_DELAYS_MS, START_IDLE_HOLD_MS, START_INIT_HOLD_MS, filterLanes, holdTasks, releaseTasksHolds, setBotDefinitionsLoader, setLabelDefinitionsLoader, setTasksArchivedLane, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentLoader, useTaskCounts, useTasks, withActiveSubtasks, type CountScope, withLastTurn, withReadMark, withSubagentCards, withSubagents, withUnreadMark, setUnreadMarksLoader, setUnreadClearer, openedTask, planTitle, type LastTurnLoader, type TasksHandle } from "../../client/tasks/data";
+-import { ATTENTION_CLEAR_HOLD_MS, LIST_RECOVERY_DELAYS_MS, START_IDLE_HOLD_MS, START_INIT_HOLD_MS, filterLanes, holdTasks, releaseTasksHolds, setLabelDefinitionsLoader, setTasksArchivedLane, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentArchiveMarksLoader, setSubagentLoader, setTasksSyncLoader, setSubagentMarksLoader, useTaskCounts, useTasks, withActiveSubtasks, type CountScope, withLastTurn, withReadMark, withSubagentCards, withSubagents, withUnreadMark, setUnreadMarksLoader, setUnreadClearer, openedTask, planTitle, type LastTurnLoader, type TasksHandle } from "../../client/tasks/data";
++import { ATTENTION_CLEAR_HOLD_MS, LIST_RECOVERY_DELAYS_MS, START_IDLE_HOLD_MS, START_INIT_HOLD_MS, filterLanes, holdTasks, releaseTasksHolds, setBotDefinitionsLoader, setLabelDefinitionsLoader, setTasksArchivedLane, setLastTurnLoader, setParentOriginsLoader, setProjectIconsLoader, setReadMarksLoader, setSubagentArchiveMarksLoader, setSubagentLoader, setTasksSyncLoader, setSubagentMarksLoader, useTaskCounts, useTasks, withActiveSubtasks, type CountScope, withLastTurn, withReadMark, withSubagentCards, withSubagents, withUnreadMark, setUnreadMarksLoader, setUnreadClearer, openedTask, planTitle, type LastTurnLoader, type TasksHandle } from "../../client/tasks/data";
+ 
  import type { ProviderSubagent } from "../../shared/tasks-rpc";
  import { buildFilterOptions, shownFilterOptions } from "../../client/tasks/board/filter-options";
- import { EMPTY_PARAMS, toggleLabelItem } from "../../client/tasks/board/params";
-@@ -4904,7 +4904,10 @@ describe("Tasks data store", () => {
+@@ -4923,7 +4923,10 @@ describe("Tasks data store", () => {
      const oldMounted = await mountTasks(oldHost, "24h", false);
      try {
        // No label definitions: Linear's Bug red.
@@ -6000,7 +6035,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        expect(oldMounted.current.byId.get("a")?.openTab).toBe(true);
        oldMounted.current.requestProjectIcon("project-id");
        expect(oldHost.calls.some((call) => call.method === "projects.icon")).toBe(false);
-@@ -4922,7 +4925,10 @@ describe("Tasks data store", () => {
+@@ -4941,7 +4944,10 @@ describe("Tasks data store", () => {
      });
      const freshMounted = await mountTasks(freshHost, "24h", false);
      try {
@@ -6012,7 +6047,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        await act(async () => {
          freshMounted.current.requestProjectIcon("project-id");
          freshMounted.current.requestProjectIcon("project-id");
-@@ -4954,12 +4960,72 @@ describe("Tasks data store", () => {
+@@ -4973,12 +4979,72 @@ describe("Tasks data store", () => {
      });
      const mounted = await mountTasks(host, "24h", false);
      try {
@@ -6086,7 +6121,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
    it("applies live incremental label updates for recolor, add, rename and remove", async () => {
      const host = createFakePaseo({
        agents: [activeAgent("a", { status: "running" })],
-@@ -4970,23 +5036,23 @@ describe("Tasks data store", () => {
+@@ -4989,23 +5055,23 @@ describe("Tasks data store", () => {
      });
      const mounted = await mountTasks(host, "24h", false);
      try {
@@ -6115,7 +6150,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
          { name: "bug", color: "#7ba1d5" },
          { name: "urgent", color: "#6cae96" },
        ]);
-@@ -4996,8 +5062,8 @@ describe("Tasks data store", () => {
+@@ -5015,8 +5081,8 @@ describe("Tasks data store", () => {
          host.renameLabel("bug", { name: "defect", color: "amber" });
          await Promise.resolve();
        });
@@ -6126,7 +6161,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
          { name: "defect", color: "#b29d64" },
          { name: "urgent", color: "#6cae96" },
        ]);
-@@ -5008,8 +5074,8 @@ describe("Tasks data store", () => {
+@@ -5027,8 +5093,8 @@ describe("Tasks data store", () => {
          host.removeLabel("defect", { rewriteWorkspaces: false });
          await Promise.resolve();
        });
@@ -6137,7 +6172,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
          { name: "defect", color: fallbackLabelColor("defect") },
          { name: "urgent", color: "#6cae96" },
        ]);
-@@ -5021,8 +5087,8 @@ describe("Tasks data store", () => {
+@@ -5040,8 +5106,8 @@ describe("Tasks data store", () => {
          host.removeLabel("urgent");
          await Promise.resolve();
        });
@@ -6148,7 +6183,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
      } finally {
        mounted.unmount();
      }
-@@ -5042,16 +5108,17 @@ describe("Tasks data store", () => {
+@@ -5061,16 +5127,17 @@ describe("Tasks data store", () => {
      const mounted = await mountTasks(host, "24h", false);
      try {
        // Card label names equal the catalog display names for whitespace variants; filter options count and match them.
@@ -6168,7 +6203,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
          { id: "Needs Review", label: "Needs Review", color: "#6cacab", count: 1, on: false },
          { id: "Urgent", label: "Urgent", color: "#d88381", count: 1, on: false },
        ]);
-@@ -5063,17 +5130,18 @@ describe("Tasks data store", () => {
+@@ -5082,17 +5149,18 @@ describe("Tasks data store", () => {
          host.renameLabel("Urgent", { name: "URGENT", color: "red" }, { rewriteWorkspaces: false });
          await Promise.resolve();
        });
@@ -6189,7 +6224,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
          { id: "Needs Review", label: "Needs Review", color: "#6cacab", count: 1, on: false },
          { id: "URGENT", label: "URGENT", color: "#d88381", count: 1, on: true },
        ]);
-@@ -5164,7 +5232,7 @@ describe("Tasks data store", () => {
+@@ -5183,7 +5251,7 @@ describe("Tasks data store", () => {
      };
      const mounted = await mountTasks(host, "24h", false);
      try {
@@ -6198,7 +6233,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        expect(labelReads).toBe(1);
      } finally {
        mounted.unmount();
-@@ -5182,7 +5250,7 @@ describe("Tasks data store", () => {
+@@ -5201,7 +5269,7 @@ describe("Tasks data store", () => {
      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
      const mounted = await mountTasks(host, "24h", false);
      try {
@@ -6207,7 +6242,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        expect(host.calls.filter((call) => call.method === "workspaces.listLabels")).toHaveLength(1);
  
        await act(async () => {
-@@ -5196,7 +5264,7 @@ describe("Tasks data store", () => {
+@@ -5215,7 +5283,7 @@ describe("Tasks data store", () => {
          host.upsertLabel({ name: "bug", color: "sky" });
          await Promise.resolve();
        });
@@ -6216,7 +6251,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
  
        await act(async () => {
          await vi.advanceTimersByTimeAsync(LIST_RECOVERY_DELAYS_MS[0]! + 10);
-@@ -5205,14 +5273,14 @@ describe("Tasks data store", () => {
+@@ -5224,14 +5292,14 @@ describe("Tasks data store", () => {
        expect(mounted.current.error).toBeNull();
        expect(host.calls.filter((call) => call.method === "workspaces.listLabels")).toHaveLength(2);
        // Fresh snapshot from the recovered subscription picks up the recolor that happened while lost.
@@ -6233,7 +6268,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
      } finally {
        vi.useRealTimers();
        mounted.unmount();
-@@ -5232,7 +5300,7 @@ describe("Tasks data store", () => {
+@@ -5251,7 +5319,7 @@ describe("Tasks data store", () => {
      const mounted = await mountTasks(host, "24h", false);
      try {
        expect(mounted.current.error).toBe("labels unavailable");
@@ -6242,7 +6277,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
  
        host.failLabelLists(null);
        await act(async () => {
-@@ -5240,7 +5308,7 @@ describe("Tasks data store", () => {
+@@ -5259,7 +5327,7 @@ describe("Tasks data store", () => {
          for (let index = 0; index < 16; index += 1) await Promise.resolve();
        });
        expect(mounted.current.error).toBeNull();
@@ -6251,7 +6286,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        expect(host.calls.filter((call) => call.method === "workspaces.listLabels")).toHaveLength(2);
      } finally {
        vi.useRealTimers();
-@@ -5475,7 +5543,7 @@ describe("Tasks data store", () => {
+@@ -5494,7 +5562,7 @@ describe("Tasks data store", () => {
            host.upsertLabel({ name: "bug", color: "violet" });
            await Promise.resolve();
          });
@@ -6260,7 +6295,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        } finally {
          reopened.unmount();
        }
-@@ -5485,46 +5553,6 @@ describe("Tasks data store", () => {
+@@ -5504,46 +5572,6 @@ describe("Tasks data store", () => {
      }
    });
  
@@ -6307,7 +6342,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
    it("asks this host's daemon for no icon of another host's card's project", async () => {
      const host = createFakePaseo({
        agents: [activeAgent("a", { status: "running" })],
-@@ -7010,7 +7038,7 @@ describe("Tasks data store", () => {
+@@ -7029,7 +7057,7 @@ describe("Tasks data store", () => {
          ],
          projects: [PROJECT],
          withLabelsAndIcons: true,
@@ -6316,7 +6351,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        });
        const scope: CountScope = { filters: { ...EMPTY_FILTERS, providers: ["claude"] } };
        let current!: ReturnType<typeof useTaskCounts>;
-@@ -7027,14 +7055,14 @@ describe("Tasks data store", () => {
+@@ -7046,14 +7074,14 @@ describe("Tasks data store", () => {
        });
        try {
          expect(current.hidden?.map((card) => ({ id: card.id, labels: card.labels }))).toEqual([
@@ -6334,7 +6369,7 @@ index ceaefb89ee1388d3db87e0e203498d29b362bbac..e931ea3eadabb53ad6e8e4e729ba1e66
        } finally {
          act(() => renderer.unmount());
 diff --git a/test/unit/tasks-filter-scrollbar.test.tsx b/test/unit/tasks-filter-scrollbar.test.tsx
-index 48c74c4d9dca812e0241f1760a75cc5e59508550..1d542131d928bf1f2acea2b3614ee98aa41b938b 100644
+index 48c74c4d..1d542131 100644
 --- a/test/unit/tasks-filter-scrollbar.test.tsx
 +++ b/test/unit/tasks-filter-scrollbar.test.tsx
 @@ -310,8 +310,8 @@ describe("project filter", () => {
@@ -6349,7 +6384,7 @@ index 48c74c4d9dca812e0241f1760a75cc5e59508550..1d542131d928bf1f2acea2b3614ee98a
      const input = find("filter-sheet-project-header").find((node) => typeof node.type === "string" && node.props.accessibilityLabel === BOARD_STRINGS.zh.sheetSearch);
      act(() => input.props.onChangeText("payments"));
 diff --git a/test/unit/tasks-open-shortcut.test.ts b/test/unit/tasks-open-shortcut.test.ts
-index 3ec234d7cfe05271be0c5cd7ef930db7f1280660..f4a7bbc00254e95b45bdcd812d93259d25f58a66 100644
+index 3ec234d7..f4a7bbc0 100644
 --- a/test/unit/tasks-open-shortcut.test.ts
 +++ b/test/unit/tasks-open-shortcut.test.ts
 @@ -13,7 +13,7 @@ let listeners: Set<(event: KeyboardEvent) => void>;
@@ -6373,7 +6408,7 @@ index 3ec234d7cfe05271be0c5cd7ef930db7f1280660..f4a7bbc00254e95b45bdcd812d93259d
    it.each(["", "KeyY", "Shift+KeyY", "Mod+Mod+KeyY", "Mod+KeyUnknown", 4, {}])("rejects invalid stored shortcuts: %s", (value) => {
      expect(validTasksShortcut(value)).toBe(false);
 diff --git a/test/unit/tasks-prefetch.test.ts b/test/unit/tasks-prefetch.test.ts
-index f0272923980bea46db2beab2d83c4cf4c07ccb5e..31dffff29a8e942b960d83d9c7e97986a70b8b42 100644
+index 226bc074..d5579fed 100644
 --- a/test/unit/tasks-prefetch.test.ts
 +++ b/test/unit/tasks-prefetch.test.ts
 @@ -243,7 +243,7 @@ describe("Tasks board prefetch", () => {
@@ -6395,10 +6430,10 @@ index f0272923980bea46db2beab2d83c4cf4c07ccb5e..31dffff29a8e942b960d83d9c7e97986
      await closeBoard();
      await advance(BOARD_LINGER_MS - 1);
 diff --git a/test/unit/tasks-rename.test.tsx b/test/unit/tasks-rename.test.tsx
-index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4db5b6027b 100644
+index 97c7c273..64b42356 100644
 --- a/test/unit/tasks-rename.test.tsx
 +++ b/test/unit/tasks-rename.test.tsx
-@@ -436,7 +436,7 @@ describe("task card rename entry", () => {
+@@ -443,7 +443,7 @@ describe("task card rename entry", () => {
      (globalThis as { __rnMockOS?: string }).__rnMockOS = "web";
      onClose.mockClear();
      await act(async () => {
@@ -6407,7 +6442,7 @@ index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4d
      });
      expect(onClose).not.toHaveBeenCalled();
      expect(tree.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityLabel === cardStrings("en")[row]).length).toBeGreaterThan(0);
-@@ -499,7 +499,7 @@ describe("task card rename entry", () => {
+@@ -506,7 +506,7 @@ describe("task card rename entry", () => {
      vi.spyOn(Dimensions, "get").mockReturnValue({ width: 744, height: 720, scale: 2, fontScale: 1 });
      const bounds = { current: { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 150, 744, 300) } } as unknown as React.RefObject<import("react-native").View>;
      await act(async () => {
@@ -6416,7 +6451,7 @@ index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4d
          createNodeMock: (element) => (element.props as { testID?: string }).testID === "task-card-menu-stage" ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 744, 720) } : null,
        });
      });
-@@ -517,7 +517,7 @@ describe("task card rename entry", () => {
+@@ -524,7 +524,7 @@ describe("task card rename entry", () => {
      const bounds = { current: { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(280, 60, 1096, real - 60) } } as unknown as React.RefObject<import("react-native").View>;
      let stage: { width: number; height: number } = { width: real === 720 ? 1376 : 1032, height: first };
      await act(async () => {
@@ -6425,7 +6460,7 @@ index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4d
          createNodeMock: (element) => (element.props as { testID?: string }).testID === "task-card-menu-stage" ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, stage.width, stage.height) } : null,
        });
      });
-@@ -546,7 +546,7 @@ describe("task card rename entry", () => {
+@@ -553,7 +553,7 @@ describe("task card rename entry", () => {
      const stop = vi.fn();
      const select = vi.fn();
      await act(async () => {
@@ -6435,7 +6470,7 @@ index 14cd333af9ee3cf73cc4d330041a01d8b51b00c2..4caa167e37ed028c51eb301a094d2a4d
            ? { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(20, 40, width, height) }
            : null,
 diff --git a/test/unit/tasks-search-coverage.test.tsx b/test/unit/tasks-search-coverage.test.tsx
-index 94bba014e897c279b84b9f367b4adaba51e6edd9..70be4f9072a717b171d1795467855c083e313a22 100644
+index 94bba014..70be4f90 100644
 --- a/test/unit/tasks-search-coverage.test.tsx
 +++ b/test/unit/tasks-search-coverage.test.tsx
 @@ -56,7 +56,7 @@ it("folds the loaded count into the field as a bare badge and leaves notices out
@@ -6460,7 +6495,7 @@ index 94bba014e897c279b84b9f367b4adaba51e6edd9..70be4f9072a717b171d1795467855c08
    expect(button.props.hitSlop).toEqual({ top: 6, bottom: 6, left: 6, right: 6 });
    expect(button.props.style.minHeight).toBe(32);
 diff --git a/test/unit/tasks-server.test.ts b/test/unit/tasks-server.test.ts
-index f8d963854fa17b54f06b8e716b29ed47c2dc2ef6..7f1adf3eaf9c39af8b8a7d0213acebc34dd1446f 100644
+index 6c863078..3513cecd 100644
 --- a/test/unit/tasks-server.test.ts
 +++ b/test/unit/tasks-server.test.ts
 @@ -1,7 +1,7 @@
@@ -6888,8 +6923,25 @@ index f8d963854fa17b54f06b8e716b29ed47c2dc2ef6..7f1adf3eaf9c39af8b8a7d0213acebc3
      await expect(invoke(handlers, "tasks.read", { agentIds: ["agent-a", "agent-b"] })).resolves.toEqual({ ok: true, error: null });
      expect(clearAgentAttention).toHaveBeenCalledWith(["agent-a", "agent-b"]);
      expect(close).toHaveBeenCalledTimes(1);
+@@ -1119,3 +1133,16 @@ describe("Tasks server parent origins", () => {
+     }
+   });
+ });
++
++it("uses the injected daemon and embedded workspace API without a second session", async () => {
++  const daemon = { close: vi.fn() };
++  vi.stubGlobal("__paseoPluginHostDaemon", () => daemon);
++  try {
++    const { connectHostDaemon, workspaceApi } = await import("../../server/tasks/provider-subagents");
++    const embedded = {} as PaseoApi;
++    expect(await connectHostDaemon()).toBe(daemon);
++    expect(await workspaceApi(embedded)).toBe(embedded);
++  } finally {
++    vi.unstubAllGlobals();
++  }
++});
 diff --git a/test/unit/tasks-settings-page.test.ts b/test/unit/tasks-settings-page.test.ts
-index ce2877ea77f744fe36a25c8eedd22dafe2fb93b0..93842e1c6261992d731039129da0f0572aa49d92 100644
+index ce2877ea..93842e1c 100644
 --- a/test/unit/tasks-settings-page.test.ts
 +++ b/test/unit/tasks-settings-page.test.ts
 @@ -181,14 +181,14 @@ it("records, cancels, clears and restores the device shortcut without saving hos
@@ -6938,7 +6990,7 @@ index ce2877ea77f744fe36a25c8eedd22dafe2fb93b0..93842e1c6261992d731039129da0f057
      expect(preview.findAll((node) => typeof node.type === "string" && node.props.testID === "hidden-tasks-count")).toHaveLength(count === "none" ? 0 : 1);
    });
 diff --git a/test/unit/tasks-sidebar-model.test.ts b/test/unit/tasks-sidebar-model.test.ts
-index a647c78701318ce6e716869099a0400f8478556b..1f23d2132fe7f34afd09e3a34e231343d0409c34 100644
+index a647c787..1f23d213 100644
 --- a/test/unit/tasks-sidebar-model.test.ts
 +++ b/test/unit/tasks-sidebar-model.test.ts
 @@ -15,6 +15,7 @@ import {
@@ -6974,7 +7026,7 @@ index a647c78701318ce6e716869099a0400f8478556b..1f23d2132fe7f34afd09e3a34e231343
  
  describe("sidebar selection", () => {
 diff --git a/test/unit/tasks-sidebar-tips.test.tsx b/test/unit/tasks-sidebar-tips.test.tsx
-index cd02c3c5fd2e5b141e1409c7abdc9a49f4a2e76a..dcc72f2039aa36c875075bcd3e924b87edcc4afe 100644
+index 2bfe6fe8..c1eaecc6 100644
 --- a/test/unit/tasks-sidebar-tips.test.tsx
 +++ b/test/unit/tasks-sidebar-tips.test.tsx
 @@ -184,6 +184,92 @@ describe("sidebar action tips", () => {
@@ -7102,7 +7154,7 @@ index cd02c3c5fd2e5b141e1409c7abdc9a49f4a2e76a..dcc72f2039aa36c875075bcd3e924b87
      await act(async () => rows()[0]!.props.onPress());
      expect(board.setParams).toHaveBeenCalledOnce();
    });
-@@ -480,6 +566,7 @@ describe("sidebar action tips", () => {
+@@ -486,6 +572,7 @@ describe("sidebar action tips", () => {
      expect(iconSizes()).toEqual([14, 14, 14, 14]);
      await act(async () => tabsAt(30));
      expect(iconSizes()).toEqual([18, 18, 18, 18]);
@@ -7111,7 +7163,7 @@ index cd02c3c5fd2e5b141e1409c7abdc9a49f4a2e76a..dcc72f2039aa36c875075bcd3e924b87
      expect(tip(filter)).toBe("Claude");
      const controlHover = detailColors(taskTokens(THEME)).rowHover;
 diff --git a/test/unit/tasks-stop-control.test.tsx b/test/unit/tasks-stop-control.test.tsx
-index 244bd6e5302c75f54cd9a7447f3fc8a7b538d9f1..efe610294b1cb8ffc5c627752431701cfc65107e 100644
+index 244bd6e5..efe61029 100644
 --- a/test/unit/tasks-stop-control.test.tsx
 +++ b/test/unit/tasks-stop-control.test.tsx
 @@ -187,7 +187,7 @@ describe("split Stop button", () => {
