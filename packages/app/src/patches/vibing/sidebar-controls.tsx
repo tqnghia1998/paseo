@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { isEmbeddedFocusMode, isEmbeddedTasksView } from "./focus-mode";
+import { isEmbeddedFocusMode } from "./focus-mode";
 
 export function EmbeddedPluginHeader({
   pluginId,
@@ -8,8 +8,6 @@ export function EmbeddedPluginHeader({
   pluginId: string;
   children: ReactNode;
 }) {
-  if (!isEmbeddedFocusMode) return children;
-  if (pluginId === "paseo-bots") return null;
-  if (isEmbeddedTasksView && pluginId === "better-paseo") return null;
+  if (isEmbeddedFocusMode && pluginId === "paseo-bots") return null;
   return children;
 }
