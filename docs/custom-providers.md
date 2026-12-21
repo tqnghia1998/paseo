@@ -8,6 +8,31 @@ Field reference for `agents.providers` in `$PASEO_HOME/config.json`. Start with 
 
 Claude, Codex and OpenCode reject unknown keys. Keys and examples are in the [SDK guide](../public-docs/reference/sdk.md#provider-options).
 
+For a Claude session limited to an embedding host's configured MCP servers, set
+`providerOptions.restrictToConfiguredMcp` to `true`. This disables built-in tools,
+filesystem settings, implicit Paseo tools, and create/open configuration hooks
+for that session. Only the saved MCP configuration is passed to Claude, with
+strict MCP configuration and any exact preapprovals from `toolPolicy`.
+Configured MCP servers must enforce their own operation permissions; selecting
+this option does not make an arbitrary server safe.
+
+The restriction remains set across session reloads, including attempted generic
+option overrides. Replacing its MCP servers or tool grants requires a new
+host-authorized session binding. Provider defaults requesting the restriction
+are captured into the session before hooks run.
+
+Codex, OpenCode, Pi, Antigravity, and providers derived from them also accept this flag for
+tool-free planning, but reject nonempty configured MCP servers. Native tools and
+unexpected approvals/questions are denied. Codex also disables composer Plan
+mode so a hidden planner cannot wait for plan approval. Other provider families
+reject the flag rather than keeping their native tools enabled.
+
+Restricted Claude sessions retain allowlisted connection/model environment values from
+the user's Claude settings, with explicit runtime values taking precedence.
+They do not import settings-based tools, hooks, arbitrary environment variables,
+or project configuration. Project command execution belongs in a separately
+constrained host tool; it is not available through this Claude session.
+
 ## OpenCode with an existing v2 server
 
 Paseo uses an explicitly configured server first, then a healthy registered local v2 service, then its own helper. It never stops a reused service.

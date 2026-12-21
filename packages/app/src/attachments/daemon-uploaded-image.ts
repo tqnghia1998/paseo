@@ -5,6 +5,7 @@ import {
   retainPinnedUploadAttachmentId,
 } from "@/attachments/gc-retention";
 import { findExistingAttachment, persistAttachmentFromBytes } from "@/attachments/service";
+import { getAttachmentStore } from "@/attachments/store";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { buildDaemonUploadAttachmentId } from "@/attachments/utils";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
@@ -22,13 +23,21 @@ export function buildCacheKey(
   return [serverId ?? "local", image.id, image.path].join("\u0000");
 }
 
-export function acquireDaemonUploadedImage(input: {
+export async function acquireDaemonUploadedImage(input: {
   image: DaemonUploadedImageAttachment;
   client: Pick<DaemonClient, "readFile">;
   serverId?: string;
 }) {
   const { client, image, serverId } = input;
   const cacheKey = buildCacheKey(serverId, image);
+  const cached = uploadedImageCache.peek(cacheKey);
+  if (cached?.storageType === "web-indexeddb") {
+    const store = await getAttachmentStore();
+    // Other workspace frames may have collected bytes from an unmounted preview.
+    if (store.has && !(await store.has({ attachment: cached }))) {
+      uploadedImageCache.invalidate(cacheKey, cached);
+    }
+  }
   const localId = buildDaemonUploadAttachmentId(serverId, image.id);
   return uploadedImageCache.acquireRetained(cacheKey, async () => {
     const existing = await findExistingAttachment({
@@ -65,7 +74,7 @@ export async function acquireUserMessageImage(input: {
   serverId?: string;
 }): Promise<AttachmentMetadata> {
   if (input.image.storageType !== "daemon-upload") return input.image;
-  const retained = acquireDaemonUploadedImage({ ...input, image: input.image });
+  const retained = await acquireDaemonUploadedImage({ ...input, image: input.image });
   try {
     return await retained.promise;
   } finally {

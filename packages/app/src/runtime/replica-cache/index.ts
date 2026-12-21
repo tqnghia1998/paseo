@@ -938,6 +938,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     requiresAttention: agent.requiresAttention ?? false,
     backgroundWork: agent.backgroundWork,
     waitingOn: agent.waitingOn,
+    ...(agent.runningSubagentCount ? { runningSubagentCount: agent.runningSubagentCount } : {}),
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,

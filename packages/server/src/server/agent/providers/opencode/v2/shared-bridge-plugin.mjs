@@ -277,9 +277,10 @@ export async function registerSharedBridge(context) {
         await next;
         return {};
       },
-      refresh: async () => {
+      refresh: async (input) => {
         await context.provider.reload();
         await context.model.reload();
+        if (input?.scope === "providers") return {};
         await context.agent.reload();
         await context.command.reload();
         await context.skill.reload();

@@ -1,6 +1,11 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { useAddHost } from "@/hosts/add-host";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
+import {
+  getEmbeddedWorkspace,
+  isEmbeddedHostSectionAllowed,
+} from "@/patches/vibing/workspace-boundary";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
 import {
@@ -238,7 +243,10 @@ function isSectionAvailable(
   hardwareKeyboardPresent: boolean,
 ): boolean {
   if (item.hardwareKeyboardOnly && !hardwareKeyboardPresent) return false;
-  return (!item.desktopOnly || isDesktopApp) && (!item.webOnly || isWeb);
+  return (
+    (!item.desktopOnly || isDesktopApp || (isEmbeddedFocusMode && item.id === "shortcuts")) &&
+    (!item.webOnly || isWeb)
+  );
 }
 
 interface HostSectionItem {
@@ -397,7 +405,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
           </DropdownMenu>
         </SettingsRow>
         {isNative ? null : <ShowSetupAgainRow />}
-        <PluginExecutionBypassRow />
+        {!isEmbeddedFocusMode && <PluginExecutionBypassRow />}
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
       </SettingsCard>
     </SettingsSection>
@@ -1269,54 +1277,60 @@ function SettingsSidebar({
       </SidebarGroup>
       {hasHosts ? (
         <SidebarGroup label={t("settings.groups.host")}>
-          <HostPicker
-            activeServerId={activeHostServerId}
-            sortedHosts={sortedHosts}
-            onSelectHost={onSelectHost}
-            onAddHost={onAddHost}
-            enableBuiltInDaemonOption={enableBuiltInDaemonOption}
-            layout={layout}
-          />
-          {hostItems.map((item) => (
-            <SidebarHostSectionButton
-              key={item.id}
-              itemId={item.id}
-              label={t(item.labelKey)}
-              icon={item.icon}
-              isSelected={selectedHostSection === item.id}
-              onSelect={onSelectHostSection}
+          {!isEmbeddedFocusMode && (
+            <HostPicker
+              activeServerId={activeHostServerId}
+              sortedHosts={sortedHosts}
+              onSelectHost={onSelectHost}
+              onAddHost={onAddHost}
+              enableBuiltInDaemonOption={enableBuiltInDaemonOption}
+              layout={layout}
             />
-          ))}
+          )}
+          {hostItems
+            .filter((item) => isEmbeddedHostSectionAllowed(item.id))
+            .map((item) => (
+              <SidebarHostSectionButton
+                key={item.id}
+                itemId={item.id}
+                label={t(item.labelKey)}
+                icon={item.icon}
+                isSelected={selectedHostSection === item.id}
+                onSelect={onSelectHostSection}
+              />
+            ))}
         </SidebarGroup>
       ) : (
-        <SidebarGroup>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("settings.addHost")}
-            onPress={onAddHost}
-            testID="settings-add-host"
-            style={actionItemStyle}
-          >
-            <Plus size={densityIconSize(rt, "md")} color={theme.colors.foregroundMuted} />
-            <Text style={actionLabelStyle} numberOfLines={1}>
-              {t("settings.addHost")}
-            </Text>
-          </Pressable>
-          {enableBuiltInDaemonOption.visible ? (
+        !isEmbeddedFocusMode && (
+          <SidebarGroup>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t("settings.enableBuiltInDaemon")}
-              onPress={enableBuiltInDaemonOption.onPress}
-              testID="settings-enable-built-in-daemon"
+              accessibilityLabel={t("settings.addHost")}
+              onPress={onAddHost}
+              testID="settings-add-host"
               style={actionItemStyle}
             >
-              <Server size={densityIconSize(rt, "md")} color={theme.colors.foregroundMuted} />
+              <Plus size={densityIconSize(rt, "md")} color={theme.colors.foregroundMuted} />
               <Text style={actionLabelStyle} numberOfLines={1}>
-                {t("settings.enableBuiltInDaemon")}
+                {t("settings.addHost")}
               </Text>
             </Pressable>
-          ) : null}
-        </SidebarGroup>
+            {enableBuiltInDaemonOption.visible ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("settings.enableBuiltInDaemon")}
+                onPress={enableBuiltInDaemonOption.onPress}
+                testID="settings-enable-built-in-daemon"
+                style={actionItemStyle}
+              >
+                <Server size={densityIconSize(rt, "md")} color={theme.colors.foregroundMuted} />
+                <Text style={actionLabelStyle} numberOfLines={1}>
+                  {t("settings.enableBuiltInDaemon")}
+                </Text>
+              </Pressable>
+            ) : null}
+          </SidebarGroup>
+        )
       )}
     </>
   );
@@ -1552,6 +1566,8 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
   // The host the four sections scope to: the host on the active view, otherwise
   // the picker choice, otherwise the connected local daemon, otherwise the first host.
   const activeHostServerId = useMemo(() => {
+    const embedded = getEmbeddedWorkspace();
+    if (embedded) return embedded.serverId;
     if (
       view.kind === "host" ||
       view.kind === "project" ||
@@ -1788,7 +1804,7 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
   );
 
   const handleBackToWorkspace = useCallback(() => {
-    const canOpenSidebar = isCompactLayout && sortedHosts.length > 0;
+    const canOpenSidebar = !isEmbeddedFocusMode && isCompactLayout && sortedHosts.length > 0;
     confirmLeave(() => returnFromSettings({ kind: "root" }, { canOpenSidebar }));
   }, [confirmLeave, isCompactLayout, sortedHosts.length]);
 

@@ -995,6 +995,11 @@ export interface PaseoAgentHandle {
    */
   commands(options?: PaseoAgentCommandsOptions): Promise<PaseoAgentCommandsResult>;
   archive(): Promise<{ archivedAt: string }>;
+  /** Sets the agent's title; the daemon trims it and rejects a blank one. */
+  rename(name: string): Promise<void>;
+  suggestTitle(): Promise<string>;
+  /** Closes the agent and permanently removes its Paseo record. */
+  delete(): Promise<void>;
   detach(): Promise<void>;
   subscribe(handler: (update: PaseoAgentUpdate) => void): () => void;
 }
@@ -2144,6 +2149,17 @@ function createAgentHandleFactory(
           current = { ...current, archivedAt: result.archivedAt };
         }
         return result;
+      },
+      rename: async (name) => {
+        await daemonClient.updateAgent(id, { name });
+        if (current) {
+          current = { ...current, title: name.trim() };
+        }
+      },
+      suggestTitle: () => daemonClient.suggestAgentTitle(id),
+      delete: async () => {
+        await daemonClient.deleteAgent(id);
+        current = null;
       },
       detach: async () => {
         await daemonClient.detachAgent(id);

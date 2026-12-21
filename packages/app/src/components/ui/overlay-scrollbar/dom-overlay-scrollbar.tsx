@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, type RefObject } from "react";
+import { useCallback, useLayoutEffect, type RefObject } from "react";
 import { OverlayScrollbar, useOverlayScrollbarMetrics } from "./overlay-scrollbar";
 
 export function DomOverlayScrollbar({

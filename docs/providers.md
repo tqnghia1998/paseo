@@ -28,6 +28,21 @@ Some providers cancel a whole session, not one turn. A cancel still in flight th
 
 Never refuse an agent because its provider cannot take the tool policy. `AgentManager` answers the permission requests. A native hint to the provider only adds approvals. Narrowing what the provider offers belongs to `providerOptions`.
 
+The Vibing fork enables Codex `features.default_mode_request_user_input` for user-visible
+sessions so native questions work outside Plan mode. Set the provider option to `false` to opt
+out. Hidden utility agents retain their configured behavior. This does not write global Codex
+configuration, change command approvals, or turn ordinary assistant text into questions.
+
+User-visible Codex sessions also instruct the model to use blocking `request_user_input`
+and wait for the answer. Codex's `request_user_input_async` returns immediately, even when
+Paseo displays a question card; it must not be used when the user expects a pause. The policy
+is supplied on creation, resume, and each turn, preserving other developer instructions.
+When Paseo supplies no prompt override, retain the effective Codex `developer_instructions`
+from `config/read` before appending the policy. A failed read must reject startup rather
+than replace unknown native instructions. Explicit Paseo prompts keep their override behavior.
+If the blocking tool is unavailable, the model is instructed to ask in its final message
+and end the turn. This is a model instruction, not a transport-level block on async calls.
+
 ## Catalog
 
 - A draft metadata lookup must not create a provider session. It shows up as an empty session in import history.

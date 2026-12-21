@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useState, type ReactNode, type Ref } from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
 import { PressHighlight } from "./press-highlight";
 import type { PressHighlightProps } from "./press-highlight.types";
 
 /** A pill's visible height. A short label would otherwise clamp the corner radius. */
-export const PILL_HEIGHT = 32;
+export const PILL_HEIGHT = isEmbeddedFocusMode ? 24 : 32;
 /** The size of a pill's icon glyph. */
 export const PILL_ICON_SIZE = 14;
 
@@ -96,12 +97,13 @@ export const pillStyles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+    height: isEmbeddedFocusMode ? PILL_HEIGHT : undefined,
     minHeight: PILL_HEIGHT,
     paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1],
+    paddingVertical: isEmbeddedFocusMode ? 0 : theme.spacing[1],
     // Match the composer's 16px tangent point. The 32px floor prevents short labels from
     // clamping the radius and pulling the point where the curve meets the straight edge inward.
-    borderRadius: theme.borderRadius["2xl"],
+    borderRadius: isEmbeddedFocusMode ? PILL_HEIGHT / 2 : theme.borderRadius["2xl"],
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.borderAccent,
     backgroundColor: theme.colors.surface1,

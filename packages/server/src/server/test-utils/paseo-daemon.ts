@@ -22,6 +22,7 @@ interface TestPaseoDaemonOptions {
   authenticationOptions?: NonNullable<
     Parameters<typeof createPaseoDaemon>[2]
   >["authenticationOptions"];
+  worktreeCleanupToken?: string;
   daemonVersion?: string;
   desktopManaged?: boolean;
   downloadTokenTtlMs?: number;
@@ -247,6 +248,7 @@ async function prepareTestDaemonConfig(
   const listenPort = options.listenPort ?? 0;
   const listen = `${listenHost}:${listenPort}`;
   const config: PaseoDaemonConfig = {
+    worktreeCleanupToken: options.worktreeCleanupToken,
     listen,
     paseoHome,
     daemonVersion: options.daemonVersion,

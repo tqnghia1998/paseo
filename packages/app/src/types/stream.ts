@@ -394,6 +394,7 @@ function produceUserMessage(
     ...presentation,
     images: presentation.images ?? fallback.images,
     author: presentation.author ?? fallback.author,
+    attachments: presentation.attachments ?? fallback.attachments,
     clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
     messageId: incoming.messageId ?? existing.messageId,
     turnId: incoming.turnId ?? existing.turnId,
@@ -1365,14 +1366,16 @@ function appendUserMessage(
   turnId?: string,
   images?: UserMessageImageAttachment[],
   author?: UserMessageAuthor,
+  attachments?: AgentAttachment[],
 ): StreamItem[] {
   const { chunk, hasContent } = normalizeChunk(text);
   const hasImages = Boolean(images && images.length > 0);
-  if (!hasContent && !hasImages && !(keepEmpty && clientMessageId)) {
+  const hasAttachments = Boolean(attachments && attachments.length > 0);
+  if (!hasContent && !hasImages && !hasAttachments && !(keepEmpty && clientMessageId)) {
     return state;
   }
 
-  const chunkSeed = chunk.trim() || chunk || images?.[0]?.id || "image";
+  const chunkSeed = chunk.trim() || chunk || images?.[0]?.id || attachments?.[0]?.type || "image";
   const nextItem = createUserMessage({
     id: clientMessageId || messageId || createUniqueTimelineId(state, "user", chunkSeed, timestamp),
     clientMessageId,
@@ -1382,6 +1385,7 @@ function appendUserMessage(
     text: chunk,
     images,
     author,
+    attachments,
     timestamp,
   });
   return upsertUserMessage(state, nextItem);
@@ -2217,6 +2221,7 @@ function reduceTimelineEvent(
         event.turnId,
         toDaemonUploadedImageAttachments(item.images),
         item.author,
+        item.attachments,
       );
     case "assistant_message":
       if (index) index.ids ??= new Set(state.map((row) => row.id));
@@ -2616,8 +2621,11 @@ function buildCanonicalUserMessage(params: {
   const { tail, head, item, turnId, timestamp, timelineCursor } = params;
   const normalized = normalizeChunk(item.text);
   const images = toDaemonUploadedImageAttachments(item.images);
-  const hasContent = normalized.hasContent || Boolean(images?.length);
-  const fallbackKey = normalized.chunk.trim() || images?.[0]?.id || "image";
+  const attachments = item.attachments?.length ? item.attachments : undefined;
+  const hasContent =
+    normalized.hasContent || Boolean(images?.length) || Boolean(attachments?.length);
+  const fallbackKey =
+    normalized.chunk.trim() || images?.[0]?.id || attachments?.[0]?.type || "image";
   const canonical = createUserMessage({
     id:
       item.clientMessageId ||
@@ -2630,6 +2638,7 @@ function buildCanonicalUserMessage(params: {
     text: normalized.chunk,
     images,
     author: item.author,
+    attachments,
     timestamp,
   });
   return { canonical, hasContent };

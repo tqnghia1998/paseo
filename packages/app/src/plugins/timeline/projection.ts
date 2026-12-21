@@ -82,6 +82,8 @@ function sourceProviderSwitchTimelineItem(item: ProviderSwitchItem): AgentTimeli
 function sourceTimelineItem(item: StreamItem): AgentTimelineItem | null {
   switch (item.kind) {
     case "user_message":
+      // The transformer contract carries text and images; other attachments need the native row.
+      if (item.attachments?.length) return null;
       return sourceUserMessageTimelineItem(item);
     case "assistant_message":
       return {

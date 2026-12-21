@@ -4,6 +4,7 @@ import type { PluginListItem } from "@getpaseo/protocol/messages";
 import { useHostQueries } from "@/data/host-query";
 import { useDaemonConfigs } from "@/hooks/use-daemon-config";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
+import { scopePluginHosts } from "@/patches/vibing/workspace-boundary";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { pluginListQueryInput } from "@/plugins/plugin-list";
 import { pluginRegistry } from "@/plugins/registry";
@@ -76,7 +77,7 @@ export function usePluginHosts(): PluginHost[] {
   const configured = useHosts();
   const localServerId = useLocalDaemonServerId();
   const profiles = useMemo(
-    () => orderHostsLocalFirst(configured, localServerId),
+    () => orderHostsLocalFirst(scopePluginHosts(configured), localServerId),
     [configured, localServerId],
   );
   const serverIds = useMemo(() => profiles.map((host) => host.serverId), [profiles]);

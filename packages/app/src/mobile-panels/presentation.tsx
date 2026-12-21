@@ -1,9 +1,11 @@
 import { useId, useMemo, type ReactNode } from "react";
-import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { GestureDetector, type GestureType } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import { StyleSheet as ThemedStyleSheet } from "react-native-unistyles";
 import { isWeb } from "@/constants/platform";
 import { useLeadingRegionLayout, useTrailingRegionLayout } from "@/shell-layout";
+import { scrimOpacity } from "@/styles/scrim";
 import { useWindowChromeCorners, WindowChromeRootRegion } from "@/utils/desktop-window";
 import { usePanelStore, type MobilePanelView } from "@/stores/panel-store";
 import { isMobilePanelOverlayInteractive } from "./model";
@@ -106,7 +108,9 @@ export function MobilePanelOverlay({
             style={[StyleSheet.absoluteFill, docked && { display: "none" }]}
             testID={!docked && overlayOpen ? `${panel}-backdrop` : undefined}
           >
-            <PanelMotionView pointerEvents="none" style={backdropStyle} />
+            <View pointerEvents="none" style={themedStyles.scrimStrength}>
+              <PanelMotionView pointerEvents="none" style={backdropStyle} />
+            </View>
           </Pressable>
 
           <PanelMotionView testID={`${panel}-panel`} style={combinedPanelStyle}>
@@ -142,3 +146,11 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
 });
+
+// The black backdrop above animates its own opacity; this themed wrapper scales it with the canvas (styles/scrim.ts).
+const themedStyles = ThemedStyleSheet.create((theme) => ({
+  scrimStrength: {
+    ...ThemedStyleSheet.absoluteFill,
+    opacity: scrimOpacity(theme.scrimStrength),
+  },
+}));

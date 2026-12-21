@@ -37,3 +37,11 @@ All Markdown surfaces use one engine, `MarkdownRenderer`. Callers supply Markdow
 ## Verification
 
 Follow [QA](qa.md) and [mobile testing](mobile-testing.md). Check chat, file preview, plan and pull request content on iOS, Android and web.
+
+## Retained syntax tokens
+
+The shared JavaScript highlighter (`src/utils/highlight-cache.ts`) retains at most
+200 entries and 8 MiB of estimated source/token weight. The weight counts source
+keys, line arrays, token objects and text; it is an eviction policy, not a hard
+heap limit. Cache hits update LRU recency. Eviction leaves mounted consumers and
+conversation data intact; revisiting an evicted block tokenizes it again.

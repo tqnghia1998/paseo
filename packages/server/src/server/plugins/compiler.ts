@@ -1,8 +1,12 @@
 import { type ChildProcess, fork } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import fsPromises from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import pLimit, { type LimitFunction } from "p-limit";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import type * as build from "./compiler-build.js";
-import type { PluginManifest } from "./manifest.js";
+import { readDaemonPluginManifest, type PluginManifest } from "./manifest.js";
 import type { CompilerReply } from "./compiler-worker.js";
 
 export {
@@ -30,6 +34,8 @@ interface TaskResult {
 const IDLE_TIMEOUT_MS = 1_000;
 // Each worker holds a TypeScript heap and daemons run under a memory cap: do not scale with CPUs.
 const DEFAULT_POOL_SIZE = 2;
+export const DEFAULT_COMPILE_CACHE_DIR = path.join(os.tmpdir(), "paseo-v8-compile-cache");
+const PLUGIN_COMPILE_CACHE_SCHEMA = "v2";
 const source = import.meta.url.endsWith(".ts");
 const workerUrl = new URL(
   source ? "./compiler-worker.ts" : "./compiler-worker.js",
@@ -141,6 +147,10 @@ class CompilerSlot {
       serialization: "advanced",
       stdio: ["ignore", "inherit", "inherit", "ipc"],
       windowsHide: true,
+      env: {
+        ...process.env,
+        NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || DEFAULT_COMPILE_CACHE_DIR,
+      },
     });
     const exited = new Promise<void>((resolve) => {
       child.once("exit", () => resolve());
@@ -226,6 +236,97 @@ export function compilePlugin(entries: Parameters<typeof build.compilePlugin>[0]
   return runCompilerTask({ kind: "entries", entries });
 }
 
-export function compileDirectoryPlugin(directory: string, version: string, builtinId?: string) {
-  return runCompilerTask({ kind: "directory", directory, version, builtinId });
+async function computePluginDirectoryCacheKey(
+  directory: string,
+  version: string,
+  builtinId: string | undefined,
+  mode: "metadata" | "content",
+): Promise<string> {
+  const canonical = await fsPromises.realpath(directory);
+  const hash = createHash("sha256");
+  hash.update(`${PLUGIN_COMPILE_CACHE_SCHEMA}:${mode}\0${version}\0${builtinId ?? ""}\0`);
+  if (mode === "metadata") hash.update(`${canonical}\0`);
+  const visit = async (relative: string): Promise<void> => {
+    const names = (await fsPromises.readdir(path.join(canonical, relative))).sort();
+    for (const name of names) {
+      if (name === ".git" || name === ".vibing-bundle.json") continue;
+      const child = relative ? path.join(relative, name) : name;
+      const target = path.join(canonical, child);
+      const stats = await fsPromises.lstat(target, { bigint: true });
+      const posix = child.split(path.sep).join("/");
+      // Do not reuse compiled code when resolution depends on untracked inputs.
+      if (name === "node_modules" || (!stats.isDirectory() && !stats.isFile())) {
+        throw new Error("Uncacheable plugin input");
+      }
+      if (stats.isDirectory()) {
+        hash.update(`D:${posix}\0`);
+        await visit(child);
+      } else if (mode === "metadata") {
+        hash.update(`F:${posix}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}\0`);
+      } else {
+        hash.update(`F:${posix}:${stats.size}\0`);
+        hash.update(await fsPromises.readFile(target));
+        hash.update("\0");
+      }
+    }
+  };
+  await visit("");
+  return hash.digest("hex");
+}
+
+const CachedBundlesSchema = z.object({
+  serverBundle: z.string().min(1).nullable(),
+  clientBundle: z.string().min(1).nullable(),
+});
+
+async function readCachedPluginBundles(filePath: string): Promise<TaskResult["entries"] | null> {
+  try {
+    const cached = CachedBundlesSchema.parse(
+      JSON.parse(await fsPromises.readFile(filePath, "utf8")),
+    );
+    if (cached.serverBundle || cached.clientBundle) return cached;
+  } catch {}
+  return null;
+}
+
+async function writeCachedPluginBundles(
+  filePath: string,
+  { serverBundle, clientBundle }: TaskResult["entries"],
+): Promise<void> {
+  try {
+    await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
+    const tempFile = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    await fsPromises.writeFile(tempFile, JSON.stringify({ serverBundle, clientBundle }));
+    await fsPromises.rename(tempFile, filePath);
+  } catch {}
+}
+
+export async function compileDirectoryPlugin(
+  directory: string,
+  version: string,
+  builtinId?: string,
+  cacheHome?: string,
+): Promise<TaskResult["directory"]> {
+  // Prebuilding and explicit validation always compile from source. Runtime caches
+  // contain executable code, so keep both tiers inside the owning daemon's home.
+  const cacheFiles: string[] = [];
+  if (cacheHome) {
+    for (const mode of ["metadata", "content"] as const) {
+      const key = await computePluginDirectoryCacheKey(directory, version, builtinId, mode).catch(
+        () => null,
+      );
+      if (!key) break;
+      const file = path.join(cacheHome, ".plugin-compile-cache", `${key}.json`);
+      const cached = await readCachedPluginBundles(file);
+      if (cached) {
+        const manifest = await readDaemonPluginManifest({ directory, version, builtinId });
+        if (cacheFiles[0]) await writeCachedPluginBundles(cacheFiles[0], cached);
+        return { ...cached, manifest };
+      }
+      cacheFiles.push(file);
+    }
+  }
+  const compiled = await runCompilerTask({ kind: "directory", directory, version, builtinId });
+  await Promise.all(cacheFiles.map((file) => writeCachedPluginBundles(file, compiled)));
+  return compiled;
 }

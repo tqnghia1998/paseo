@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import ImportIcon from "lucide-react-native/icons/import";
 import { pillStyles } from "@/components/ui/pill";
+import { COMPOSER_PILL_DATASET } from "@/composer/pill-styles";
 import type { Theme } from "@/styles/theme";
 
 const ThemedImportIcon = withUnistyles(ImportIcon);
@@ -31,6 +32,7 @@ export function ComposerImportPill({ onPress, disabled = false }: ComposerImport
     <View style={styles.row}>
       <Pressable
         testID="composer-import-agent-pill"
+        dataSet={COMPOSER_PILL_DATASET}
         accessibilityRole="button"
         accessibilityLabel={t("importSession.title")}
         onPress={onPress}

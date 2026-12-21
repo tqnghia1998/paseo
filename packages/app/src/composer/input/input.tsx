@@ -71,6 +71,7 @@ import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import { collectImageFiles, filesToImageAttachments } from "@/utils/image-attachments-from-files";
+import { withDraftAttachmentCheckpoint } from "@/stores/draft-store";
 import { isRasterImageFile } from "@/attachments/file-types";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
@@ -92,6 +93,7 @@ import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { applyOrDeferLayoutUpdate, useLayoutCommitDeferral } from "@/utils/layout-commit-deferral";
+import { isEmbeddedLiveDesignMessaging } from "@/patches/vibing/focus-mode";
 import { RenderProfile } from "@/utils/render-profiler";
 import { ComposerInputPresentation } from "./presentation";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
@@ -564,15 +566,13 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
       if (!isConnected || !onAddImages) return didPasteFiles ? null : paste.text;
 
       const generation = pasteGenerationRef.current;
-      void filesToImageAttachments(imageFiles)
-        .then((pastedAttachments) => {
-          if (generation !== pasteGenerationRef.current || pastedAttachments.length === 0) return;
-          onAddImages(pastedAttachments);
-          return;
-        })
-        .catch((error) => {
-          console.error("[MessageInput] Failed to process pasted images:", error);
-        });
+      void withDraftAttachmentCheckpoint(async () => {
+        const pastedAttachments = await filesToImageAttachments(imageFiles);
+        if (generation !== pasteGenerationRef.current || pastedAttachments.length === 0) return;
+        onAddImages(pastedAttachments);
+      }).catch((error) => {
+        console.error("[MessageInput] Failed to process pasted images:", error);
+      });
       // Content copied with both text and an image keeps both. Other files handed to the
       // composer consume the paste, so their text stays out of the draft.
       return didPasteFiles ? null : paste.text || null;
@@ -1850,7 +1850,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
     const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
       supportsConfigurableComposerSendKeys,
-      hasHardwareKeyboard,
+      hasHardwareKeyboard: hasHardwareKeyboard || isEmbeddedLiveDesignMessaging,
       isElectron: getIsElectron(),
     });
     const composerSubmitBehavior = resolveComposerSubmitBehavior(
@@ -2407,6 +2407,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     paddingTop: COMPOSER_PADDING_TOP,
     paddingBottom: COMPOSER_PADDING_BOTTOM,
     paddingHorizontal: COMPOSER_PADDING_HORIZONTAL,
+
     ...(isWeb
       ? {
           transitionProperty: "border-color",

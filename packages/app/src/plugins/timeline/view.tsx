@@ -1,6 +1,6 @@
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
-import React, { type ComponentType, type CSSProperties, useMemo } from "react";
+import React, { type ComponentType, type CSSProperties, useCallback, useMemo } from "react";
 import { Text } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
@@ -17,6 +17,11 @@ import { toPluginTheme } from "../theme";
 import { resolvePluginPlatform } from "../platform";
 import { usePluginHostNavigation } from "../host-navigation";
 import { usePluginOpenScreen } from "../navigation";
+import {
+  ReplyFollowupsForkProvider,
+  replyFollowupsTimelineExtraProps,
+  type ReplyFollowupsForkHandler,
+} from "@/patches/vibing/reply-followups-fork";
 
 const pluginThemeMapping = (theme: Theme) => ({ theme: toPluginTheme(theme) });
 
@@ -44,19 +49,25 @@ function parseRendererData(
   }
 }
 
+interface PluginTimelineItemViewProps {
+  agentId: string;
+  workspaceId?: string;
+  item: PluginTimelineStreamItem;
+  serverId: string;
+  onForkReplyFollowup?: (
+    item: PluginTimelineStreamItem,
+    prompt: string,
+  ) => ReturnType<ReplyFollowupsForkHandler>;
+}
+
 function PluginTimelineItemBody({
   agentId,
   workspaceId,
   item,
   serverId,
   theme,
-}: {
-  agentId: string;
-  workspaceId?: string;
-  item: PluginTimelineStreamItem;
-  serverId: string;
-  theme: PluginTheme;
-}) {
+  onForkReplyFollowup,
+}: PluginTimelineItemViewProps & { theme: PluginTheme }) {
   const plugin = useInstalledPlugin(serverId, item.pluginId);
   const renderer = plugin?.timelineRenderers.find(
     (candidate) => candidate.kind === item.itemKind && candidate.version === item.version,
@@ -77,12 +88,22 @@ function PluginTimelineItemBody({
     }),
     [agentId, item.id, itemTimestampMs],
   );
+  const forkPrompt = useCallback<ReplyFollowupsForkHandler>(
+    (prompt) => onForkReplyFollowup?.(item, prompt),
+    [item, onForkReplyFollowup],
+  );
 
   if (!plugin || !renderer || !parsed) {
     return <TimelineItemUnavailable />;
   }
 
-  const Component = renderer.Component as ComponentType<PluginTimelineItemProps>;
+  const Component = renderer.Component as ComponentType<
+    PluginTimelineItemProps & Record<string, unknown>
+  >;
+  const extraProps = replyFollowupsTimelineExtraProps(
+    item,
+    onForkReplyFollowup ? forkPrompt : undefined,
+  );
   const props: PluginTimelineItemProps = {
     agentId,
     workspaceId,
@@ -99,7 +120,11 @@ function PluginTimelineItemBody({
       data: parsed.data,
     },
   };
-  const content = <Component {...props} />;
+  const content = (
+    <ReplyFollowupsForkProvider onForkPrompt={extraProps ? forkPrompt : undefined}>
+      <Component {...props} {...extraProps} />
+    </ReplyFollowupsForkProvider>
+  );
   return (
     <SurfaceErrorBoundary installation={plugin} resetKey={item.data} Surface={Component}>
       <PluginInstallationProvider plugin={plugin}>
@@ -113,12 +138,7 @@ function PluginTimelineItemBody({
 
 const ThemedPluginTimelineItemBody = withUnistyles(PluginTimelineItemBody);
 
-export function PluginTimelineItemView(props: {
-  agentId: string;
-  workspaceId?: string;
-  item: PluginTimelineStreamItem;
-  serverId: string;
-}) {
+export function PluginTimelineItemView(props: PluginTimelineItemViewProps) {
   return <ThemedPluginTimelineItemBody {...props} uniProps={pluginThemeMapping} />;
 }
 

@@ -1,3 +1,8 @@
+import { usePathname } from "expo-router";
+import { resolveChatContentMaxWidth } from "@/patches/vibing/chat-appearance";
+import { applyChiefTheme } from "@/patches/vibing/chief-theme";
+import { useHostThemeMode } from "@/patches/vibing/host-theme-mode";
+import { resolveEmbeddedThemeInput } from "@/patches/vibing/theme";
 import {
   createContext,
   type ReactNode,
@@ -61,6 +66,8 @@ function applyTheme({ preference, contributedTheme }: ApplyThemeInput): void {
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const { settings, updateSettings, isLoading } = useAppSettings();
+  const pathname = usePathname();
+  const contentMaxWidth = resolveChatContentMaxWidth(settings, pathname);
   const [hasAppliedAppearance, setHasAppliedAppearance] = useState(() => !isLoading);
   const usesPluginTheme = settings.theme === PLUGIN_THEME_PREFERENCE;
   const storedSnapshot = usesPluginTheme ? settings.pluginThemeSnapshot : null;
@@ -117,8 +124,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     syntaxTheme,
   } = settings;
   const appearanceInput = useMemo(
-    () =>
-      selectAppearanceInput({
+    () => ({
+      ...selectAppearanceInput({
         uiFontFamily,
         monoFontFamily,
         uiBaseFontSize,
@@ -127,6 +134,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
         contentWidth,
         syntaxTheme,
       }),
+      contentMaxWidth,
+    }),
     [
       uiFontFamily,
       monoFontFamily,
@@ -134,15 +143,30 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       contentFontSize,
       codeFontSize,
       contentWidth,
+      contentMaxWidth,
       syntaxTheme,
     ],
   );
+  // Embedded frames follow the host's light/dark mode in memory (never saved).
+  const hostMode = useHostThemeMode();
+  const themeInput = useMemo(
+    () =>
+      resolveEmbeddedThemeInput(
+        { preference: settings.theme, contributedTheme: selected },
+        options,
+        hostMode,
+      ),
+    [settings.theme, selected, options, hostMode],
+  );
+
   useLayoutEffect(() => {
     if (isLoading) return;
-    applyTheme({ preference: settings.theme, contributedTheme: selected });
+    applyTheme(themeInput);
     applyAppearance(appearanceInput);
+    // Chief frame only: re-apply its look after every update, which restores the host colours.
+    applyChiefTheme(hostMode);
     setHasAppliedAppearance(true);
-  }, [isLoading, selected, settings.theme, appearanceInput]);
+  }, [isLoading, themeInput, appearanceInput, hostMode]);
 
   const select = useCallback(
     (option: PluginThemeOption) => {

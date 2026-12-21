@@ -10,6 +10,14 @@ Cross-cutting invariants for agent state, recovery, residency, parentage, settle
 - **Cancellation contract:** `AgentSession` interrupt is idempotent and resolves only when the prior foreground turn can no longer run. If interruption rejects or times out, keep the active turn; accepting new work after an ambiguous interrupt creates a split-brain session.
 - **Process ownership on connect:** Provider `connect()` must dispose any process it spawned if initialization, resume, or hydration fails before registration with `AgentManager`.
 
+Embedded hosts may set `PASEO_IDLE_RUNTIME_TIMEOUT_MS` at daemon startup to a positive safe integer
+in milliseconds; invalid values keep the one-hour default. Vibing uses fifteen minutes. The same
+period restarts after protected work finishes.
+
+In the Vibing fork, **Archive finished** hides provider-owned rows in local client storage, so they
+stay hidden across iframe recreation and app restarts. Dismissals are scoped to host, parent and
+child, and a child that starts running again returns to the track.
+
 ## Relationships
 
 - **Tab vs archive split:** Closing a root-agent tab archives globally. Closing a subagent tab is layout-only (clears that client's `paseo.open-agent-tab.<client-id>` label). Parent archive detaches instead of cascading any child in another workspace or with any `true` open-tab label.

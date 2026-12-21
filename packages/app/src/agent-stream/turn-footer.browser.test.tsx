@@ -49,6 +49,7 @@ function renderCompletedFooter(timing: TurnTiming): void {
   act(() =>
     root.render(
       <CompletedTurnFooterRow
+        contentMaxWidth={820}
         strategy={createNativeStreamStrategy()}
         items={[reply]}
         timing={timing}
@@ -111,6 +112,7 @@ describe("turn stats", () => {
       root.render(
         <PortalProvider>
           <CompletedTurnFooterRow
+            contentMaxWidth={undefined}
             strategy={createNativeStreamStrategy()}
             items={[reply]}
             timing={COMPLETED_TIMING}
@@ -178,6 +180,7 @@ it("renders copy, fork, and duration for a plugin-projected assistant reply", ()
   act(() =>
     root.render(
       <CompletedTurnFooterRow
+        contentMaxWidth={undefined}
         strategy={createNativeStreamStrategy()}
         items={[projectedReply]}
         timing={COMPLETED_TIMING}
@@ -209,6 +212,7 @@ it("forks at the closing thought and offers no Copy action without a reply", asy
         <CompletedTurnFooterRow
           strategy={createNativeStreamStrategy()}
           items={[thought]}
+          contentMaxWidth={undefined}
           timing={COMPLETED_TIMING}
           startIndex={0}
           supportsTimelineCursor

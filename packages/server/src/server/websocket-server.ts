@@ -809,6 +809,7 @@ interface SocketSessionOptions {
   connectionLogger: pino.Logger;
   onMessage: (message: SessionOutboundMessage) => void;
   onMessageToSource?: (source: object, message: SessionOutboundMessage) => void | Promise<void>;
+  getServerInfo?: SessionOptions["getServerInfo"];
   onBinaryMessage?: (frame: Uint8Array) => void;
   onBinaryMessageToSource?: (source: object, frame: Uint8Array) => Promise<void>;
   getTransportBufferedAmount?: (source?: object) => number | null;
@@ -1066,6 +1067,11 @@ export class VoiceAssistantWebSocketServer {
   private unsubscribeWorkspaceMutations: (() => void) | null = null;
   private readonly browserToolsBroker: BrowserToolsBroker | null;
   private readonly hubRelationships: HubRelationshipManagement | null;
+  private readonly startingMessageQueue: Array<{
+    ws: WebSocketLike;
+    data: Buffer | ArrayBuffer | Buffer[] | string;
+    message: Extract<WSInboundMessage, { type: "session" }>;
+  }> = [];
   private connectionLifecycle: "starting" | "accepting" | "stopping" = "accepting";
   private readonly advertiseDaemonStatusRpc: boolean;
   private readonly advertiseRelayConfig: boolean;
@@ -1562,7 +1568,7 @@ export class VoiceAssistantWebSocketServer {
     hostnames: HostnamesConfig | undefined,
     callback: (res: boolean, code?: number, message?: string) => void,
   ): void {
-    if (this.connectionLifecycle !== "accepting") {
+    if (this.connectionLifecycle !== "accepting" && this.connectionLifecycle !== "starting") {
       callback(false, 503, "Server not ready");
       return;
     }
@@ -1629,7 +1635,7 @@ export class VoiceAssistantWebSocketServer {
         ...(password !== null ? { passwordOnOpen: password } : {}),
       };
       if (localIpc) this.ownerIpcSockets.add(ws);
-      await this.attachSocket(ws, request, undefined, false, opened);
+      await this.attachSocket(ws, request, undefined, true, opened);
     } finally {
       ws.resume();
     }
@@ -1825,11 +1831,25 @@ export class VoiceAssistantWebSocketServer {
 
   public prepareForShutdown(): void {
     this.connectionLifecycle = "stopping";
+    this.startingMessageQueue.length = 0;
   }
 
   public beginAcceptingConnections(): void {
     if (this.connectionLifecycle === "starting") {
       this.connectionLifecycle = "accepting";
+      const queued = this.startingMessageQueue.splice(0);
+      for (const item of queued) {
+        const conn = this.sessions.get(item.ws);
+        if (!conn) continue;
+        void this.dispatchSessionMessage(item.ws, conn, item.message).catch((error: unknown) => {
+          this.handleRawMessageError({
+            ws: item.ws,
+            data: item.data,
+            error,
+            log: conn.connectionLogger,
+          });
+        });
+      }
     }
   }
 
@@ -2402,6 +2422,7 @@ export class VoiceAssistantWebSocketServer {
         }
         await this.sendMessageToClientAndWait(source as WebSocketLike, wrapSessionMessage(msg));
       },
+      getServerInfo: () => (connection ? this.buildServerInfoStatusPayload(connection) : undefined),
       onBinaryMessage: (frame) => {
         if (!connection) {
           return;
@@ -2520,6 +2541,7 @@ export class VoiceAssistantWebSocketServer {
       permissions: options.permissions,
       onMessage: options.onMessage,
       onMessageToSource: options.onMessageToSource,
+      getServerInfo: options.getServerInfo,
       onBinaryMessage: options.onBinaryMessage,
       onBinaryMessageToSource: options.onBinaryMessageToSource,
       getTransportBufferedAmount: options.getTransportBufferedAmount,
@@ -5228,14 +5250,25 @@ export class VoiceAssistantWebSocketServer {
     return this.pluginSockets.has(ws);
   }
 
+  private maybeQueueStartingSessionMessage(
+    ws: WebSocketLike,
+    data: Buffer | ArrayBuffer | Buffer[] | string,
+    message: Extract<WSInboundMessage, { type: "session" }>,
+  ): boolean {
+    if (this.connectionLifecycle !== "starting" || this.isAnyPluginSocket(ws)) {
+      return false;
+    }
+    if (this.startingMessageQueue.length < 512) {
+      this.startingMessageQueue.push({ ws, data, message });
+    }
+    return true;
+  }
+
   private handleRawMessage(
     ws: WebSocketLike,
     data: Buffer | ArrayBuffer | Buffer[] | string,
   ): void {
-    if (
-      this.connectionLifecycle === "stopping" ||
-      (this.connectionLifecycle === "starting" && !this.isAnyPluginSocket(ws))
-    ) {
+    if (this.connectionLifecycle === "stopping") {
       return;
     }
 
@@ -5320,6 +5353,9 @@ export class VoiceAssistantWebSocketServer {
       }
 
       if (message.type === "session") {
+        if (this.maybeQueueStartingSessionMessage(ws, data, message)) {
+          return;
+        }
         void this.dispatchSessionMessage(ws, activeConnection, message).catch((error: unknown) => {
           this.handleRawMessageError({ ws, data, error, log: activeConnection.connectionLogger });
         });

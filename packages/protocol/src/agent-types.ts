@@ -279,6 +279,7 @@ export type ToolCallDetail =
       command: string;
       cwd?: string;
       output?: string;
+      stdin?: string;
       exitCode?: number | null;
     }
   | {
@@ -467,6 +468,13 @@ export interface UploadedImage {
 }
 
 export type UserMessageAuthor = z.infer<typeof UserMessageAuthorSchema>;
+export interface TimelineChatHistoryAttachment {
+  type: "text";
+  mimeType: "text/plain";
+  contextKind: "chat_history";
+  title?: string | null;
+  text: string;
+}
 
 export type AgentTimelineItem =
   | {
@@ -477,6 +485,7 @@ export type AgentTimelineItem =
       images?: UploadedImage[];
       /** The account that sent it, stamped by the daemon and never taken from a client. */
       author?: UserMessageAuthor;
+      attachments?: TimelineChatHistoryAttachment[];
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

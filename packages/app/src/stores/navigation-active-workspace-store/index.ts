@@ -2,7 +2,15 @@ import { openFirstVisitTabs } from "@/workspace-tabs/first-visit";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { usePanelStore } from "@/stores/panel-store";
 import { startupAsyncStorage } from "@/runtime/startup-storage";
+import {
+  embeddedWorkspaceRoute,
+  getEmbeddedWorkspace,
+  isEmbeddedRouteAllowed,
+} from "@/patches/vibing/workspace-boundary";
+import { isEmbeddedTasksView } from "@/patches/vibing/focus-mode";
+import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { useSyncExternalStore } from "react";
+import { router, type Href } from "expo-router";
 import {
   createLastWorkspaceSelectionStore,
   LAST_WORKSPACE_SELECTION_STORAGE_KEY,
@@ -26,6 +34,7 @@ import {
   useActiveWorkspaceSelection,
   useDeferredActiveWorkspaceSelection,
 } from "@/navigation/route-location";
+import { openEmbeddedTarget } from "@/patches/vibing/embedded-targets";
 
 export { useActiveWorkspaceRef, useActiveWorkspaceSelection, useDeferredActiveWorkspaceSelection };
 export type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
@@ -110,10 +119,26 @@ export function getIsLastWorkspaceSelectionHydrated(): boolean {
 }
 
 export function navigateToWorkspace(input: NavigateToWorkspaceInput): string {
+  if (!isEmbeddedRouteAllowed(buildHostWorkspaceRoute(input.serverId, input.workspaceId))) {
+    const route = embeddedWorkspaceRoute();
+    if (input.target && openEmbeddedTarget(input.target)) return route ?? "";
+    if (route) router.replace(route as Href);
+    return route ?? "";
+  }
   return navigateToWorkspacePure(input, navigateDeps());
 }
 
 export function navigateToLastWorkspace(): boolean {
+  if (isEmbeddedTasksView) {
+    if (router.canGoBack()) router.back();
+    else router.replace("/?view=tasks" as Href);
+    return true;
+  }
+  const embedded = getEmbeddedWorkspace();
+  if (embedded) {
+    navigateToWorkspace(embedded);
+    return true;
+  }
   return navigateToLastWorkspacePure({
     ...navigateDeps(),
     getLastWorkspaceSelection: () => lastWorkspaceSelectionStore.getSelection(),

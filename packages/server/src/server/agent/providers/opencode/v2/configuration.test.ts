@@ -4,6 +4,18 @@ import { V2Harness } from "../test-utils/v2-harness.js";
 import { applyResumeOverrides, controls, permissionRules } from "./configuration.js";
 
 describe("OpenCode v2 permission rules", () => {
+  test("a restricted planner has a wildcard deny despite authored allow rules", () => {
+    expect(
+      permissionRules({
+        provider: "opencode",
+        cwd: "/tmp/planner",
+        internal: true,
+        providerOptions: { restrictToConfiguredMcp: true, permission: "allow", auto_accept: true },
+        toolPolicy: { preapproved: [] },
+      }),
+    ).toEqual([{ action: "*", resource: "*", effect: "deny" }]);
+  });
+
   test("maps authored native permissions and exact injected MCP grants", () => {
     expect(
       permissionRules({

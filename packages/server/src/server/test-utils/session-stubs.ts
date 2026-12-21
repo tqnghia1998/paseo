@@ -64,6 +64,7 @@ export function asAgentManager(stub: {
   return createStub<SessionOptions["agentManager"]>({
     listBusyAgentIds: () => [],
     listProviderSubagentActivity: () => [],
+    getRunningSubagentCount: () => 0,
     getRetiredInternalAgent: () => null,
     effectiveOptionsFor: (_provider: string, own?: Record<string, unknown>) => own ?? {},
     resolveCapabilitiesFor: () => null,
@@ -434,6 +435,7 @@ export function createMessageReceiptsStub(): SessionOptions["messageReceipts"] {
   return {
     send: (input) => input.send(async () => {}),
     accept: (input) => input.admit(),
+    hasCompleted: async () => false,
   };
 }
 

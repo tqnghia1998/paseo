@@ -1,5 +1,5 @@
 import { getOverlayRoot } from "@/lib/overlay-root";
-import React, {
+import {
   act,
   Profiler,
   Suspense,

@@ -1,5 +1,6 @@
 import { getDisplayPlatform, type KeyboardInputEvent, useKeybindings } from "@/keyboard";
 import { useKeyboardShortcuts } from "@/keyboard/use-shortcuts";
+import { forwardChiefShortcut } from "@/patches/vibing/chief-shortcut";
 import {
   cancelWorkspaceSwitcherIfPending,
   handleWorkspaceSwitcherBlur,
@@ -32,7 +33,8 @@ export function useCoreKeyboardShortcuts(input: {
     // reveals the sidebar number badges. `null` when the user unassigned or
     // rebound the jump, so the badges never appear.
     badgeModifierKey: getWorkspaceIndexJumpModifierKey(getDisplayPlatform(), bindings),
-    claimKeyDown: (event) => isEscape(event) && cancelWorkspaceSwitcherIfPending(),
+    claimKeyDown: (event) =>
+      forwardChiefShortcut(event) || (isEscape(event) && cancelWorkspaceSwitcherIfPending()),
     keyUp: handleWorkspaceSwitcherKeyUp,
     blur: handleWorkspaceSwitcherBlur,
     handled: (result) => {

@@ -269,6 +269,8 @@ function createHarness(initialApprovals?: Record<string, Record<string, "approve
           throw new Error("Layouts are not used here");
         },
         openPanel() {},
+        insertComposerText() {},
+        observeComposerDrafts: () => () => {},
         addComposerPill: () => ({ update() {}, remove() {} }),
         addHeaderButton: () => ({ update() {}, remove() {} }),
         subscribe: () => {

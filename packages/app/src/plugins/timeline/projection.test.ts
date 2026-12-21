@@ -1,6 +1,6 @@
-import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { describe, expect, it, vi } from "vitest";
+import type { AgentAttachment, AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AttachmentMetadata } from "@/attachments/types";
 import {
   createPendingProviderSwitchItem,
@@ -79,6 +79,20 @@ const committedSwitch: AgentStreamEventPayload = {
     toSessionId: "session-2",
     context: { includedItems: 4, truncated: false, charCount: 120, budgetChars: 1000 },
   },
+};
+
+const replaceUserMessage: TimelineItemTransform = ({ item, sourceId }) => {
+  if (item.type !== "user_message") return undefined;
+  return [
+    {
+      type: "plugin",
+      id: sourceId,
+      pluginId: "better-paseo",
+      kind: "user-message",
+      version: 1,
+      data: { text: item.text },
+    },
+  ];
 };
 
 describe("plugin timeline projection", () => {
@@ -302,6 +316,57 @@ describe("plugin timeline projection", () => {
       ],
     );
     expect(rows[0].id).not.toBe(rows[1].id);
+  });
+
+  it("transforms plain-text user-message rows", () => {
+    const source: StreamItem = {
+      kind: "user_message",
+      id: "user-1",
+      text: "Update the page",
+      timestamp: new Date("2026-01-01T00:00:00.000Z"),
+    };
+    const transform = vi.fn(replaceUserMessage);
+
+    expect(projectPluginTimelineItems([source], transform)).toMatchObject([
+      {
+        kind: "plugin",
+        id: JSON.stringify(["better-paseo", "user-1", "user-1"]),
+        data: { text: "Update the page" },
+      },
+    ]);
+    expect(transform).toHaveBeenCalledOnce();
+  });
+
+  it.each<AgentAttachment>([
+    {
+      type: "text",
+      mimeType: "text/plain",
+      title: "Live Design context",
+      text: "Change the selected heading color",
+    },
+    {
+      type: "uploaded_file",
+      id: "file-1",
+      fileName: "requirements.txt",
+      mimeType: "text/plain",
+      size: 25,
+      path: "/repo/requirements.txt",
+    },
+  ])("keeps user-message rows with $type attachments native", (attachment) => {
+    const source: StreamItem = {
+      kind: "user_message",
+      id: "user-1",
+      text: "Update the page",
+      timestamp: new Date("2026-01-01T00:00:00.000Z"),
+      attachments: [attachment],
+    };
+    const transform = vi.fn(replaceUserMessage);
+
+    const projected = projectPluginTimelineItems([source], transform);
+
+    expect(projected).toEqual([source]);
+    expect(projected[0]).toBe(source);
+    expect(transform).not.toHaveBeenCalled();
   });
 
   it("does not expose mutable tool detail from stream state", () => {

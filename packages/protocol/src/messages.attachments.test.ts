@@ -561,4 +561,29 @@ describe("shared messages attachments", () => {
       text: "Plain text",
     });
   });
+
+  it("preserves optional chat_history attachments on user_message timeline items", () => {
+    const historyAttachment = {
+      type: "text" as const,
+      mimeType: "text/plain" as const,
+      contextKind: "chat_history" as const,
+      title: "Chat history",
+      text: "",
+    };
+
+    const withAttachments = AgentTimelineItemPayloadSchema.parse({
+      type: "user_message",
+      text: "Continue",
+      messageId: "msg-1",
+      clientMessageId: "client-1",
+      attachments: [historyAttachment],
+    });
+    expect(withAttachments).toEqual({
+      type: "user_message",
+      text: "Continue",
+      messageId: "msg-1",
+      clientMessageId: "client-1",
+      attachments: [historyAttachment],
+    });
+  });
 });

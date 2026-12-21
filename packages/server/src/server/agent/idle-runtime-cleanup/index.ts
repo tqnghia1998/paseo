@@ -15,6 +15,7 @@ export interface RuntimeCleanupCandidate {
 }
 interface Options {
   enabled: boolean;
+  idlePeriodMs?: number;
   runtimes(): readonly RuntimeCleanupCandidate[];
   isProtected?(agentId: string): boolean;
   logger: Pick<Logger, "debug" | "info" | "warn">;
@@ -41,6 +42,11 @@ export function createIdleRuntimeCleanup(options: Options) {
   let generation = 0;
   const isProtected = options.isProtected ?? (() => false);
   const now = options.now ?? Date.now;
+  const configuredIdlePeriodMs = options.idlePeriodMs ?? IDLE_PERIOD_MS;
+  const idlePeriodMs =
+    Number.isSafeInteger(configuredIdlePeriodMs) && configuredIdlePeriodMs > 0
+      ? configuredIdlePeriodMs
+      : IDLE_PERIOD_MS;
 
   function familyOf(root: RuntimeCleanupCandidate, runtimes: readonly RuntimeCleanupCandidate[]) {
     const family = new Map([[root.agentId, root]]);
@@ -89,12 +95,15 @@ export function createIdleRuntimeCleanup(options: Options) {
     }
     return { veto: false, failure };
   }
-  async function collect(): Promise<CollectionResult> {
+  // Vibing: `immediate` skips the idle period (and the enabled switch) for an explicit release;
+  // every eligibility check, family check and provider veto still applies.
+  async function collect(immediate = false): Promise<CollectionResult> {
     const result: CollectionResult = { collected: [], failures: [] };
     const sweepGeneration = generation;
-    const isCurrent = () => enabled && !stopped && generation === sweepGeneration;
+    const isCurrent = () => !stopped && (immediate || (enabled && generation === sweepGeneration));
     if (!isCurrent()) return result;
     const timestamp = now();
+    const isTooRecent = (idleSince: number) => !immediate && timestamp - idleSince < idlePeriodMs;
     const runtimes = options.runtimes();
     const blocks = new Map<object, ProbeBlock>();
     for (const runtime of runtimes) {
@@ -125,7 +134,7 @@ export function createIdleRuntimeCleanup(options: Options) {
           runtime.lastActivityAt,
           protectedAt.get(runtime.identity)?.at ?? 0,
         );
-        if (timestamp - idleSince < IDLE_PERIOD_MS) continue;
+        if (isTooRecent(idleSince)) continue;
         const revalidate = () => {
           const currentFamily = familyOf(runtime, options.runtimes());
           return (
@@ -166,6 +175,17 @@ export function createIdleRuntimeCleanup(options: Options) {
     });
     return collection;
   }
+  /** Vibing: close every eligible idle runtime now, after any sweep already running. */
+  async function release(): Promise<CollectionResult> {
+    for (let running = collection; running; running = collection) {
+      await running.catch(() => undefined);
+    }
+    if (stopped) return { collected: [], failures: [] };
+    collection = collect(true).finally(() => {
+      collection = null;
+    });
+    return collection;
+  }
   const schedule =
     options.schedule ??
     ((tick, intervalMs) => {
@@ -173,11 +193,17 @@ export function createIdleRuntimeCleanup(options: Options) {
       timer.unref();
       return () => clearInterval(timer);
     });
-  const cancel = schedule(() => {
-    void sweep().catch((error) => options.logger.warn({ err: error }, "Idle runtime sweep failed"));
-  }, 60_000);
+  const cancel = schedule(
+    () => {
+      void sweep().catch((error) =>
+        options.logger.warn({ err: error }, "Idle runtime sweep failed"),
+      );
+    },
+    Math.min(30_000, idlePeriodMs),
+  );
   return {
     sweep,
+    release,
     setEnabled(value: boolean) {
       if (enabled === value) return;
       enabled = value;

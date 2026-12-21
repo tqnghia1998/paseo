@@ -12,6 +12,8 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { useBotChatFork } from "@/patches/vibing/bot-chat-fork";
+import { isEmbeddedChiefView } from "@/patches/vibing/focus-mode";
 
 export type AssistantForkTarget = "tab" | "workspace";
 
@@ -32,6 +34,7 @@ function AssistantForkMenuPopover({
   isLocked,
   pendingTarget,
   onSelect,
+  allowWorkspaceFork,
   testID,
 }: {
   isOpen: boolean;
@@ -40,6 +43,7 @@ function AssistantForkMenuPopover({
   isLocked: boolean;
   pendingTarget: AssistantForkTarget | null;
   onSelect: (target: AssistantForkTarget) => () => Promise<void>;
+  allowWorkspaceFork: boolean;
   testID: string;
 }) {
   const { t } = useTranslation();
@@ -61,16 +65,18 @@ function AssistantForkMenuPopover({
         >
           {t("message.actions.forkInNewTab")}
         </DropdownMenuItem>
-        <DropdownMenuItem
-          closeOnSelect={false}
-          disabled={isLocked && pendingTarget !== "workspace"}
-          leading={forkIcon}
-          onSelect={onSelect("workspace")}
-          status={pendingTarget === "workspace" ? "pending" : undefined}
-          testID={`${testID}-new-workspace`}
-        >
-          {t("message.actions.forkInNewWorkspace")}
-        </DropdownMenuItem>
+        {allowWorkspaceFork ? (
+          <DropdownMenuItem
+            closeOnSelect={false}
+            disabled={isLocked && pendingTarget !== "workspace"}
+            leading={forkIcon}
+            onSelect={onSelect("workspace")}
+            status={pendingTarget === "workspace" ? "pending" : undefined}
+            testID={`${testID}-new-workspace`}
+          >
+            {t("message.actions.forkInNewWorkspace")}
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -81,6 +87,8 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
   testID = "assistant-fork-menu",
 }: AssistantForkMenuProps) {
   const { t } = useTranslation();
+  // Bots chats fork only into the same bot; they have no workspace to fork into.
+  const allowWorkspaceFork = useBotChatFork() === null;
   const { finePointer } = usePointerCapabilities();
   // Latch once enabled so fine -> coarse pointer switches keep trigger identity stable, while
   // touch-first mobile rows never mount Tooltip/TooltipTrigger/TooltipContent.
@@ -108,7 +116,7 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
 
   const handleSelect = useCallback(
     (target: AssistantForkTarget) => async () => {
-      if (isLocked) return;
+      if (isLocked || (target === "workspace" && !allowWorkspaceFork)) return;
       setPendingTarget(target);
       try {
         await onFork(target);
@@ -117,7 +125,7 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
         setIsOpen(false);
       }
     },
-    [isLocked, onFork],
+    [allowWorkspaceFork, isLocked, onFork],
   );
 
   const triggerStyle = useMemo(
@@ -147,6 +155,9 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
     </View>
   );
 
+  // Chief owns one fixed conversation and has no fork destination.
+  if (isEmbeddedChiefView) return null;
+
   return (
     <>
       {mountTooltip ? (
@@ -167,6 +178,7 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
           isLocked={isLocked}
           pendingTarget={pendingTarget}
           onSelect={handleSelect}
+          allowWorkspaceFork={allowWorkspaceFork}
           testID={testID}
         />
       ) : null}

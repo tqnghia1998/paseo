@@ -46,6 +46,7 @@ function createTestPlugin(): InstalledPlugin {
       rpc: (async () => null) as never,
       openSettings: () => {},
       openScreen: () => {},
+      insertComposerText: () => undefined,
       openSurface: () => {},
       composers: (() => []) as never,
       openPanel: () => {},

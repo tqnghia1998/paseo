@@ -42,10 +42,10 @@ import {
 import { usageReportsOn } from "./preferences";
 import type { UsageReportEntry, UsageView } from "./types";
 
-// The daemon caches each report for five minutes, so re-reading it is cheap.
-// An explicit refresh passes `forceRefresh` to bypass that cache.
+// Poll mounted usage views once a minute (the sidebar summary only while visible).
+// The daemon shares a one-minute cache across readers; explicit refreshes still bypass it.
 const REPORTS_STALE_TIME_MS = 60_000;
-const REPORTS_REFETCH_INTERVAL_MS = 5 * 60_000;
+const REPORTS_REFETCH_INTERVAL_MS = REPORTS_STALE_TIME_MS;
 // A failed report is asked for again this often; the daemon backs its own retries off from 30s.
 const FAILED_REPORTS_REFETCH_INTERVAL_MS = 60_000;
 
@@ -243,7 +243,7 @@ function useHostReportsQuery(
       UsageReportEntry[],
       ReturnType<typeof usageReportsQueryKey>
     >,
-    "enabled" | "refetchOnMount" | "refetchInterval"
+    "enabled" | "refetchOnMount" | "refetchInterval" | "refetchIntervalInBackground"
   >,
 ) {
   const queryClient = useQueryClient();
@@ -264,7 +264,11 @@ export function useHostUsage(serverId: string): { view: UsageView; refresh: () =
   const queryClient = useQueryClient();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const isSupported = useSessionStore((state) => supportsUsage(state.sessions[serverId]));
-  const query = useHostReportsQuery(serverId, { enabled: isSupported && setting.enabled });
+  const query = useHostReportsQuery(serverId, {
+    enabled: isSupported && setting.enabled,
+    refetchInterval: REPORTS_STALE_TIME_MS,
+    refetchIntervalInBackground: true,
+  });
   useLiveUsageReports(serverId, isConnected && isSupported && setting.enabled);
   const mutation = useMutation({
     mutationKey: [...usageReportsQueryKey(serverId), "refresh"],
@@ -306,24 +310,25 @@ export function useUsageHostReports({ serverId, shouldPoll = false }: UsageHostR
 } {
   const setting = useUsageSetting(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
+  const canReport = useHostReportsUsage(serverId ?? "");
   const query = useHostReportsQuery(serverId, {
-    enabled: setting.enabled,
+    enabled: canReport,
     // Respect `staleTimeMs` instead of the `"always"` default so hiding and
     // reopening the sidebar does not trigger an extra fetch or reset `dataUpdatedAt`, and do not
     // refetch stale cached reports when an inactive offscreen drawer warms up on idle.
     refetchOnMount: shouldPoll,
-    // Re-read after every update of the reports, so the next poll is due five minutes after the
+    // Re-read after every update of the reports, so the next poll is due one minute after the
     // last one landed, however often the summary was hidden in between.
     refetchInterval: shouldPoll ? pollDelay : false,
   });
-  useLiveUsageReports(serverId, setting.enabled);
+  useLiveUsageReports(serverId, canReport);
   if (serverId === null || !setting.ready) {
     return { reports: NO_REPORTS, settled: serverId === null };
   }
   if (!setting.enabled) return { reports: NO_REPORTS, settled: true };
   return {
     reports: query.data ?? NO_REPORTS,
-    settled: !isConnected || query.dataUpdatedAt > 0 || query.errorUpdatedAt > 0,
+    settled: !isConnected || !canReport || query.dataUpdatedAt > 0 || query.errorUpdatedAt > 0,
   };
 }
 
@@ -354,6 +359,8 @@ export function useAgentUsage(serverId: string, agentId: string): AgentUsageView
     // fetches again; retrying would hold the loading sentence for seconds instead.
     retry: false,
     staleTimeMs: REPORTS_STALE_TIME_MS,
+    refetchInterval: REPORTS_STALE_TIME_MS,
+    refetchIntervalInBackground: true,
   });
   useLiveUsageReports(serverId, isConnected && canReport);
   const { t } = useTranslation();

@@ -112,6 +112,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   lastActivityAt: z.string().optional(),
   lastUserMessageAt: z.string().nullable().optional(),
   title: z.string().nullable().optional(),
+  botAutoTitle: z.enum(["pending", "claimed"]).optional(),
   labels: z.record(z.string(), z.string()).default({}),
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
   lastStatus: AgentStatusSchema.default("closed"),
@@ -281,6 +282,20 @@ function preserveSameProviderSessionTruth(
   }
 }
 
+function resolveMergedBotAutoTitle(
+  existing: StoredAgentRecord | null | undefined,
+  overrides: {
+    hasTitleOverride: boolean;
+    options?: { botAutoTitle?: "pending"; preserveBotAutoTitle?: boolean };
+  },
+): StoredAgentRecord["botAutoTitle"] {
+  if (!existing) return overrides.options?.botAutoTitle;
+  if (!overrides.hasTitleOverride || overrides.options?.preserveBotAutoTitle) {
+    return existing.botAutoTitle;
+  }
+  return undefined;
+}
+
 function mergeStoredAgentSnapshot(
   agent: ManagedAgent,
   existing: StoredAgentRecord | null | undefined,
@@ -292,11 +307,17 @@ function mergeStoredAgentSnapshot(
       title?: string | null;
       internal?: boolean;
       previousSessions?: StoredPersistenceHandle[];
+      botAutoTitle?: "pending";
+      preserveBotAutoTitle?: boolean;
     };
   },
 ): StoredAgentRecord {
   const record = toStoredAgentRecord(agent, resolveSnapshotFields(agent, existing, overrides));
   preserveSameProviderSessionTruth(record, existing);
+  const botAutoTitle = resolveMergedBotAutoTitle(existing, overrides);
+  if (botAutoTitle !== undefined) {
+    record.botAutoTitle = botAutoTitle;
+  }
   if (existing && existing.archivedAt !== undefined) {
     record.archivedAt = existing.archivedAt;
   }
@@ -312,7 +333,7 @@ function mergeStoredAgentSnapshot(
   const previousSessions = overrides.hasPreviousSessionsOverride
     ? overrides.options?.previousSessions
     : existing?.previousSessions;
-  if (previousSessions && previousSessions.length > 0) {
+  if (previousSessions?.length) {
     record.previousSessions = previousSessions;
   }
   record.resumeOnStartup = stillOwesResume(existing, agent.lifecycle);
@@ -350,6 +371,7 @@ export interface AgentStorageOptions {
 export class AgentStorage {
   private readonly recordChangeListeners = new Set<AgentRecordChangeListener>();
   private readonly pendingWrites = new Map<string, Promise<void>>();
+  private readonly pendingRemovals = new Map<string, Promise<void>>();
   private readonly deleting = new Set<string>();
   /** Unarchived records. */
   private readonly active = new Map<string, StoredAgentRecord>();
@@ -607,12 +629,29 @@ export class AgentStorage {
     this.deleting.delete(agentId);
   }
 
-  async remove(agentId: string): Promise<void> {
-    const table = await this.load();
+  remove(agentId: string): Promise<void> {
+    const pending = this.pendingRemovals.get(agentId);
+    if (pending) return pending;
+    // Share the attempt so a failed delete cannot reopen writes during another delete.
+    const removal = this.removeOnce(agentId).finally(() => {
+      this.pendingRemovals.delete(agentId);
+    });
+    this.pendingRemovals.set(agentId, removal);
+    return removal;
+  }
+
+  private async removeOnce(agentId: string): Promise<void> {
     this.beginDelete(agentId);
-    await this.waitForPendingWrite(agentId);
-    const removed = this.read(table, agentId);
-    table.delete(agentId);
+    let removed: StoredAgentRecord | null;
+    try {
+      const table = await this.load();
+      await this.waitForPendingWrite(agentId);
+      removed = this.read(table, agentId);
+      table.delete(agentId);
+    } catch (error) {
+      this.abandonDelete(agentId);
+      throw error;
+    }
     this.evictRecord(agentId);
     if (removed) this.emitRecordChange({ previous: removed, next: null });
   }
@@ -623,6 +662,8 @@ export class AgentStorage {
       title?: string | null;
       internal?: boolean;
       previousSessions?: StoredPersistenceHandle[];
+      botAutoTitle?: "pending";
+      preserveBotAutoTitle?: boolean;
     },
   ): Promise<void> {
     await this.load();
@@ -681,10 +722,32 @@ export class AgentStorage {
 
   async setTitle(agentId: string, title: string): Promise<void> {
     await this.load();
-    await this.queueRecordMutation(agentId, (existing) => {
-      if (!existing) throw new Error(`Agent ${agentId} not found`);
-      return { ...existing, title };
+    await this.queueRecordMutation(agentId, (record) => {
+      if (!record) throw new Error(`Agent ${agentId} not found`);
+      return { ...record, title, botAutoTitle: undefined };
     });
+  }
+
+  async claimBotAutoTitle(agentId: string): Promise<boolean> {
+    await this.load();
+    let claimed = false;
+    await this.queueRecordMutation(agentId, (record) => {
+      if (record?.botAutoTitle !== "pending" || record.archivedAt) return null;
+      claimed = true;
+      return { ...record, botAutoTitle: "claimed" };
+    });
+    return claimed;
+  }
+
+  async finishBotAutoTitle(agentId: string, title: string): Promise<StoredAgentRecord | null> {
+    await this.load();
+    let updated: StoredAgentRecord | null = null;
+    await this.queueRecordMutation(agentId, (record) => {
+      if (record?.botAutoTitle !== "claimed" || record.archivedAt) return null;
+      updated = { ...record, title, botAutoTitle: undefined };
+      return updated;
+    });
+    return updated;
   }
 
   async flush(): Promise<void> {

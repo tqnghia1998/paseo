@@ -132,6 +132,24 @@ describe("cross-window draft storage sync", () => {
     expect(useDraftStore.getState().discardOrphanedWorkspaceDrafts(new Set())).toBe(false);
   });
 
+  it.each(["paseo-bots", "paseo-bots-live-design"])(
+    "keeps %s drafts during the orphaned workspace-tab sweep",
+    (context) => {
+      const key = buildDraftStoreKey({
+        serverId: "srv-1",
+        agentId: "",
+        draftId: `${context}:bot:workspace`,
+      });
+      useDraftStore.getState().saveDraftInput({
+        draftKey: key,
+        draft: { text: "unsent bot message", attachments: [] },
+      });
+
+      expect(useDraftStore.getState().discardOrphanedWorkspaceDrafts(new Set())).toBe(false);
+      expect(useDraftStore.getState().getDraftInput(key)?.text).toBe("unsent bot message");
+    },
+  );
+
   it("flushes locally staged typing before merging a delayed peer storage update", () => {
     const store = useDraftStore.getState();
     useDraftStore.setState({

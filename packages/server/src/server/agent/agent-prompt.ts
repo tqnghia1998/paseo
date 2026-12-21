@@ -29,9 +29,10 @@ export type AgentRunController = Pick<
   | "replaceAgentRun"
   | "steerOrReplaceActiveTurn"
   | "streamAgent"
-> & {
-  reloadAgentSession(agentId: string): Promise<unknown>;
-};
+> &
+  Partial<Pick<AgentManager, "streamIdleAgent">> & {
+    reloadAgentSession(agentId: string): Promise<unknown>;
+  };
 
 export class AgentTurnBusyError extends Error {}
 
@@ -49,11 +50,12 @@ export class AgentTurnStartTimeoutError extends Error {
 }
 
 export interface StartAgentRunOptions {
-  idleOnly?: boolean;
   admit?: () => boolean;
   /** Called after selecting the run, before consuming its events. */
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
   replaceRunning?: boolean;
+  /** Admit only a new idle, unarchived turn; never steer or replace. */
+  idleOnly?: boolean;
   activeTurnBehavior?: ActiveTurnBehavior;
   runOptions?: AgentRunOptions;
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
@@ -189,6 +191,12 @@ async function steerOrReplaceActiveRun(
   return null;
 }
 
+// Daemon-queued messages use an admission callback. Chief sends directly and
+// needs its final eligibility check under the agent's lifecycle lock.
+function needsStrictIdleAdmission(options: StartAgentRunOptions | undefined): boolean {
+  return options?.idleOnly === true && !options.admit;
+}
+
 async function startOrReplaceRun(
   agentManager: AgentRunController,
   agentId: string,
@@ -200,6 +208,12 @@ async function startOrReplaceRun(
   replaced: boolean;
 }> {
   const submissionOptions = toSubmissionOptions(options?.runOptions, options ?? {});
+  if (needsStrictIdleAdmission(options) && agentManager.streamIdleAgent) {
+    return {
+      iterator: await agentManager.streamIdleAgent(agentId, prompt, submissionOptions, promptStart),
+      replaced: false,
+    };
+  }
   const replaced = Boolean(options?.replaceRunning && agentManager.hasInFlightRun(agentId));
   const iterator = replaced
     ? await agentManager.replaceAgentRun(agentId, prompt, submissionOptions, promptStart)
@@ -244,6 +258,27 @@ export function agentTakeoverHooks(agentManager: AgentManager) {
   };
 }
 
+async function tryRunPromptOutOfBand(
+  agentManager: AgentRunController,
+  agentId: string,
+  prompt: AgentPromptInput,
+  options: StartAgentRunOptions | undefined,
+): Promise<boolean> {
+  if (needsStrictIdleAdmission(options)) return false;
+  const admit = options?.admit;
+  const admitCommand = admit
+    ? () => {
+        if (!admit()) throw new Error("Queued agent message was withdrawn");
+      }
+    : undefined;
+  return agentManager.tryRunOutOfBand(
+    agentId,
+    prompt,
+    toSubmissionOptions(options?.runOptions, options ?? {}),
+    admitCommand,
+  );
+}
+
 export async function startAgentRun(
   agentManager: AgentRunController,
   agentId: string,
@@ -267,24 +302,11 @@ export async function startAgentRun(
   // Out-of-band commands (e.g. /goal pause) must run WITHOUT canceling an
   // in-flight turn — replaceAgentRun would interrupt the running turn. The
   // intercept lives at this layer so it covers every prompt entrypoint.
-  const admit = options?.admit;
-  const admitCommand = admit
-    ? () => {
-        if (!admit()) throw new Error("Queued agent message was withdrawn");
-      }
-    : undefined;
-  if (
-    await agentManager.tryRunOutOfBand(
-      agentId,
-      prompt,
-      toSubmissionOptions(options?.runOptions, options ?? {}),
-      admitCommand,
-    )
-  ) {
+  if (await tryRunPromptOutOfBand(agentManager, agentId, prompt, options)) {
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
-  const promptStart = new ForegroundPromptStart(agentId, admit);
+  const promptStart = new ForegroundPromptStart(agentId, options?.admit);
   try {
     return await startAgentRunWithPluginRecovery(
       agentManager,
@@ -337,7 +359,7 @@ async function startAgentRunInner(
       try {
         await drainAgentRunIterator(iterator);
       } catch (error) {
-        if (!isStaleProviderSessionError(error)) throw error;
+        if (needsStrictIdleAdmission(options) || !isStaleProviderSessionError(error)) throw error;
         logger.info(
           { agentId, err: error },
           "Provider session went stale; reopening from persistence",
@@ -390,7 +412,6 @@ export async function unarchiveAgentState(
 }
 
 export interface SendPromptToAgentParams {
-  idleOnly?: boolean;
   admit?: StartAgentRunOptions["admit"];
   /** Awaited after the agent is loaded and its mode is set, before the prompt is handed to a run. */
   beforeDispatch?: () => Promise<void>;
@@ -427,6 +448,8 @@ export interface SendPromptToAgentParams {
    * already-acknowledged queued message is not cleared by re-archiving.
    */
   rearchiveOnLoadFailure?: () => boolean;
+  /** Strict system delivery: reject archived or busy chats instead of skipping/replacing. */
+  idleOnly?: boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
   logger: Logger;
@@ -546,6 +569,7 @@ async function resolvePromptSource(
  *
  * When `unarchive` is false and the agent is archived, the call is a silent
  * no-op (returns the normal turn-start disposition) — the agent is not run.
+ * idleOnly opts into strict admission and rejects archived/busy agents instead.
  */
 export async function sendPromptToAgent(
   params: SendDirectPromptParams,
@@ -592,6 +616,7 @@ export async function sendPreparedPromptToAgent(
   let archivedAtToRestore: string | null = null;
   if (record?.archivedAt) {
     if (!unarchive) {
+      if (params.idleOnly && !params.admit) throw new Error("Agent is archived");
       return { disposition: "turn_started", started: Promise.resolve() };
     }
     if (await unarchiveAgentState(params.agentStorage, params.agentManager, params.agentId)) {

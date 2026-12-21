@@ -2,6 +2,7 @@ import type { SelectedFile } from "@/attachments/selected-file";
 import {
   type ImageSendClient,
   type ImageUploadClient,
+  type PreparedImagePayload,
   prepareImageAttachmentsForSend,
   withRetainedAttachments,
 } from "@/attachments/service";
@@ -92,7 +93,7 @@ export interface ComposerSendClient extends ImageSendClient {
 }
 
 export interface ComposerCancelClient {
-  cancelAgent: (agentId: string) => Promise<void> | void;
+  cancelAgent: (agentId: string, options?: { preventAutoResume?: boolean }) => Promise<void> | void;
 }
 
 export interface MessageSubmissionWriter {
@@ -198,7 +199,7 @@ export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<vo
   if (!input.isAgentRunning) return null;
   if (!input.isConnected || !input.client) return null;
   try {
-    return Promise.resolve(input.client.cancelAgent(input.agentId));
+    return Promise.resolve(input.client.cancelAgent(input.agentId, { preventAutoResume: true }));
   } catch (error) {
     return Promise.reject(error);
   }
@@ -213,6 +214,7 @@ export interface DispatchComposerAgentMessageInput {
   uploadImages?: (images: AttachmentMetadata[]) => Promise<UploadedFileAttachment[] | undefined>;
   submission: MessageSubmissionWriter;
   activeTurnBehavior?: ActiveTurnBehavior;
+  messageId?: string;
   currentProvider?: AgentProvider | null;
   currentModel?: string | null;
   stagedProviderSwitch?: StagedProviderSwitch | null;
@@ -311,7 +313,7 @@ export async function dispatchComposerAgentMessage(
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
-  const clientMessageId = generateMessageId();
+  const clientMessageId = input.messageId ?? generateMessageId();
   const timestamp = new Date();
   const sent = separateUploadedImages(wirePayload.attachments);
   const userMessage = createUserMessage({
@@ -360,11 +362,13 @@ async function prepareImagePayload(
   images: AttachmentMetadata[],
 ) {
   return await withRetainedAttachments(images, async () => {
-    if (input.uploadImages) return { attachments: await input.uploadImages(images) };
-    return await prepareImageAttachmentsForSend({
-      client: input.client,
-      images,
-    });
+    const payload: PreparedImagePayload = input.uploadImages
+      ? { attachments: await input.uploadImages(images) }
+      : await prepareImageAttachmentsForSend({ client: input.client, images });
+    if ((payload.attachments?.length ?? payload.images?.length ?? 0) !== images.length) {
+      throw new Error("Could not upload every image attachment; the message was not sent");
+    }
+    return payload;
   });
 }
 
@@ -443,13 +447,13 @@ export async function enqueueComposerAgentMessage(
     DispatchComposerAgentMessageInput,
     "submission" | "activeTurnBehavior" | "onProviderSwitchCommitted"
   > & { onProviderSwitchQueued?: () => void },
-): Promise<void> {
+): Promise<string | null> {
   const text = input.text.trim();
-  if (!text && input.attachments.length === 0) return;
+  if (!text && input.attachments.length === 0) return null;
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
-  const messageId = generateMessageId();
+  const messageId = input.messageId ?? generateMessageId();
   const optimistic = input.client.sync
     ? optimisticEnqueueAgentMessage(
         { sync: input.client.sync },
@@ -474,6 +478,7 @@ export async function enqueueComposerAgentMessage(
     });
     optimistic?.commit();
     if (input.stagedProviderSwitch) input.onProviderSwitchQueued?.();
+    return messageId;
   } catch (error) {
     optimistic?.rollback();
     throw error;
@@ -492,7 +497,11 @@ export function openComposerAttachment(input: OpenComposerAttachmentInput): void
     input.setLightboxMetadata(input.attachment.metadata);
     return;
   }
-  if (input.attachment.kind === "file" || input.attachment.kind === "workspace_file") {
+  if (
+    input.attachment.kind === "file" ||
+    input.attachment.kind === "text" ||
+    input.attachment.kind === "workspace_file"
+  ) {
     return;
   }
   if (input.attachment.kind === "agent_attachment") {

@@ -55,6 +55,10 @@ test("message retries survive a restart without submitting twice", async () => {
   await Promise.all([daemon.requests.send(input), daemon.requests.send(input)]);
   daemon.shutDown();
   const restarted = startDaemon(directory);
+  await expect(restarted.requests.hasCompleted(input)).resolves.toBe(true);
+  await expect(restarted.requests.hasCompleted({ ...input, agentId: "another" })).resolves.toBe(
+    false,
+  );
   await restarted.requests.send(input);
   expect(deliveries).toBe(1);
   await restarted.requests.send({ ...input, agentId: "another" });
@@ -77,9 +81,9 @@ test("ambiguous provider delivery is never blindly replayed after restart", asyn
   };
   await expect(daemon.requests.send(input)).rejects.toThrow("connection lost");
   daemon.shutDown();
-  await expect(startDaemon(directory).requests.send(input)).rejects.toThrow(
-    "agent_request_outcome_unknown",
-  );
+  const restarted = startDaemon(directory);
+  await expect(restarted.requests.hasCompleted(input)).resolves.toBe(false);
+  await expect(restarted.requests.send(input)).rejects.toThrow("agent_request_outcome_unknown");
   expect(deliveries).toBe(1);
 });
 

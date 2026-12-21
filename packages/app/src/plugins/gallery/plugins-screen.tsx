@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 import type { PluginListing } from "@getpaseo/protocol/plugin-registry";
+import { BackHeader } from "@/components/headers/back-header";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { preloadMarkdownParser } from "@/components/markdown/parser-ready";
 import { SearchField } from "@/components/ui/search-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isEmbeddedFocusMode } from "@/patches/vibing/focus-mode";
+import { buildSettingsRoute } from "@/utils/host-routes";
 import type { VerticalBarGroupSpec } from "@/window-layout";
 import { BrowseTab } from "./browse-tab";
 import { HostFailedAlert, HostsUnavailable } from "./host-states";
@@ -22,6 +26,10 @@ import { useMergedPluginDirectory } from "./queries";
 import { usePluginGallery, type PluginGallery } from "./use-plugin-gallery";
 
 type GalleryTab = "installed" | "browse";
+
+function backToSettings() {
+  router.dismissTo(buildSettingsRoute());
+}
 
 /**
  * Plugins: what is installed on every host and the directory to add more, behind one switch.
@@ -51,7 +59,15 @@ export function PluginsScreen() {
   );
   return (
     <View style={styles.container}>
-      <MenuHeader title={t("sidebar.plugins.title")} barGroups={barGroups} />
+      {isEmbeddedFocusMode ? (
+        <BackHeader
+          title={t("sidebar.plugins.title")}
+          barGroups={barGroups}
+          onBack={backToSettings}
+        />
+      ) : (
+        <MenuHeader title={t("sidebar.plugins.title")} barGroups={barGroups} />
+      )}
       <PluginsScreenBody gallery={gallery} />
     </View>
   );
