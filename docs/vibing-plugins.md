@@ -215,8 +215,9 @@ Embedded frames show the theme of the host's light/dark mode, chosen in memory f
 The embedded entry points register Better Paseo’s chat presentation and file previews.
 Vibing enables `liveUiReplies` so replies with `ui` or `app` fences render through GenUI,
 and forwards workspace file links to VS Code through `paseo:open-file`. The vendor bundles
-the locked `remend` dependency. The full upstream plugin also provides a Tasks board and a Shiki worker. Vibing’s
-embedded entry points register chat presentation and file previews only.
+the locked `remend` dependency. The embedded build omits the Tasks board and Shiki worker.
+Tasks board code follows the plugin's upstream pin. The shared daemon adapter still serves
+chat turn usage.
 
 ### Generative UI (`scripts/genui-vibing.patch`)
 

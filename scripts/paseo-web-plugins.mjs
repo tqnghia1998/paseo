@@ -27,7 +27,7 @@ const REMOVED_PLUGINS = [
   "reply-followups",
 ];
 
-// Better Paseo replaced Chat Polish (and earlier Beautiful Chat) as the bundled chat and Tasks board addon.
+// Better Paseo replaced Chat Polish (and earlier Beautiful Chat) as the bundled chat addon.
 // A copy Vibing installed is swapped for Better Paseo once, keeping its enabled state; one installed from elsewhere stays.
 const RETIRED_PLUGINS = ["paseo-chat-polish", "beautiful-chat"];
 const RETIRED_REPLACEMENT = "better-paseo";
