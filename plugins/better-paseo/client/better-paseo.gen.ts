@@ -20465,12 +20465,8 @@ var ADAPTER_KEY = `__betterPaseoDeviceSettings_r${DEVICE_RUNTIME_VERSION}`;
 var SIDEBAR = {
   /** The width it opens at, and where a double click on its edge puts it back. */
   width: 380,
-  /** Default width when showing an interactive Bot Chat for a selected card. */
-  chatWidth: 680,
   min: 260,
   max: 800,
-  /** Maximum width when dragging the interactive Bot Chat sidebar. */
-  chatMax: 1100,
   /** Between the lanes and the sidebar, and its margin at the board's right. */
   gap: 12,
   /** Inline from this board width; floating below `floatBelow`; between the two it keeps its mode. */
@@ -20481,8 +20477,6 @@ var SIDEBAR = {
   sheetBelow: 760,
   /** What an inline sidebar leaves the lanes at least: two lanes at their scroll width and the edges. */
   lanesMin: 612,
-  /** Minimum unobstructed width left for at least one full lane beside an interactive Bot Chat sidebar. */
-  chatLanesMin: 360,
   /** At most this many cards to go back through. */
   history: 20
 };
