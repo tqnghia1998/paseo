@@ -11172,7 +11172,7 @@ function BotRail({
         backgroundColor: tokens.surfaceSidebar
       },
       children: [
-        /* @__PURE__ */ jsx10(View9, { style: { width: "100%", alignItems: "center", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors2.border }, children: /* @__PURE__ */ jsx10(
+        /* @__PURE__ */ jsx10(View9, { style: { width: "100%", height: touch ? void 0 : 40, alignItems: "center", justifyContent: "center", paddingVertical: touch ? 8 : 0, borderBottomWidth: 1, borderBottomColor: colors2.border }, children: /* @__PURE__ */ jsx10(
           RailIconButton,
           {
             testID: "bots-rail-expand",

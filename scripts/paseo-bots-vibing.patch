@@ -317,6 +317,19 @@ index 970a69c..1840f37 100644
        </Modal.Content>
      </Modal>
    );
+diff --git a/client/BotRail.tsx b/client/BotRail.tsx
+index 8d6bc95..3b4964d 100644
+--- a/client/BotRail.tsx
++++ b/client/BotRail.tsx
+@@ -69,7 +69,7 @@ export function BotRail({
+         backgroundColor: tokens.surfaceSidebar,
+       }}
+     >
+-      <View style={{ width: "100%", alignItems: "center", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
++      <View style={{ width: "100%", height: touch ? undefined : 40, alignItems: "center", justifyContent: "center", paddingVertical: touch ? 8 : 0, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+         <RailIconButton
+           testID="bots-rail-expand"
+           colors={colors}
 diff --git a/client/BotSidebar.tsx b/client/BotSidebar.tsx
 index 6956eed..f03ce9d 100644
 --- a/client/BotSidebar.tsx
