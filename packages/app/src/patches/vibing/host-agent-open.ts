@@ -1,13 +1,13 @@
 import { router, type Href } from "expo-router";
 import { useSessionStore } from "@/stores/session-store";
-import { isEmbeddedFocusMode, isEmbeddedTasksView } from "./focus-mode";
+import { isEmbeddedFocusMode } from "./focus-mode";
 import { getEmbeddedHostOrigin } from "./host-messages";
 import { embeddedWorkspaceRoute } from "./workspace-boundary";
 
 export const HOST_OPEN_AGENT = "paseo:open-agent";
 
 /**
- * Hands an agent card click from an embedded plugin screen (such as Better Paseo's Tasks board)
+ * Hands an agent card click from an embedded plugin screen
  * to the embedding Space App Vibing host so it can switch to the owning feature worktree and open
  * the chat in Bots.
  */
@@ -30,9 +30,7 @@ export function openAgentInEmbeddedHost(input: { serverId: string; agentId: stri
     origin,
   );
 
-  if (!isEmbeddedTasksView) {
-    const route = embeddedWorkspaceRoute();
-    if (route) router.replace(route as Href);
-  }
+  const route = embeddedWorkspaceRoute();
+  if (route) router.replace(route as Href);
   return true;
 }

@@ -1,5 +1,5 @@
 import React from "react";
-import { useLocalSearchParams, type Href } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useRouteLocationSelector } from "@/navigation/route-location";
 import { StartupRouteSurface } from "@/screens/startup-redirect-surface";
 import { useEarliestOnlineHostServerId, useHostRuntimeBootstrapState } from "@/app/_layout";
@@ -14,34 +14,12 @@ import {
   useLastWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
-import { resolveEmbeddedTasksEntryRoute } from "@/patches/vibing/embedded-tools";
 import { useEmbeddedFolderWorkspace } from "@/patches/vibing/folder-workspace";
-import {
-  isEmbeddedChiefView,
-  isEmbeddedMockPickerView,
-  isEmbeddedTasksView,
-} from "@/patches/vibing/focus-mode";
+import { isEmbeddedChiefView, isEmbeddedMockPickerView } from "@/patches/vibing/focus-mode";
 import { ChiefEmbeddedChat } from "@/patches/vibing/chief-chat";
 import { MockPicker } from "@/patches/vibing/mock-picker";
 
 const isDesktop = shouldUseDesktopDaemon();
-const isSpecialEmbeddedView =
-  isEmbeddedChiefView || isEmbeddedMockPickerView || isEmbeddedTasksView;
-
-function EmbeddedTasksEntry({
-  serverId,
-  bootstrapState,
-}: {
-  serverId: string | null;
-  bootstrapState: ReturnType<typeof useHostRuntimeBootstrapState>;
-}) {
-  return (
-    <StartupRouteSurface
-      redirectHref={serverId ? (resolveEmbeddedTasksEntryRoute(serverId) as Href) : null}
-      bootstrapState={isDesktop ? bootstrapState : undefined}
-    />
-  );
-}
 
 export default function Index() {
   const pathname = useRouteLocationSelector((location) => location.pathname);
@@ -63,16 +41,13 @@ export default function Index() {
   const targetServerId = anyOnlineHostServerId || hosts[0]?.serverId || null;
 
   const folderParam = useEmbeddedFolderWorkspace({
-    folder: isSpecialEmbeddedView ? undefined : params.folder,
+    folder: isEmbeddedChiefView || isEmbeddedMockPickerView ? undefined : params.folder,
     embeddedLiveDesignMessaging: params["embedded-live-design"] === "1",
     targetServerId,
   });
 
   if (isEmbeddedChiefView) return <ChiefEmbeddedChat />;
   if (isEmbeddedMockPickerView) return <MockPicker />;
-  if (isEmbeddedTasksView) {
-    return <EmbeddedTasksEntry serverId={targetServerId} bootstrapState={bootstrapState} />;
-  }
 
   const startupRoute = resolveStartupRoute({
     route: { kind: "index", pathname },

@@ -223,7 +223,7 @@ it("only supplies the native chat slots to Bots, without a sidebar usage footer"
     botWorkspace: { id: "", directory: "" },
   });
   expect(embeddedBotChatProps("paseo-bots")).not.toHaveProperty("sidebarFooter");
-  expect(embeddedBotChatProps("mermaid")).toEqual({});
+  expect(embeddedBotChatProps("better-paseo")).toEqual({});
 });
 
 it("uses the app query cache for native controls inside a plugin's isolated cache", () => {
