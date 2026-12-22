@@ -19,7 +19,7 @@ import { paletteRole, VIBING_PALETTES } from "./palette";
 const HOST_CHIEF_CSS = {
   dark: {
     surface: "#24292e",
-    control: "#2f363d",
+    control: "#292f35",
     border: "#2b3137",
     textMuted: "#d1d5da",
     accent: "#79b8ff",
@@ -153,10 +153,10 @@ describe("Chief theme", () => {
   it("keeps dark's Chief colours (accentBright within 1/255 of the previous mix)", () => {
     expect(CHIEF_PALETTES.dark).toEqual({
       background: "#24292e",
-      control: "#2f363d",
+      control: "#292f35",
       border: "#2b3137",
-      raised: "#2f363d",
-      raisedStrong: "#2f363d",
+      raised: "#292f35",
+      raisedStrong: "#292f35",
       selected: "#444d56",
       ring: "#959da5",
       foreground: "#f6f8fa",

@@ -40,7 +40,7 @@ const nativeTokens = (colors) => context.nativeTokens({ ...colors });
 // raised card as `control`, text, subdued text, blue) plus the host's faint text (`ring`) and selected tone.
 const DARK = {
   surface0: "#1d2125",
-  surface1: "#2f363d",
+  surface1: "#292f35",
   surface2: "#24292e",
   border: "#2b3137",
   foreground: "#f6f8fa",

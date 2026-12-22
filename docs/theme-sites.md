@@ -7,7 +7,7 @@ frame derives from them by ONE role mapping that is identical in light and dark;
 | ---------- | --------- | --------- |
 | `canvas`   | `#1d2125` | `#ffffff` |
 | `raised`   | `#24292e` | `#f8f8fa` |
-| `hover`    | `#2f363d` | `#f4f4f7` |
+| `hover`    | `#292f35` | `#f4f4f7` |
 | `selected` | `#444d56` | `#ebebef` |
 | `faint`    | `#959da5` | `#6d6f71` |
 | `subdued`  | `#d1d5da` | `#5c5e63` |
@@ -64,7 +64,7 @@ excluded from the scan and from any substitution).
 | ---- | --------- | -------------- |
 | 33   | `#1d2125` | dark.canvas    |
 | 34   | `#24292e` | dark.raised    |
-| 35   | `#2f363d` | dark.hover     |
+| 35   | `#292f35` | dark.hover     |
 | 36   | `#444d56` | dark.selected  |
 | 37   | `#959da5` | dark.faint     |
 | 38   | `#d1d5da` | dark.subdued   |
@@ -95,7 +95,7 @@ excluded from the scan and from any substitution).
 | ---- | --------- | -------------- |
 | 32   | `#1d2125` | dark.canvas    |
 | 33   | `#24292e` | dark.raised    |
-| 34   | `#2f363d` | dark.hover     |
+| 34   | `#292f35` | dark.hover     |
 | 35   | `#444d56` | dark.selected  |
 | 36   | `#959da5` | dark.faint     |
 | 37   | `#d1d5da` | dark.subdued   |
@@ -129,7 +129,7 @@ These pin the palette or an expected relation and must follow a value change.
 | Line | Hex       | Mode.role     |
 | ---- | --------- | ------------- |
 | 19   | `#24292e` | dark.raised   |
-| 20   | `#2f363d` | dark.hover    |
+| 20   | `#292f35` | dark.hover    |
 | 21   | `#2b3137` | dark.border   |
 | 22   | `#d1d5da` | dark.subdued  |
 | 23   | `#79b8ff` | dark.blue     |
@@ -139,10 +139,10 @@ These pin the palette or an expected relation and must follow a value change.
 | 30   | `#5c5e63` | light.subdued |
 | 31   | `#1571be` | light.blue    |
 | 143  | `#24292e` | dark.raised   |
-| 144  | `#2f363d` | dark.hover    |
+| 144  | `#292f35` | dark.hover    |
 | 145  | `#2b3137` | dark.border   |
-| 146  | `#2f363d` | dark.hover    |
-| 147  | `#2f363d` | dark.hover    |
+| 146  | `#292f35` | dark.hover    |
+| 147  | `#292f35` | dark.hover    |
 | 148  | `#444d56` | dark.selected |
 | 149  | `#959da5` | dark.faint    |
 | 150  | `#f6f8fa` | dark.text     |
@@ -156,8 +156,8 @@ These pin the palette or an expected relation and must follow a value change.
 | ---- | --------- | ------------ |
 | 27   | `#2b3137` | dark.border  |
 | 28   | `#2b3137` | dark.border  |
-| 29   | `#2f363d` | dark.hover   |
-| 30   | `#2f363d` | dark.hover   |
+| 29   | `#292f35` | dark.hover   |
+| 30   | `#292f35` | dark.hover   |
 | 36   | `#dddde2` | light.border |
 | 37   | `#dddde2` | light.border |
 | 38   | `#ffffff` | light.canvas |
@@ -191,7 +191,7 @@ These pin the palette or an expected relation and must follow a value change.
 | ---- | --------- | -------------- |
 | 20   | `#1d2125` | dark.canvas    |
 | 21   | `#24292e` | dark.raised    |
-| 22   | `#2f363d` | dark.hover     |
+| 22   | `#292f35` | dark.hover     |
 | 23   | `#444d56` | dark.selected  |
 | 24   | `#959da5` | dark.faint     |
 | 27   | `#ffffff` | light.canvas   |
@@ -202,10 +202,10 @@ These pin the palette or an expected relation and must follow a value change.
 | 101  | `#1d2125` | dark.canvas    |
 | 102  | `#24292e` | dark.raised    |
 | 103  | `#1d2125` | dark.canvas    |
-| 104  | `#2f363d` | dark.hover     |
+| 104  | `#292f35` | dark.hover     |
 | 105  | `#24292e` | dark.raised    |
-| 106  | `#2f363d` | dark.hover     |
-| 107  | `#2f363d` | dark.hover     |
+| 106  | `#292f35` | dark.hover     |
+| 107  | `#292f35` | dark.hover     |
 
 ### `packages/app/src/patches/vibing/theme.test.tsx`
 
@@ -218,7 +218,7 @@ These pin the palette or an expected relation and must follow a value change.
 | Line | Hex       | Mode.role    |
 | ---- | --------- | ------------ |
 | 88   | `#2b3137` | dark.border  |
-| 88   | `#2f363d` | dark.hover   |
+| 88   | `#292f35` | dark.hover   |
 | 89   | `#dddde2` | light.border |
 | 89   | `#f4f4f7` | light.hover  |
 | 93   | `#1d2125` | dark.canvas  |
@@ -242,7 +242,7 @@ These pin the palette or an expected relation and must follow a value change.
 | Line | Hex       | Mode.role      |
 | ---- | --------- | -------------- |
 | 42   | `#1d2125` | dark.canvas    |
-| 43   | `#2f363d` | dark.hover     |
+| 43   | `#292f35` | dark.hover     |
 | 44   | `#24292e` | dark.raised    |
 | 45   | `#2b3137` | dark.border    |
 | 46   | `#f6f8fa` | dark.text      |
@@ -288,7 +288,7 @@ Prose and tables only; update with the values, no code reads them.
 | Line | Hex       | Mode.role   |
 | ---- | --------- | ----------- |
 | 118  | `#959da5` | dark.faint  |
-| 161  | `#2f363d` | dark.hover  |
+| 161  | `#292f35` | dark.hover  |
 | 161  | `#f4f4f7` | light.hover |
-| 164  | `#2f363d` | dark.hover  |
+| 164  | `#292f35` | dark.hover  |
 | 164  | `#f4f4f7` | light.hover |
