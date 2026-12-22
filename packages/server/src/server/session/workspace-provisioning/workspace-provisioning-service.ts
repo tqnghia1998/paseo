@@ -658,7 +658,10 @@ export function createWorkspaceProvisioningService(deps: {
   async function openWorkspaceForDirectory(
     cwd: string,
   ): Promise<{ workspace: PersistedWorkspaceRecord; created: boolean }> {
-    const normalizedCwd = resolve(cwd);
+    return coalesceWorkspaceOpen({ serverId, cwd: resolve(cwd), open: openDirectory });
+  }
+
+  async function openDirectory(normalizedCwd: string) {
     const existing = await findWorkspaceForDirectory(normalizedCwd);
     if (!existing) {
       return { workspace: await createWorkspaceForDirectory(normalizedCwd), created: true };

@@ -9,13 +9,13 @@ is the per-plugin reference and the upgrade procedure.
 | Plugin                                            | Source and pin                                                                                         | Version       | Ships as                   | Modified                                   |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------- | -------------------------- | ------------------------------------------ |
 | Antigravity (`antigravity-provider`)              | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, tool-free restricted sessions         |
-| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `00cbca2`                                    | 0.9.0         | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
+| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `4df0c65`                                    | 0.10.0        | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
 | Claude usage (`claude-usage-source`)              | Upstream Paseo                                                                                         | follows Paseo | Checkout only              | No                                         |
 | Codex usage (`codex-usage-source`)                | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, in place (`052e4718d`)                |
 | AIS Switch usage (`ais-switch-usage-source`)      | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
 | Space App Vibing theme (`space-app-vibing-theme`) | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
-| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `2745da2f`                     | 1.10.0        | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
-| Generative UI (`genui`)                           | [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) `675d62b`                  | 0.3.3         | Community install          | Yes: `scripts/genui-vibing.patch`          |
+| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `69331b9a`                     | 1.10.0        | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
+| Generative UI (`genui`)                           | [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) `65bf5f6`                  | 0.4.1         | Community install          | Yes: `scripts/genui-vibing.patch`          |
 | Shell Yeah (`shell-yeah`)                         | [stevecastaneda/paseo-plugins](https://github.com/stevecastaneda/paseo-plugins) `shell-yeah` `10af432` | 1.5.1         | Community install          | Cleanup: `scripts/shell-yeah-vibing.patch` |
 | Reply follow-ups (`reply-followups`)              | Fork-owned                                                                                             | —             | Built in, in-process       | Fork-owned                                 |
 
@@ -221,9 +221,9 @@ chat turn usage.
 
 ### Generative UI (`scripts/genui-vibing.patch`)
 
-File cards use one press target and always open through the host's `openFile`, on web too, so
-embedded workspace and Live Design chats open worktree files in Vibing's VS Code with their line
-numbers, instead of an anchor that opens a Paseo file tab. Regressions:
+Embedded File cards use one press target and send worktree paths and line numbers to Vibing's
+VS Code before considering Paseo's layout API. Standalone clients retain upstream's link and
+layout behavior. Regressions:
 `node --test scripts/genui-file-links.test.mjs`.
 
 ## Upgrading
@@ -245,6 +245,13 @@ numbers, instead of an anchor that opens a Paseo file tab. Regressions:
    checks every built-in plugin loads.
 7. Update the table above. Existing homes pick up the new bundle on their next start, unless
    their copy was edited (see Updates above).
+
+## Upstream and plugin refresh 2026-12-22
+
+The fork is based on upstream `980dadd9b` (Paseo 0.22.3). Bots 0.10.0 improves
+optimistic sends and retains streaming chats through focus changes. Better Paseo
+1.10.0 gains section-link and mention rendering fixes at its new revision. GenUI
+0.4.1 improves charts and mobile inputs. Shell Yeah's directory is unchanged.
 
 ## Upstream and plugin refresh 2026-12-21
 
