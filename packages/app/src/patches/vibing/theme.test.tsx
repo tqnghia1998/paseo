@@ -20,7 +20,7 @@ const stubColors = {
   background: "#1d2125",
   foreground: "#e6edf3",
   raised: "#22272c",
-  control: "#2f363d",
+  control: "#292f35",
   border: "#343b42",
   mutedForeground: "#959da5",
   ring: "#79b8ff",

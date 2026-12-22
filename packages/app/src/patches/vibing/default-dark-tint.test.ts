@@ -26,8 +26,8 @@ describe("Space App Vibing default tints", () => {
     expect(dark).toMatchObject({
       border: "#2b3137",
       borderAccent: "#2b3137",
-      surface1: "#2f363d",
-      surface3: "#2f363d",
+      surface1: "#292f35",
+      surface3: "#292f35",
     });
     const light = resolveDefaultLightTint(
       UPSTREAM as Parameters<typeof resolveDefaultLightTint>[0],

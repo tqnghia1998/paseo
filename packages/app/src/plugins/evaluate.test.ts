@@ -102,7 +102,7 @@ describe("evaluatePluginClientBundle", () => {
     expect(plugin.themes.map(({ appearance }) => appearance)).toEqual(["dark", "light"]);
     // Borders have their own value; raisedStrong (surface3) is the hover primitive of each mode.
     expect(plugin.themes.map(({ colors }) => [colors.border, colors.raisedStrong])).toEqual([
-      ["#2b3137", "#2f363d"],
+      ["#2b3137", "#292f35"],
       ["#dddde2", "#f4f4f7"],
     ]);
     // The sidebar is the canvas and the popover the raised card in both modes.

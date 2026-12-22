@@ -32,7 +32,7 @@ export const VIBING_PALETTES = {
   dark: {
     canvas: "#1d2125",
     raised: "#24292e",
-    hover: "#2f363d",
+    hover: "#292f35",
     selected: "#444d56",
     faint: "#959da5",
     subdued: "#d1d5da",

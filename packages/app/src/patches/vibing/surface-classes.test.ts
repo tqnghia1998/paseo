@@ -19,7 +19,7 @@ const CLASSES = {
   dark: {
     canvas: "#1d2125",
     raised: "#24292e",
-    hover: "#2f363d",
+    hover: "#292f35",
     selected: "#444d56",
     faint: "#959da5",
   },
@@ -97,10 +97,10 @@ describe("Space App Vibing surface classes (light equals dark)", () => {
     expect(dark.surfaceSidebar).toBe("#1d2125");
     expect(dark.popover).toBe("#24292e");
     expect(dark.surface0).toBe("#1d2125");
-    expect(dark.surface1).toBe("#2f363d");
+    expect(dark.surface1).toBe("#292f35");
     expect(dark.surface2).toBe("#24292e");
-    expect(dark.surface3).toBe("#2f363d");
-    expect(dark.surfaceSidebarHover).toBe("#2f363d");
+    expect(dark.surface3).toBe("#292f35");
+    expect(dark.surfaceSidebarHover).toBe("#292f35");
   });
 
   it("gives the built-in tints (before the plugin catalog loads) the same classes", () => {
