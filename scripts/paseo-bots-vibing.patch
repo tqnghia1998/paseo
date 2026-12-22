@@ -7361,3 +7361,16 @@ index 0000000..016c943
 +    expect(fallbackDefaultBotId([])).toBeUndefined();
 +  });
 +});
+diff --git a/client/ui/Menu.tsx b/client/ui/Menu.tsx
+index eac38c6..136eeb1 100644
+--- a/client/ui/Menu.tsx
++++ b/client/ui/Menu.tsx
+@@ -393,7 +393,7 @@ function MenuRow({ colors, entry, compact, onClose }: { colors: Colors; entry: E
+     >
+       {entry.icon || entry.leading || pending ? (
+         <View style={{ width: compact ? 20 : 16, alignItems: "center", justifyContent: "center" }}>
+-          {pending ? <ActivityIndicator size="small" color={colors.foregroundMuted} /> : (entry.leading ?? <Icon name={entry.icon!} size={compact ? 18 : 14} color={entry.destructive ? colors.statusDanger : colors.foregroundMuted} />)}
++          {pending ? <ActivityIndicator size={compact ? 18 : 14} color={colors.foregroundMuted} /> : (entry.leading ?? <Icon name={entry.icon!} size={compact ? 18 : 14} color={entry.destructive ? colors.statusDanger : colors.foregroundMuted} />)}
+         </View>
+       ) : null}
+       <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: ui(compact ? 16 : 14), lineHeight: compact ? 22 : 18, color: tint }}>
