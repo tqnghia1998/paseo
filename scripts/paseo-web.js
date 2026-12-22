@@ -150,6 +150,8 @@ const daemon = await createPaseoDaemon({ ...config, worktreeCleanupToken }, logg
   disableScriptHealthMonitor: true,
   disableHubRelationships: true,
   disableBackgroundGitPolling: true,
+  managedMissingWorkspaceRoot:
+    process.env.PASEO_MANAGED_WORKSPACES_DIR ?? process.env.PASEO_CHIEF_WORKDIR,
 });
 if (cleanupWorktrees) {
   await daemon.cleanupWorktrees(cleanupWorktrees);
