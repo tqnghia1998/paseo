@@ -1,5 +1,5 @@
 diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
-index 1d8704b3..dc187d64 100644
+index 6cfdc4d5..6408b39c 100644
 --- a/client/components/markdown/render/local-link.tsx
 +++ b/client/components/markdown/render/local-link.tsx
 @@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
@@ -11,7 +11,7 @@ index 1d8704b3..dc187d64 100644
  import { ProseSpan } from "../../../ui/prose-text";
  import { resolveLocalLink } from "./local-path";
  import { PathContext } from "../../../ui/path-text";
-@@ -66,6 +66,7 @@ export function LocalLink({
+@@ -68,6 +68,7 @@ export function LocalLink({
        onPress={() => {
          const copyLabel = () => void copy(label, { feedback: "toast" });
          const openInBrowser = () => {
@@ -20,11 +20,11 @@ index 1d8704b3..dc187d64 100644
              .then((result) => {
                if (result.errorKind === "missing") return copyLabel();
 diff --git a/client/components/markdown/render/local-path.ts b/client/components/markdown/render/local-path.ts
-index 6655110a..bf5df7b5 100644
+index d32ade38..c0bdebf9 100644
 --- a/client/components/markdown/render/local-path.ts
 +++ b/client/components/markdown/render/local-path.ts
 @@ -3,8 +3,11 @@ import { isNetworkOrDevicePath } from "../../../../shared/network-path";
- import { previewsAsText } from "../../../../shared/text-file-rpc";
+ import { isMarkdownPath, previewsAsText } from "../../../../shared/text-file-rpc";
  import { isImagePath } from "../../../image-file";
  import { normalizePath } from "../../../paths/format-path";
 +import { fileLocation } from "../../../paths/file-location";
@@ -94,7 +94,7 @@ index 0e4cd2ce..bfaa0c40 100644
    // own: a settings change never releases the pane, so an open card stays.
    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per pane; the effect below keeps it current
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index 19cc88ab..1522c2ea 100644
+index 91ed93ab..0d3334a6 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
 @@ -5,7 +5,7 @@ import * as pluginClient from "@getpaseo/plugin/client";
@@ -106,7 +106,7 @@ index 19cc88ab..1522c2ea 100644
  import { BlockPlacementContext, DetailsShellContext, type BlockEntry, type Detent, type DetailsShellValue, type DetailsZoom } from "./contracts";
  import { SIDEBAR_SURFACE_SELECTOR, type StageRect } from "./layout-model";
  import { FloatingPanel } from "./shell/floating-panel";
-@@ -521,6 +521,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -523,6 +523,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    // Only pass an explicit workspace directory (never fall back to a bare cwd root,
    // which could be a multi-repo parent folder like ~/workspace).
    const searchWorkspaceDirectory = paths.workspace?.directory;
@@ -114,7 +114,7 @@ index 19cc88ab..1522c2ea 100644
    const canDocumentPdf = hostDocumentFrame() !== null && Platform.OS === "web";
    // Only route workspace PDFs into `paseo/file` when the host supports DocumentFrame + useFileUrl
    // (or our PDF file panel actually registered) and we're not on Android (where native DocumentFrame rejects PDFs).
-@@ -531,11 +532,13 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -533,11 +534,13 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    return (target, onMissing, onUnreadable, options) => {
      if (sidebar && /\.xcresult[\\/]?$/i.test(target)) {
        const path = resolveLocalLink(target.replace(/[\\/]$/, ""), cwd);
@@ -126,37 +126,41 @@ index 19cc88ab..1522c2ea 100644
      if (!fileTarget) return false;
 +    if (tryOpenInEmbeddedHost(embeddedRoot, resolveLocalLink(target, cwd))) return true;
      const { path: targetPath, lines, pdf } = fileTarget;
-     const absolutePath = home && targetPath.startsWith("~/") ? home + targetPath.slice(1) : targetPath;
-     if (bridgeHost && bridgeAgent && !pdf && previewsAsText(absolutePath) && openTaskSidebarFile({
+     const anchor = options?.anchor;
+     const location = { anchor, lineStart: lines?.lineStart };
 diff --git a/client/details/markdown-file-panel.tsx b/client/details/markdown-file-panel.tsx
-index 3150443c..c71d4259 100644
+index e75d94cd..14600a7a 100644
 --- a/client/details/markdown-file-panel.tsx
 +++ b/client/details/markdown-file-panel.tsx
 @@ -1,5 +1,7 @@
- import React, { useMemo, useState } from "react";
+ import React, { useMemo, useRef, useState } from "react";
  import { Pressable, ScrollView, Text, View } from "react-native";
 +import { useWorkspace } from "@getpaseo/plugin/client";
 +import { tryOpenInEmbeddedHost } from "../i18n/file-open-error";
  import { MarkdownView } from "../components/markdown/markdown-view";
  import { fileLocation } from "../components/markdown/render/local-path";
  import { selectionColorProps } from "../components/text-selection";
-@@ -21,15 +23,18 @@ export function registerMarkdownFilePanel(client: unknown) {
- function MarkdownContent({ path, workspaceId, tokens, zh, text }: DocumentProps) {
-   const [source, setSource] = useState(false);
+@@ -27,8 +29,10 @@ function MarkdownContent({ lineStart, path, workspaceId, tokens, zh, text }: Doc
    const layout = useFileLayout(workspaceId);
+   const read = useRpc(textFileRpc);
+   const toast = useToast();
 +  const directory = useWorkspace(workspaceId, (workspace) => workspace.directory);
    const paths = useMemo<PathContextValue>(() => ({
      cwd: folderOf(path),
 +    workspace: directory ? { id: workspaceId, directory } : undefined,
      roots: [],
      mode: "relative",
+     openSection: layout ? (target, anchor) => {
+@@ -40,10 +44,11 @@ function MarkdownContent({ lineStart, path, workspaceId, tokens, zh, text }: Doc
+       }).catch((error: unknown) => toast.error(String(error)));
+     } : undefined,
      reveal: layout ? (target) => {
 +      if (directory && tryOpenInEmbeddedHost(directory, target)) return;
        const { path, lines } = fileLocation(target);
        layout.open({ panelId: "paseo/file", params: { path, ...lines } });
      } : undefined,
--  }), [path, layout]);
-+  }), [path, layout, workspaceId, directory]);
+-  }), [path, layout, read, toast, zh]);
++  }), [path, layout, read, toast, zh, workspaceId, directory]);
    const { foreground, foregroundMuted, border } = tokens.hostTheme.colors;
    return <View style={{ flex: 1, minHeight: 0 }}>
      <View style={{ flexDirection: "row", justifyContent: "flex-end", borderBottomWidth: 1, borderColor: border }}>
@@ -1090,7 +1094,7 @@ index 794e9b87..29662c5b 100644
      removeToolTransformer();
      removeCompactionTransformer();
 diff --git a/index.server.ts b/index.server.ts
-index a429600d..c63958cd 100644
+index b9c5149c..7ee4b1eb 100644
 --- a/index.server.ts
 +++ b/index.server.ts
 @@ -1,19 +1,11 @@
@@ -1113,7 +1117,7 @@ index a429600d..c63958cd 100644
  import { PREFERENCES_SETTINGS, type FileOpenApp } from "./shared/preferences-settings";
  import { homeDirectoryRpc, isHtmlPath, installedEditorsRpc, MISSING_PREFIX, revealPathRpc, type FileOpenErrorKind } from "./shared/file-rpc";
  import { embeddedFontsRpc } from "./shared/font-rpc";
-@@ -23,23 +15,14 @@ import { readUploadImage } from "./server/upload-images";
+@@ -23,25 +15,16 @@ import { readUploadImage } from "./server/upload-images";
  import { readCodexImage } from "./server/codex-image";
  import { imageRpc } from "./shared/image-rpc";
  import { fileStatRpc } from "./shared/file-stat-rpc";
@@ -1122,6 +1126,8 @@ index a429600d..c63958cd 100644
 +import { previewsAsText, textFileRpc, workspacePanelOnly } from "./shared/text-file-rpc";
 +import { previewTextFile } from "./server/text-file";
  import { faviconRpc } from "./shared/favicon-rpc";
+ import { mentionAvatarRpc } from "./shared/mention-avatar";
+ import { readMentionAvatar } from "./server/mention-avatar";
 -import { createFaviconLookup } from "./server/favicon";
  import { linkTitleRpc } from "./shared/link-title-rpc";
 -import { createLinkTitleLookup } from "./server/link-title";
@@ -1139,7 +1145,7 @@ index a429600d..c63958cd 100644
  import { registerTurnUsageServer } from "./server/turn-usage";
  import { launches } from "./server/open-path";
  import { createProjectRootsCache, findBesideCwd, findInWorkspace, type ProjectRootsProvider } from "./server/beside-path";
-@@ -212,12 +195,16 @@ async function resolveMaterializedProviderImage(target: string): Promise<string
+@@ -214,12 +197,16 @@ async function resolveMaterializedProviderImage(target: string): Promise<string
      return null;
    }
    if (!PROVIDER_IMAGE_FILENAME.test(basename(realTarget))) return null;
@@ -1162,7 +1168,7 @@ index a429600d..c63958cd 100644
    }
    try {
      const realTmp = await realpath(tmpdir());
-@@ -263,33 +250,10 @@ function revealFailure(error: unknown, errorKind?: FileOpenErrorKind, errorApp?:
+@@ -265,33 +252,10 @@ function revealFailure(error: unknown, errorKind?: FileOpenErrorKind, errorApp?:
    return { revealed: null, error: error instanceof Error ? error.message : String(error), ...(errorKind && { errorKind }), ...(errorApp && { errorApp }) };
  }
  
@@ -1199,20 +1205,21 @@ index a429600d..c63958cd 100644
    // Each turn's token usage, kept on disk for the turn details.
    registerTurnUsageServer(server);
  
-@@ -367,10 +331,8 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -369,11 +333,9 @@ export default function contribute(hostContext: PluginServerContext) {
      }
    });
  
 -  const lookupFavicon = createFaviconLookup();
 -  server.handle(faviconRpc, async ({ host }) => lookupFavicon(host));
++  server.handle(faviconRpc, async () => ({ dataUri: null }));
+   server.handle(mentionAvatarRpc, async ({ openId }) => readMentionAvatar(openId));
 -  const lookupTitle = createLinkTitleLookup();
 -  server.handle(linkTitleRpc, async ({ url }) => lookupTitle(url));
-+  server.handle(faviconRpc, async () => ({ dataUri: null }));
 +  server.handle(linkTitleRpc, async () => ({ title: null }));
  
    server.handle(textFileRpc, async (input, context) => {
      const root = input.workspaceDirectory;
-@@ -407,42 +369,6 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -410,42 +372,6 @@ export default function contribute(hostContext: PluginServerContext) {
      return { path: target, text: result.text, bytes: result.bytes, error: null, ...(root && { inWorkspace }) };
    });
  
@@ -1255,7 +1262,7 @@ index a429600d..c63958cd 100644
    server.handle(fileStatRpc, async (input) => {
      const resolved = await resolveSelector(input.path, input.cwd);
      if ("error" in resolved) return { exists: true, isFile: false, bytes: null, error: resolved.error };
-@@ -476,7 +402,7 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -479,7 +405,7 @@ export default function contribute(hostContext: PluginServerContext) {
        if (!confined) {
          const denied = { ...empty, error: "Image is outside the workspace" };
          if (!input.agentId || !context?.paseo) return denied;
@@ -1264,7 +1271,7 @@ index a429600d..c63958cd 100644
          const agent = (await owner.refresh())?.agent;
          if (!agent || agent.cwd !== input.cwd) return denied;
          const attachment = input.imageReplyAt !== undefined && input.imageBatch?.includes(input.path)
-@@ -489,7 +415,10 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -492,7 +418,10 @@ export default function contribute(hostContext: PluginServerContext) {
            bytes = await attachment.save(input.importPath, mime, MAX_IMAGE_BYTES);
          }
          const source = upload ? "upload:" : bytes ? "attachment:" : "codex:";
@@ -1276,7 +1283,7 @@ index a429600d..c63958cd 100644
          if (!bytes) {
            const importPath = await attachment?.offer(mime, MAX_IMAGE_BYTES);
            return importPath ? { ...denied, importPath } : denied;
-@@ -541,7 +470,8 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -544,7 +473,8 @@ export default function contribute(hostContext: PluginServerContext) {
      }
    });
  
@@ -1286,7 +1293,7 @@ index a429600d..c63958cd 100644
  
    // The embedded faces, asked for only by a web reader who picks Inter.
    server.handle(embeddedFontsRpc, async () => ({ faces: [...EMBEDDED_FONTS] }));
-@@ -556,16 +486,5 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -559,16 +489,5 @@ export default function contribute(hostContext: PluginServerContext) {
      return { bitmaps };
    });
  
@@ -1667,10 +1674,10 @@ index 9bb771e3..dd38e2c7 100644
 +  vi.unstubAllGlobals();
 +});
 diff --git a/test/unit/file-preview.test.ts b/test/unit/file-preview.test.ts
-index 0a99dfb1..95483299 100644
+index 7741f101..72a31caf 100644
 --- a/test/unit/file-preview.test.ts
 +++ b/test/unit/file-preview.test.ts
-@@ -849,6 +849,32 @@ describe("file links in the timeline", () => {
+@@ -861,6 +861,32 @@ describe("file links in the timeline", () => {
      });
    };
  
@@ -1704,26 +1711,383 @@ index 0a99dfb1..95483299 100644
      const path = "/repo/" + relative;
      renderChat(relative, true, true, "See `" + relative + "`");
 diff --git a/test/unit/highlight-cache.test.ts b/test/unit/highlight-cache.test.ts
-index 20582550..c1f2ca61 100644
+index 20582550..17fc73e0 100644
 --- a/test/unit/highlight-cache.test.ts
 +++ b/test/unit/highlight-cache.test.ts
-@@ -94,6 +94,14 @@ afterEach(() => {
-   resetPerf();
+@@ -1,6 +1,6 @@
+ import React from "react";
+ import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
+-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { expect, it, vi, beforeEach } from "vitest";
+ import "./helpers/quiet-renderer";
+ 
+ const rpc = vi.hoisted(() => ({ call: vi.fn() }));
+@@ -14,27 +14,9 @@ import {
+   type HighlightRequest,
+   type HighlightResponse,
+ } from "../../client/highlight";
+-import {
+-  disablePerf,
+-  enablePerf,
+-  perfSnapshot,
+-  resetPerf,
+-} from "../../client/debug/perf";
+ 
+ (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+ 
+-function answer(text = "daemon-token", language: string | null = "typescript") {
+-  return {
+-    lines: [[{ text, color: "#abcdef" }]],
+-    language,
+-    theme: "dark-plus",
+-  };
+-}
+-
+-function tokenText(response: HighlightResponse): string | null {
+-  return response.lines?.[0]?.[0]?.text ?? null;
+-}
+-
+ function HookProbe({
+   request,
+   onRender,
+@@ -42,322 +24,24 @@ function HookProbe({
+   request: HighlightRequest;
+   onRender(response: HighlightResponse): void;
+ }) {
+-  const response = useHighlightedLines(request);
+-  onRender(response);
++  onRender(useHighlightedLines(request));
+   return null;
+ }
+ 
+-async function mount(
+-  requestValue: HighlightRequest,
+-  onRender: (response: HighlightResponse) => void,
+-): Promise<ReactTestRenderer> {
+-  let renderer!: ReactTestRenderer;
+-  await act(async () => {
+-    renderer = TestRenderer.create(
+-      React.createElement(HookProbe, { request: requestValue, onRender }),
+-    );
+-  });
+-  return renderer;
+-}
+-
+-function request(code: string, fields: Partial<HighlightRequest> = {}): HighlightRequest {
+-  return {
+-    code,
+-    language: "typescript",
+-    filename: "sample.ts",
+-    dark: false,
+-    ...fields,
+-  };
+-}
+-
+-function counter(name: string): number {
+-  return perfSnapshot().counters[name] ?? 0;
+-}
+-
+-function deferred<T>() {
+-  let resolve!: (value: T) => void;
+-  let reject!: (error: unknown) => void;
+-  const promise = new Promise<T>((yes, no) => {
+-    resolve = yes;
+-    reject = no;
+-  });
+-  return { promise, resolve, reject };
+-}
+-
+ beforeEach(() => {
+   rpc.call.mockReset();
+-  rpc.call.mockImplementation(() => Promise.resolve(answer()));
  });
  
+-afterEach(() => {
+-  disablePerf();
+-  resetPerf();
+-});
+-
+-describe("useHighlightedLines cache", () => {
+-  it("reads a completed cache hit during the remount render", async () => {
+-    const pending = deferred<unknown>();
+-    rpc.call.mockReturnValueOnce(pending.promise);
+-    const requestValue = request("cache-hit-unique-source");
+-    const firstRenders: HighlightResponse[] = [];
+-    const first = await mount(requestValue, (value) => firstRenders.push(value));
+-
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    expect(tokenText(firstRenders[0]!)).toBeNull();
+-    await act(async () => {
+-      pending.resolve(answer("cached-token"));
+-    });
+-    expect(tokenText(firstRenders.at(-1)!)).toBe("cached-token");
+-    act(() => first.unmount());
+-
+-    const remountRenders: HighlightResponse[] = [];
+-    const remount = await mount(requestValue, (value) => remountRenders.push(value));
+-    expect(tokenText(remountRenders[0]!)).toBe("cached-token");
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => remount.unmount());
+-  });
+-
+-  it("deduplicates concurrent mounts and gives both the valid RPC response", async () => {
+-    const pending = deferred<unknown>();
+-    rpc.call.mockReturnValueOnce(pending.promise);
+-    const requestValue = request("concurrent-cache-unique-source");
+-    const firstRenders: HighlightResponse[] = [];
+-    const secondRenders: HighlightResponse[] = [];
+-    let renderer!: ReactTestRenderer;
+-
+-    await act(async () => {
+-      renderer = TestRenderer.create(
+-        React.createElement(
+-          React.Fragment,
+-          null,
+-          React.createElement(HookProbe, {
+-            request: requestValue,
+-            onRender: (value: HighlightResponse) => firstRenders.push(value),
+-          }),
+-          React.createElement(HookProbe, {
+-            request: requestValue,
+-            onRender: (value: HighlightResponse) => secondRenders.push(value),
+-          }),
+-        ),
+-      );
+-    });
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-
+-    await act(async () => {
+-      pending.resolve(answer("shared-token"));
+-    });
+-    expect(tokenText(firstRenders.at(-1)!)).toBe("shared-token");
+-    expect(tokenText(secondRenders.at(-1)!)).toBe("shared-token");
+-    act(() => renderer.unmount());
+-  });
+-
+-  it("caches an RPC failure as null and does not retry on remount", async () => {
+-    rpc.call.mockReturnValueOnce(Promise.reject(new Error("daemon unavailable")));
+-    const requestValue = request("failed-cache-unique-source");
+-    const firstRenders: HighlightResponse[] = [];
+-    const first = await mount(requestValue, (value) => firstRenders.push(value));
+-    expect(tokenText(firstRenders.at(-1)!)).toBeNull();
+-    expect(firstRenders.at(-1)!.diffLines).toBeNull();
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => first.unmount());
+-
+-    const remountRenders: HighlightResponse[] = [];
+-    const remount = await mount(requestValue, (value) => remountRenders.push(value));
+-    expect(tokenText(remountRenders[0]!)).toBeNull();
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => remount.unmount());
+-  });
+-
+-  it.each(["plaintext", "text", "txt"])(
+-    "accepts a null language answer for the %s plain hint",
+-    async (language) => {
+-      rpc.call.mockResolvedValueOnce(answer("plain-token", null));
+-      const renders: HighlightResponse[] = [];
+-      const renderer = await mount(
+-        request("plain-hint-" + language + "-unique-source", { language }),
+-        (value) => renders.push(value),
+-      );
+-      expect(tokenText(renders.at(-1)!)).toBe("plain-token");
+-      expect(rpc.call).toHaveBeenCalledTimes(1);
+-      act(() => renderer.unmount());
+-    },
+-  );
+-
+-  it("rejects a null language answer for a non-plain hint", async () => {
+-    rpc.call.mockResolvedValueOnce(answer("must-fall-back", null));
+-    const renders: HighlightResponse[] = [];
+-    const renderer = await mount(
+-      request("non-plain-null-language-unique-source", { language: "typescript" }),
+-      (value) => renders.push(value),
+-    );
+-    expect(tokenText(renders.at(-1)!)).toBeNull();
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => renderer.unmount());
+-  });
+-
+-  it("uses cache only when disabled, both on hit and miss", async () => {
+-    const requestValue = request("disabled-cache-unique-source");
+-    const enabledRenders: HighlightResponse[] = [];
+-    const enabled = await mount(requestValue, (value) => enabledRenders.push(value));
+-    expect(tokenText(enabledRenders.at(-1)!)).toBe("daemon-token");
+-    act(() => enabled.unmount());
+-
+-    const disabledRenders: HighlightResponse[] = [];
+-    const disabled = await mount(
+-      { ...requestValue, enabled: false },
+-      (value) => disabledRenders.push(value),
+-    );
+-    expect(tokenText(disabledRenders[0]!)).toBe("daemon-token");
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => disabled.unmount());
+-
+-    const missingRenders: HighlightResponse[] = [];
+-    const missing = await mount(
+-      request("disabled-cache-miss-unique-source", { enabled: false }),
+-      (value) => missingRenders.push(value),
+-    );
+-    expect(tokenText(missingRenders[0]!)).toBeNull();
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => missing.unmount());
+-  });
+-
+-  it("keeps empty code out of the cache and RPC path", async () => {
+-    enablePerf();
+-    resetPerf();
+-    const renders: HighlightResponse[] = [];
+-    const renderer = await mount(request(""), (value) => renders.push(value));
+-    expect(tokenText(renders[0]!)).toBeNull();
+-    expect(rpc.call).not.toHaveBeenCalled();
+-    expect(counter("highlight.cacheKey")).toBe(0);
+-    act(() => renderer.unmount());
+-  });
+-
+-  it("keeps an empty diff body equivalent to an absent diff body", async () => {
+-    enablePerf();
+-    resetPerf();
+-    const initial = request("empty-diff-body-unique-source", { diffBodyCode: "" });
+-    const renders: HighlightResponse[] = [];
+-    const renderer = await mount(initial, (value) => renders.push(value));
+-    expect(counter("highlight.cacheKey")).toBe(1);
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-
+-    await act(async () => {
+-      renderer.update(
+-        React.createElement(HookProbe, {
+-          request: { ...initial, diffBodyCode: undefined },
+-          onRender: (value: HighlightResponse) => renders.push(value),
+-        }),
+-      );
+-    });
+-    expect(counter("highlight.cacheKey")).toBe(2);
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => renderer.unmount());
+-  });
+-
+-  it.each([
+-    ["same-length code", { code: "same-length-code-A" }, { code: "same-length-code-B" }],
+-    ["theme", { dark: false }, { dark: true }],
+-    ["language", { language: "typescript" }, { language: "python" }],
+-    ["filename", { filename: "first.ts" }, { filename: "other.ts" }],
+-    ["diff body", { diffBodyCode: "old body" }, { diffBodyCode: "new body" }],
+-    ["diff body present versus absent", { diffBodyCode: "present" }, { diffBodyCode: undefined }],
+-  ] as const)(
+-    "misses the prior entry when the %s changes",
+-    async (_name, initialFields, changedFields) => {
+-      enablePerf();
+-      resetPerf();
+-      const base = request("dimension-test-unique-source-" + _name, {
+-        diffBodyCode: "initial body",
+-        ...initialFields,
+-      });
+-      const changed = { ...base, ...changedFields };
+-      const renders: HighlightResponse[] = [];
+-      const renderer = await mount(base, (value) => renders.push(value));
+-      expect(counter("highlight.cacheKey")).toBe(1);
+-
+-      await act(async () => {
+-        renderer.update(
+-          React.createElement(HookProbe, {
+-            request: changed,
+-            onRender: (value: HighlightResponse) => renders.push(value),
+-          }),
+-        );
+-      });
+-      expect(rpc.call).toHaveBeenCalledTimes(2);
+-      expect(counter("highlight.cacheKey")).toBe(2);
+-      act(() => renderer.unmount());
+-    },
+-  );
+-
+-  it("does not recompute the key for stable props or enabled changes", async () => {
+-    enablePerf();
+-    resetPerf();
+-    const initial = request("stable-key-unique-source");
+-    const renders: HighlightResponse[] = [];
+-    const renderer = await mount(initial, (value) => renders.push(value));
+-    expect(counter("highlight.cacheKey")).toBe(1);
+-
+-    await act(async () => {
+-      renderer.update(
+-        React.createElement(HookProbe, {
+-          request: { ...initial },
+-          onRender: (value: HighlightResponse) => renders.push(value),
+-        }),
+-      );
+-    });
+-    expect(counter("highlight.cacheKey")).toBe(1);
+-
+-    await act(async () => {
+-      renderer.update(
+-        React.createElement(HookProbe, {
+-          request: { ...initial, enabled: false },
+-          onRender: (value: HighlightResponse) => renders.push(value),
+-        }),
+-      );
+-    });
+-    expect(counter("highlight.cacheKey")).toBe(1);
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    act(() => renderer.unmount());
+-  });
+-
+-  it("does not count key computations while perf probes are disabled", async () => {
+-    disablePerf();
+-    resetPerf();
+-    const initial = request("disabled-probe-unique-source");
+-    const renderer = await mount(initial, () => {});
+-    await act(async () => {
+-      renderer.update(
+-        React.createElement(HookProbe, {
+-          request: { ...initial, code: "disabled-probe-changed-source" },
+-          onRender: () => {},
+-        }),
+-      );
+-    });
+-    expect(counter("highlight.cacheKey")).toBe(0);
+-    act(() => renderer.unmount());
+-  });
+-
+-  it("does not update state when a request resolves after unmount", async () => {
+-    const pending = deferred<unknown>();
+-    rpc.call.mockReturnValueOnce(pending.promise);
+-    const errors: unknown[][] = [];
+-    const consoleError = vi.spyOn(console, "error").mockImplementation((...args) => {
+-      errors.push(args);
+-    });
+-    const renders: HighlightResponse[] = [];
+-    const renderer = await mount(
+-      request("unmounted-request-unique-source"),
+-      (value) => renders.push(value),
+-    );
+-    expect(rpc.call).toHaveBeenCalledTimes(1);
+-    const rendersBeforeUnmount = renders.length;
+-    act(() => renderer.unmount());
+-
+-    await act(async () => {
+-      pending.resolve(answer("late-token"));
+-    });
+-    expect(renders).toHaveLength(rendersBeforeUnmount);
+-    expect(errors.filter((args) => String(args[0]).includes("act("))).toEqual([]);
+-    consoleError.mockRestore();
+-  });
 +it("keeps Vibing code and diff rendering synchronous without requesting Shiki tokens", async () => {
 +  const render = vi.fn();
-+  const renderer = await mount(request("const value = 1", { diffBodyCode: "const value = 2" }), render);
++  let renderer!: ReactTestRenderer;
++  await act(async () => {
++    renderer = TestRenderer.create(React.createElement(HookProbe, {
++      request: { code: "const value = 1", language: "typescript", filename: "sample.ts", dark: false, diffBodyCode: "const value = 2" },
++      onRender: render,
++    }));
++  });
 +  expect(render).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ lines: null, diffLines: null }));
 +  expect(rpc.call).not.toHaveBeenCalled();
 +  act(() => renderer.unmount());
-+});
-+
- describe("useHighlightedLines cache", () => {
-   it("reads a completed cache hit during the remount render", async () => {
-     const pending = deferred<unknown>();
+ });
 diff --git a/test/unit/markdown-file-panel.test.ts b/test/unit/markdown-file-panel.test.ts
-index 6c2d3c1d..5f95b45c 100644
+index cdcb0ce8..44f52f1a 100644
 --- a/test/unit/markdown-file-panel.test.ts
 +++ b/test/unit/markdown-file-panel.test.ts
 @@ -15,7 +15,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
@@ -1732,10 +2096,10 @@ index 6c2d3c1d..5f95b45c 100644
    useAgent: () => undefined,
 -  useWorkspace: () => undefined,
 +  useWorkspace: () => "/repo",
-   useRpc: () => async () => ({}),
+   useRpc: (rpc: { name: string }) => rpc.name === "file.text" ? readSection : async () => ({}),
    usePaseo: () => ({}),
    useSettings: () => ({ status: "loading" }),
-@@ -63,6 +63,18 @@ it.each(["web", "ios", "android"])("renders workspace documents on %s", async (o
+@@ -64,6 +64,18 @@ it.each(["web", "ios", "android"])("renders workspace documents on %s", async (o
      const link = renderer.root.findByProps({ accessibilityLabel: "/repo/docs/next.md" });
      act(() => link.props.onPress());
      expect(open).toHaveBeenCalledWith({ panelId: "paseo/file", params: { path: "/repo/docs/next.md" } });
@@ -1751,9 +2115,9 @@ index 6c2d3c1d..5f95b45c 100644
 +    } finally {
 +      vi.unstubAllGlobals();
 +    }
-   }
-   const toggle = (index: number) => act(() => {
-     renderer.root.findAllByType(Pressable).filter((button) => button.props.accessibilityState?.selected !== undefined)[index]!.props.onPress();
+     readSection.mockResolvedValueOnce({ text: "# Guide\n\n## WS 通知", path: "/repo/docs/other.md" });
+     await act(async () => renderer.root.findByProps({ accessibilityLabel: "/repo/docs/other.md" }).props.onPress());
+     expect(open).toHaveBeenLastCalledWith({ panelId: "paseo/file", params: { path: "/repo/docs/other.md", lineStart: 3 } });
 diff --git a/test/unit/settings-screen.test.ts b/test/unit/settings-screen.test.ts
 index 08828fb2..a8b84da1 100644
 --- a/test/unit/settings-screen.test.ts

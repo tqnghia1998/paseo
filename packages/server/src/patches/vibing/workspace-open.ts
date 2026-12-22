@@ -32,19 +32,23 @@ export async function getRecentWorkspaceAgentActivity(
 }
 
 // Session instances are per socket; concurrent iframe loads share the same daemon open.
-const workspaceOpenByKey = new Map<string, Promise<PersistedWorkspaceRecord>>();
+interface WorkspaceOpenResult {
+  workspace: PersistedWorkspaceRecord;
+  created: boolean;
+}
+const workspaceOpenByKey = new Map<string, Promise<WorkspaceOpenResult>>();
 interface CoalescedWorkspaceOpenInput {
   serverId?: string;
   cwd: string;
-  open: (cwd: string) => Promise<PersistedWorkspaceRecord>;
+  open: (cwd: string) => Promise<WorkspaceOpenResult>;
 }
 export async function coalesceWorkspaceOpen(
   input: CoalescedWorkspaceOpenInput,
-): Promise<PersistedWorkspaceRecord> {
+): Promise<WorkspaceOpenResult> {
   const { serverId, cwd, open } = input;
   const key = `${serverId ?? ""}\0${cwd}`;
   const inFlight = workspaceOpenByKey.get(key);
-  if (inFlight) return inFlight;
+  if (inFlight) return { workspace: (await inFlight).workspace, created: false };
   const pending = open(cwd);
   workspaceOpenByKey.set(key, pending);
   try {

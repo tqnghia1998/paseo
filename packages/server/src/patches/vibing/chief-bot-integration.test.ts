@@ -296,7 +296,7 @@ test.each([false, true])(
         }),
       ).toEqual({ ok: true });
       await completed.promise;
-      await fixture.daemon.agentManager.setAgentModel(receipt.chatId, "opus");
+      await fixture.daemon.agentManager.applyAgentConfig(receipt.chatId, { modelId: "opus" });
       await fixture.daemon.agentManager.flush();
       await fixture.daemon.agentManager.closeAgent(receipt.chatId);
       const cold = new AgentStorage(fixture.config.agentStoragePath, createTestLogger());

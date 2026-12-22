@@ -24,7 +24,9 @@ function numbered(base, value) {
 }
 function functionSource(name) {
   const fn = parsed.statements.find(
-    (node) => ts.isFunctionDeclaration(node) && node.name?.text === name,
+    (node) =>
+      ts.isFunctionDeclaration(node) &&
+      (typeof name === "string" ? node.name?.text === name : name.test(node.name?.text ?? "")),
   );
   assert.ok(fn, `Missing ${name}`);
   return fn.getText(parsed);
@@ -51,9 +53,23 @@ function runtime(web = {}, referrer = "http://localhost:8100/") {
     unescape,
     encodeURIComponent,
     Number,
+    windowsRoot: /^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i,
   });
-  vm.runInContext(functionSource("openWorkspaceFile"), context);
-  return { open: context.openWorkspaceFile, posts, routes };
+  vm.runInContext(
+    [/^filePath\d*$/, "isEmbeddedWorkspaceWeb", "openWorkspaceFile"].map(functionSource).join("\n"),
+    context,
+  );
+  return {
+    open: (path, line, cwd, layout) =>
+      context.openWorkspaceFile(
+        path,
+        line,
+        cwd ? { cwd, workspaceId: "worktree" } : undefined,
+        layout,
+      ),
+    posts,
+    routes,
+  };
 }
 test("opens the reported XPI in the embedding IDE without changing routes", () => {
   const r = runtime();
@@ -74,7 +90,10 @@ test("opens the reported XPI in the embedding IDE without changing routes", () =
 });
 test("keeps relative file paths, spaces and line numbers intact", () => {
   const r = runtime();
-  assert.equal(r.open("src/my file.ts", 23, "/workspace"), true);
+  assert.equal(
+    r.open("src/my file.ts", 23, "/workspace", () => assert.fail("IDE must own the open")),
+    true,
+  );
   assert.equal(r.posts[0][0].path, "src/my file.ts");
   assert.equal(r.posts[0][0].line, 23);
 });
@@ -119,12 +138,14 @@ test("timeline file actions use the owning agent cwd and preserve the line", () 
   const opened = [];
   const context = vm.createContext({
     usePaseo: () => ({}),
+    ...numbered("useToast", () => ({ error: assert.fail })),
     useAgent: (id, select) => {
       assert.equal(id, "agent");
-      return select({ cwd: "/workspace" });
+      return select({ cwd: "/workspace", workspaceId: "worktree" });
     },
     ...numbered("useCallback", (fn) => fn),
-    openWorkspaceFile: (...args) => opened.push(args),
+    openWorkspaceFile: (path, line, agent, layout) =>
+      Boolean(opened.push([path, line, { ...agent }, layout])),
     ...numbered("jsx", (type, props) => ({ type, props })),
     SpecBlockView: "spec",
   });
@@ -136,9 +157,11 @@ test("timeline file actions use the owning agent cwd and preserve the line", () 
     layout: { platform: "web" },
   });
   block.props.openFile("src/a.ts", 17);
-  assert.deepEqual(opened, [["src/a.ts", 17, "/workspace"]]);
+  assert.deepEqual(opened, [
+    ["src/a.ts", 17, { cwd: "/workspace", workspaceId: "worktree" }, undefined],
+  ]);
 });
-test("File uses one press target and opens files on web", () => {
+test("File uses one press target and opens files in the embedded web surface", () => {
   const opened = [];
   const node = (type, props) => ({ type, props });
   const context = vm.createContext({
@@ -148,10 +171,12 @@ test("File uses one press target and opens files on web", () => {
     }),
     text: String,
     finiteNumber: (x) => (typeof x === "number" ? x : null),
+    isEmbeddedWorkspaceWeb: () => true,
     ...numbered("Platform", { OS: "web" }),
     ...numbered("Pressable", "button"),
     ...numbered("View", "div"),
     RNText: "text",
+    Text: "text",
     PaseoIcon: "icon",
     ...numbered("StyleSheet", { hairlineWidth: 1 }),
     ...numbered("jsx", node),

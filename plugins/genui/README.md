@@ -1,7 +1,7 @@
 # genui
 
 Bundled from [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) at
-`675d62be26764348ec0d74f1f29f242dd0ecb889` (version 0.3.3, Apache-2.0).
+`65bf5f6d371a957cf7849054396d96470c1c894e` (version 0.4.1, Apache-2.0).
 
 Regenerate with `node scripts/vendor-community-plugins.mjs genui` in the Paseo fork.
 Generated code uses the host SDK, React, React Native, React Query and Zod.

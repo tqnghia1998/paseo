@@ -2806,15 +2806,7 @@ export class Session {
               : null,
           });
           void this.agentUpdates.forwardLiveAgent(event.agent);
-          const parentId = getParentAgentIdFromLabels(event.agent.labels);
-          if (parentId) {
-            void this.syncParentRunningSubagents(parentId).catch((error) => {
-              this.sessionLogger.error(
-                { err: error, agentId: event.agent.id, parentId },
-                "Failed to sync parent subagent count",
-              );
-            });
-          }
+          this.refreshParentRunningSubagents(event.agent);
           return;
         }
 
@@ -2921,6 +2913,20 @@ export class Session {
   private recordRunningSubagentCount(agentId: string, count: number): void {
     if (count > 0) this.lastRunningSubagentCounts.set(agentId, count);
     else this.lastRunningSubagentCounts.delete(agentId);
+  }
+
+  private refreshParentRunningSubagents(agent: {
+    id: string;
+    labels?: Record<string, string>;
+  }): void {
+    const parentId = getParentAgentIdFromLabels(agent.labels);
+    if (!parentId) return;
+    void this.syncParentRunningSubagents(parentId).catch((error) => {
+      this.sessionLogger.error(
+        { err: error, agentId: agent.id, parentId },
+        "Failed to sync parent subagent count",
+      );
+    });
   }
 
   private async syncParentRunningSubagents(startAgentId: string | null): Promise<void> {

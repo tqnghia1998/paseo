@@ -10698,7 +10698,7 @@ export class AgentManager {
     let previous = this.agents.get(agentId)?.config;
     if (!previous && this.registry) {
       const record = await this.registry.get(agentId);
-      if (record) previous = buildSessionConfig(record) ?? undefined;
+      if (record) previous = this.requireSessionConfig(record);
     }
     if (!hostConfig && previous?.providerOptions?.restrictToConfiguredMcp === true) {
       if (
