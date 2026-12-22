@@ -9,6 +9,7 @@ import { ClaudeAgentClient } from "./agent/providers/claude/agent.js";
 import http from "node:http";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import pino from "pino";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -552,10 +553,11 @@ describe("paseo daemon bootstrap", () => {
     }
   });
 
-  test("removes persisted agents for missing external worktrees at startup", async () => {
+  test("removes missing managed worktrees without pruning a disconnected folder", async () => {
     const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-worktree-cleanup-"));
     const paseoHome = path.join(paseoHomeRoot, ".paseo");
-    const worktree = path.join(paseoHomeRoot, "worktree");
+    const managedRoot = path.join(paseoHomeRoot, "managed");
+    const worktree = path.join(managedRoot, "worktree");
     const unrelatedDirectory = path.join(paseoHomeRoot, "unrelated");
     const staticDir = await mkdtemp(path.join(os.tmpdir(), "paseo-static-"));
     await Promise.all([
@@ -563,7 +565,7 @@ describe("paseo daemon bootstrap", () => {
       mkdir(path.join(paseoHome, "agents", "target"), { recursive: true }),
       mkdir(path.join(paseoHome, "agents", "other"), { recursive: true }),
       mkdir(path.join(paseoHome, "projects"), { recursive: true }),
-      mkdir(unrelatedDirectory),
+      mkdir(managedRoot),
     ]);
     await writeFile(
       path.join(paseoHome, "agents", "target", "agent-target.json"),
@@ -648,16 +650,27 @@ describe("paseo daemon bootstrap", () => {
       openai: undefined,
       speech: undefined,
     };
-    const daemon = await createPaseoDaemon(config, pino({ level: "silent" }));
+    const daemon = await createPaseoDaemon(config, pino({ level: "silent" }), {
+      managedMissingWorkspaceRoot: managedRoot,
+    });
 
     try {
       await expect(daemon.agentStorage.get("agent-target")).resolves.toBeNull();
       await expect(daemon.agentStorage.get("agent-other")).resolves.toMatchObject({
         cwd: unrelatedDirectory,
       });
-      await expect(
-        readFile(path.join(paseoHome, "projects", "workspaces.json"), "utf8"),
-      ).resolves.toContain('"archivedAt": "');
+      const database = new DatabaseSync(path.join(paseoHome, "paseo.db"), { readOnly: true });
+      try {
+        const archivedAt = database.prepare(
+          "SELECT archived_at FROM workspaces WHERE workspace_id = ?",
+        );
+        expect(archivedAt.get("workspace-target")).toMatchObject({
+          archived_at: expect.any(String),
+        });
+        expect(archivedAt.get("workspace-other")).toMatchObject({ archived_at: null });
+      } finally {
+        database.close();
+      }
     } finally {
       await daemon.stop().catch(() => undefined);
       await rm(paseoHomeRoot, {

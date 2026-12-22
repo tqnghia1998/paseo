@@ -534,6 +534,7 @@ export interface PaseoDaemonDependencies {
   disableScriptHealthMonitor?: boolean;
   disableHubRelationships?: boolean;
   disableBackgroundGitPolling?: boolean;
+  managedMissingWorkspaceRoot?: string;
   speechService?: SpeechService;
   /** Where workspace reconciliation reads checkouts. Defaults to the daemon's Git service. */
   reconciliationCheckouts?: Pick<WorkspaceGitServiceImpl, "getCheckout">;
@@ -1495,7 +1496,10 @@ async function assemblePaseoDaemon({
     chiefSession.observeAgentEvent(event);
   });
   await agentStorage.initialize();
-  const removedMissingWorktreeAgents = await pruneMissingWorktreeAgents(agentStorage);
+  const removedMissingWorktreeAgents = await pruneMissingWorktreeAgents(
+    agentStorage,
+    dependencies.managedMissingWorkspaceRoot,
+  );
   const restartRecovery = createRestartRecovery({
     storage: agentStorage,
     dispatch: createResumeDispatch({
@@ -1527,7 +1531,7 @@ async function assemblePaseoDaemon({
     workspaceGitService,
     logger,
   });
-  await archiveMissingWorkspaces(workspaceRegistry);
+  await archiveMissingWorkspaces(workspaceRegistry, dependencies.managedMissingWorkspaceRoot);
   await workspaceLabelService.initialize();
   logger.info({ elapsed: elapsed() }, "Workspace registries bootstrapped");
   const teardownArchivedWorkspaceRuntime = (workspaceId: string): void => {

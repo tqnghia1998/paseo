@@ -26,8 +26,11 @@ async function isMissingPath(target: string): Promise<boolean> {
 
 export async function pruneMissingWorktreeAgents(
   agentStorage: Pick<AgentStorage, "listAll" | "remove">,
+  managedRoot?: string,
 ): Promise<number> {
-  const agents = await agentStorage.listAll();
+  const agents = (await agentStorage.listAll()).filter(
+    (agent) => !managedRoot || isRealpathInsideRoot(managedRoot, agent.cwd),
+  );
   const missing = await Promise.all(agents.map((agent) => isMissingPath(agent.cwd)));
   const missingAgentIds = agents.filter((_, index) => missing[index]).map((agent) => agent.id);
   await Promise.all(missingAgentIds.map((agentId) => agentStorage.remove(agentId)));
@@ -36,9 +39,12 @@ export async function pruneMissingWorktreeAgents(
 
 export async function archiveMissingWorkspaces(
   workspaceRegistry: Pick<WorkspaceRegistry, "listAll" | "archive">,
+  managedRoot?: string,
 ): Promise<void> {
   const workspaces = (await workspaceRegistry.listAll()).filter(
-    (workspace) => !workspace.archivedAt,
+    (workspace) =>
+      !workspace.archivedAt &&
+      (!managedRoot || isRealpathInsideRoot(managedRoot, workspace.worktreeRoot ?? workspace.cwd)),
   );
   const missing = await Promise.all(
     workspaces.map((workspace) => isMissingPath(workspace.worktreeRoot ?? workspace.cwd)),
