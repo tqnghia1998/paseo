@@ -270,6 +270,22 @@ test("an agent a restart replaced can never be sealed or resumed, even when its 
   expect(service.owns(first.agentId)).toBe(false);
 });
 
+test("a deferred reset retires the old agent but only deletes it after the replacement is shown", async () => {
+  const { service, records, dependencies } = await fixture();
+  const first = await service.connect(URL_A);
+  const next = await service.restart({ deferCleanup: true });
+  expect(next.agentId).not.toBe(first.agentId);
+  expect(records.has(first.agentId)).toBe(true);
+  expect(() => service.seal(first.agentId, records.get(first.agentId)!.config)).toThrow(
+    "Chief unavailable",
+  );
+  await service.finishRestart(first.agentId);
+  expect(dependencies.deleteAgent).not.toHaveBeenCalled();
+  await service.finishRestart(next.agentId);
+  expect(records.has(first.agentId)).toBe(false);
+  expect(records.has(next.agentId)).toBe(true);
+});
+
 test("a daemon that stopped between retiring and deleting finishes the job on its next connect", async () => {
   const { service, records, dependencies } = await fixture();
   const first = await service.connect(URL_A);

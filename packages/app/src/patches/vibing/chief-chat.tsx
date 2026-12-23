@@ -7,6 +7,7 @@ import { useChiefActivityReport } from "./chief-activity";
 import { getChiefHandshake, useChiefState } from "./chief-host";
 import type { ChiefHandshake } from "./chief-handshake";
 import { ChiefModelAutoReselect } from "./chief-model-fallback";
+import { useChiefComposerReady } from "./chief-quick-actions";
 import type { ChiefSession } from "./chief-session";
 import { verifyChiefAgent } from "./chief-verify";
 
@@ -64,12 +65,18 @@ function ChiefVerifier({
 function ChiefNativeChat({
   session,
   active,
+  requestId,
   handshake,
 }: {
   session: ChiefSession;
   active: boolean;
+  requestId: string | null;
   handshake: ChiefHandshake;
 }) {
+  const composerReady = useChiefComposerReady();
+  useEffect(() => {
+    if (active && composerReady && requestId) handshake.composerReady(requestId);
+  }, [active, composerReady, handshake, requestId]);
   // The composer declines Escape in Chief so closing the popup leaves its turn running.
   useActionHandler("paseo/agent.interrupt", () => handshake.requestClose(), { enabled: active });
   return (
@@ -103,7 +110,14 @@ export function ChiefEmbeddedChat() {
   useChiefActivityReport(state.session, handshake);
   if (!handshake) return <ChiefNotice text="Chief is unavailable." />;
   if (state.phase === "ready" && state.session) {
-    return <ChiefNativeChat session={state.session} active={state.active} handshake={handshake} />;
+    return (
+      <ChiefNativeChat
+        session={state.session}
+        active={state.active}
+        requestId={state.requestId}
+        handshake={handshake}
+      />
+    );
   }
   if (state.phase === "verifying" && state.session && state.requestId) {
     return (

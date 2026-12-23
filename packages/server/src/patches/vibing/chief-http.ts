@@ -150,7 +150,10 @@ export function registerChiefRoutes(input: {
       !rawBody ||
       typeof rawBody !== "object" ||
       Array.isArray(rawBody) ||
-      Object.keys(rawBody as Record<string, unknown>).some((key) => key !== "prompt")
+      Object.keys(rawBody as Record<string, unknown>).some(
+        (key) => key !== "prompt" && key !== "deferCleanup",
+      ) ||
+      ("deferCleanup" in rawBody && rawBody.deferCleanup !== true)
     ) {
       res.status(400).json({ error: "Invalid Chief restart body" });
       return;
@@ -166,7 +169,7 @@ export function registerChiefRoutes(input: {
     }
     tools.reset();
     void session
-      .restart()
+      .restart({ deferCleanup: "deferCleanup" in rawBody })
       .then((descriptor) => res.json(descriptor))
       .catch((error) => {
         if (error instanceof ChiefProviderUnavailableError) {
@@ -175,6 +178,18 @@ export function registerChiefRoutes(input: {
         }
         res.status(503).json({ error: "Chief session unavailable" });
       });
+  });
+  router.post("/restart/finish", (req, res) => {
+    if (!host(req, res)) return;
+    const parsed = z.object({ agentId: z.string().uuid() }).strict().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid Chief restart acknowledgement" });
+      return;
+    }
+    void session.finishRestart(parsed.data.agentId).then(
+      () => res.json({ success: true }),
+      () => res.status(503).json({ error: "Chief cleanup unavailable" }),
+    );
   });
   // Chief's custom system prompt. Host-only: Chief cannot modify its own instructions.
   router.get("/prompt", (req, res) => {

@@ -115,6 +115,10 @@ export function createChiefHandshake(env: ChiefHandshakeEnv) {
       set({ ...state, phase: "ready" });
       ready();
     },
+    composerReady(requestId: string): void {
+      if (state.phase !== "ready" || state.requestId !== requestId || !state.active) return;
+      env.post({ type: "paseo:chief-composer-ready", requestId, agentId: state.session?.agentId });
+    },
     failed(requestId: string, reason: string): void {
       if (state.requestId !== requestId || state.phase === "ready") return;
       set({ ...state, phase: "failed" });

@@ -95,6 +95,12 @@ command. It may read a Bot's chat as evidence (see Bot chats below) but never ob
 
 Vibing reserves Cmd/Ctrl+K for Chief. The embedded keyboard policy removes the command center toggle binding, and `chief-shortcut.ts` forwards the key from Bots and Chief to their embedding host.
 The host opens Chief and sends `space:chief-focus` only after its ready handshake.
+
+For a reset with `deferCleanup: true`, the daemon retires the old agent first but
+keeps its transcript until the host acknowledges the new agent through
+`POST /api/chief/restart/finish`. A staged Chief frame reports
+`paseo:chief-composer-ready` after agent verification and active composer
+registration. The host uses that event to reveal the replacement and focus it.
 `chief-host.ts` verifies parent origin/source and the focus bridge binds the request to
 the active, ready session. `chief-quick-actions.ts` focuses the registered composer,
 waiting for it to mount when needed and rechecking visibility/identity before applying

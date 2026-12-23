@@ -186,6 +186,7 @@ export interface ChiefDescriptor {
   cwd: string;
   /** Whatever provider the user's Chief runs on. */
   provider: string;
+  chatSwap?: true;
 }
 
 /** The provider cannot run on this machine; the host shows its own "provider isn't available" notice. */
@@ -247,6 +248,7 @@ export function createChiefSession(deps: Dependencies) {
   let currentUrl: string | null = null;
   let connecting: Promise<ChiefDescriptor> | null = null;
   let restarting: Promise<ChiefDescriptor> | null = null;
+  let finishingRestart: Promise<void> | null = null;
   let botPrompt: string | null = null;
   let activeConnectModels: AgentModelDefinition[] | null = null;
   let promptConfig: ChiefPromptConfig | null = null;
@@ -569,7 +571,7 @@ export function createChiefSession(deps: Dependencies) {
     await save();
   }
 
-  async function connect(mcpUrl: string): Promise<ChiefDescriptor> {
+  async function connect(mcpUrl: string, deferCleanup: boolean): Promise<ChiefDescriptor> {
     if (disabled) throw new Error("Chief unavailable");
     if (stopped) throw new Error("Chief runtime stopped");
     if (!canonicalEndpoint(mcpUrl)) {
@@ -642,7 +644,7 @@ export function createChiefSession(deps: Dependencies) {
     identity.mcpUrl = mcpUrl;
     identity.state = "created";
     await save();
-    await purgeRetired();
+    if (!deferCleanup) await purgeRetired();
     return {
       protocol: 1,
       status: "ready",
@@ -652,13 +654,14 @@ export function createChiefSession(deps: Dependencies) {
       workspaceId: identity.workspaceId,
       cwd,
       provider: agent.provider,
+      ...(deferCleanup ? { chatSwap: true } : {}),
     };
   }
 
-  function connectOnce(url: string) {
+  function connectOnce(url: string, deferCleanup = false) {
     if (connecting) return connecting;
     connected = false;
-    connecting = connect(url)
+    connecting = connect(url, deferCleanup)
       .then((descriptor) => {
         if (stopped) throw new Error("Chief runtime stopped");
         connected = true;
@@ -697,6 +700,7 @@ export function createChiefSession(deps: Dependencies) {
       stopped = true;
       connected = false;
       await connecting?.catch(() => undefined);
+      await finishingRestart?.catch(() => undefined);
       if (leased && owners.get(root) === owner) {
         await releasePidLock(root);
         owners.delete(root);
@@ -730,10 +734,10 @@ export function createChiefSession(deps: Dependencies) {
     async connect(url: string) {
       // Reset owns the transition from cleanup through replacement creation. A
       // reconnect must not start on the old identity while cleanup is pending.
-      let pendingReset = restarting;
-      while (pendingReset) {
-        await pendingReset;
-        pendingReset = restarting;
+      // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- The awaited promises clear their slots in finally.
+      while (restarting || finishingRestart) {
+        if (restarting) await restarting;
+        else await finishingRestart?.catch(() => undefined);
       }
       return connectOnce(url);
     },
@@ -742,13 +746,14 @@ export function createChiefSession(deps: Dependencies) {
      * workspace and capability. The old agent is retired first, so a failure at any point
      * leaves Chief reconnectable and the old agent permanently out of reach, then deleted.
      */
-    restart() {
+    restart({ deferCleanup = false } = {}) {
       if (restarting) return restarting;
       restarting = (async () => {
         const url = currentUrl;
         if (!connected || stopped || disabled || !state || state.state !== "created" || !url)
           throw new Error("Chief is not connected");
         if (connecting) await connecting.catch(() => undefined);
+        if (finishingRestart) await finishingRestart.catch(() => undefined);
         await ensureRetirementCapacity();
         connected = false;
         pendingPromptReload = false;
@@ -759,11 +764,18 @@ export function createChiefSession(deps: Dependencies) {
           retired: [...state.retired, state.agentId],
         };
         await save();
-        return connectOnce(url);
+        return connectOnce(url, deferCleanup);
       })().finally(() => {
         restarting = null;
       });
       return restarting;
+    },
+    async finishRestart(agentId: string) {
+      if (!connected || stopped || connecting || restarting || state?.agentId !== agentId) return;
+      finishingRestart ??= purgeRetired().finally(() => {
+        finishingRestart = null;
+      });
+      await finishingRestart;
     },
     setPromptConfig(nextPrompt: ChiefPromptConfig | null) {
       promptConfig = nextPrompt;
