@@ -185,11 +185,13 @@ function resolveSidebarDragEnd({
   wasCollapsed,
   startWidth,
   dx,
-  maxWidth
+  maxWidth,
+  canCollapse = true
 }) {
   if (Math.abs(dx) < SIDEBAR_DRAG_MIN_DX) return null;
   const raw = Math.round(startWidth + dx);
   const cappedMax = Math.max(LIST_WIDTH.min, Math.min(LIST_WIDTH.max, maxWidth));
+  if (!canCollapse) return { collapsed: false, width: clamp(raw, LIST_WIDTH.min, cappedMax) };
   if (wasCollapsed) {
     if (raw >= SIDEBAR_EXPAND_THRESHOLD) {
       return { collapsed: false, width: clamp(raw, LIST_WIDTH.min, cappedMax) };
@@ -5451,6 +5453,11 @@ function userSettings(values) {
 }
 
 // shared/delete-chats.ts
+function chatDeletionScope(bot, groups, bots) {
+  const team = groups.find((group) => group.leadId === bot.id);
+  const members = new Set(team?.memberIds);
+  return { team, bots: [bot, ...bots.filter((member) => member.id !== bot.id && members.has(member.id))] };
+}
 var DELETE_CHATS_CONCURRENCY = 4;
 async function deleteChats(ids, remove, concurrency = DELETE_CHATS_CONCURRENCY) {
   const outcomes = /* @__PURE__ */ new Map();
@@ -5475,15 +5482,13 @@ async function deleteChats(ids, remove, concurrency = DELETE_CHATS_CONCURRENCY) 
   }
   return result;
 }
-function deleteAllChatsMessage(botName, count2, running) {
-  const base = count2 === 1 ? `Delete the 1 chat of "${botName}"? This permanently removes it and can't be undone.` : `Delete all ${count2} chats of "${botName}"? This permanently removes them and can't be undone.`;
+function deleteAllChatsMessage(name, count2, running, team = false) {
+  const owner = team ? `the "${name}" team (lead and members)` : `"${name}"`;
+  const base = count2 === 1 ? `Delete the 1 chat of ${owner}? This permanently removes it and can't be undone.` : `Delete all ${count2} chats of ${owner}? This permanently removes them and can't be undone.`;
   if (running === 0) return base;
   return `${base}
 
 ${running === 1 ? "1 is still running" : `${running} are still running`} and will be stopped.`;
-}
-function pinsWithout(pins, deleted) {
-  return pins.filter((pin) => !deleted.has(pin.chatId));
 }
 
 // client/BotsSurface.tsx
@@ -5532,7 +5537,12 @@ function teamTabs(groups, bots) {
     const ids = [...group.leadId ? [group.leadId] : [], ...group.memberIds.filter((id) => id !== group.leadId)];
     return { id: group.id, group, bots: ids.flatMap((id) => byId.get(id) ?? []) };
   });
-  return [{ id: ALL_BOTS_TAB, group: null, bots: [...bots] }, ...tabs];
+  const all = bots.filter((bot) => showsOnAllBots(bot.id, teamOf(bot.id, groups), bots));
+  return [{ id: ALL_BOTS_TAB, group: null, bots: all }, ...tabs];
+}
+function showsOnAllBots(botId, team, bots) {
+  const leadId = team?.leadId;
+  return !leadId || leadId === botId || !bots.some((bot) => bot.id === leadId && !bot.archived);
 }
 function chatForTab(tab, saved, chats) {
   const onTab = (botId) => tab.bots.some((bot) => bot.id === botId);
@@ -5549,13 +5559,14 @@ function tabBuckets(tabs, chatsOf) {
     })
   );
 }
-function tabsOf(botId, groups) {
+function tabsOf(botId, groups, bots) {
   const team = teamOf(botId, groups);
-  return team ? [ALL_BOTS_TAB, team.id] : [ALL_BOTS_TAB];
+  if (!team) return [ALL_BOTS_TAB];
+  return showsOnAllBots(botId, team, bots) ? [ALL_BOTS_TAB, team.id] : [team.id];
 }
-function revealBot(ui2, botId, groups) {
-  const tabs = tabsOf(botId, groups);
-  const tab = groups.length > 0 && ui2.tab !== null && !tabs.includes(ui2.tab) ? tabs[tabs.length - 1] : ui2.tab;
+function revealBot(ui2, botId, groups, bots) {
+  const tabs = tabsOf(botId, groups, bots);
+  const tab = groups.length > 0 && !tabs.includes(ui2.tab ?? ALL_BOTS_TAB) ? tabs[tabs.length - 1] : ui2.tab;
   if (tab === ui2.tab && !ui2.collapsed.includes(botId)) return ui2;
   return { ...ui2, tab, collapsed: ui2.collapsed.filter((id) => id !== botId) };
 }
@@ -10342,7 +10353,7 @@ function botMenuEntries(actions) {
     { label: tr(surfaceStrings, "menus.copyBotId"), icon: "Copy", onSelect: actions.onCopyId },
     { kind: "separator" },
     { label: bot.archived ? "Unarchive bot" : "Archive bot", icon: bot.archived ? "ArchiveRestore" : "Archive", onSelect: actions.onToggleArchive },
-    { label: "Delete all chats", icon: "Trash2", destructive: true, pendingLabel: "Deleting...", onSelect: actions.onDeleteAllChats },
+    { label: actions.deletesTeamChats ? "Delete all team chats" : "Delete all chats", icon: "Trash2", destructive: true, pendingLabel: "Deleting...", onSelect: actions.onDeleteAllChats },
     { label: "Delete bot", icon: "Trash2", destructive: true, pendingLabel: "Deleting...", onSelect: actions.onDelete }
   );
   return entries2;
@@ -10527,7 +10538,8 @@ function BotSidebar(props) {
   const { colors: colors2, bots, openTab, ui: listUi, hiddenArchivedCount, bottomInset, onNewBot, onShowArchived, onTeamMap, onEditTeam } = props;
   const t = useStrings(surfaceStrings);
   const tokens = nativeTokens(colors2);
-  const [query, setQuery] = useState9("");
+  const [search, setQuery] = useState9("");
+  const query = props.hideSearch ? "" : search;
   const listRef = useRef7(null);
   const [nativePosition] = useState9(() => Platform9.OS === "web" ? null : trackNativeSidebarPosition(() => listRef.current));
   const loadingChats = useIsFetching({ queryKey: ["paseo-bots", "chats"], predicate: (query2) => query2.state.status === "pending" });
@@ -10604,9 +10616,10 @@ function BotSidebar(props) {
       /* @__PURE__ */ jsx9(Footer, { touch: props.touch, colors: colors2, onNewBot, onImportBot: props.onImportBot, onExportAllBots: props.onExportAllBots, onTeamMap })
     ] });
   }
+  const showSearch = !props.hideSearch && (available.length > 0 || query.length > 0);
   return /* @__PURE__ */ jsxs8(View8, { style: { flex: 1, paddingBottom: bottomInset, backgroundColor: tokens.surfaceSidebar }, children: [
-    available.length || query || props.onCollapse ? /* @__PURE__ */ jsxs8(View8, { style: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingTop: 8, paddingBottom: 6 }, children: [
-      available.length || query ? /* @__PURE__ */ jsx9(View8, { style: { flex: 1, minWidth: 0 }, children: /* @__PURE__ */ jsx9(SearchField, { colors: colors2, value: query, onChangeText: setQuery, placeholder: t("sidebar.findBots") }) }) : /* @__PURE__ */ jsx9(View8, { style: { flex: 1 } }),
+    showSearch || props.onCollapse ? /* @__PURE__ */ jsxs8(View8, { style: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingTop: 8, paddingBottom: 6 }, children: [
+      showSearch ? /* @__PURE__ */ jsx9(View8, { style: { flex: 1, minWidth: 0 }, children: /* @__PURE__ */ jsx9(SearchField, { colors: colors2, value: query, onChangeText: setQuery, placeholder: t("sidebar.findBots") }) }) : /* @__PURE__ */ jsx9(View8, { style: { flex: 1 } }),
       props.onCollapse ? /* @__PURE__ */ jsx9(SidebarCollapseButton, { colors: colors2, touch: props.touch, onPress: props.onCollapse }) : null
     ] }) : null,
     /* @__PURE__ */ jsxs8(
@@ -47370,7 +47383,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     () => device.readItemSync(sidebarKey) === "true",
     () => false
   );
-  const sidebarOpen = !sidebarCollapsed;
+  const canCollapseSidebar = !botWorkspace;
+  const sidebarOpen = !canCollapseSidebar || !sidebarCollapsed;
   const setSidebarOpen = (open) => {
     void device.writeItem(sidebarKey, String(!open)).catch((error) => device.reportError(error));
   };
@@ -47498,8 +47512,10 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     void commit((values) => ({ ...values, ui: uiRef.current ?? next }));
   };
   const showInList = (botId) => {
-    const groups2 = latest.current.status === "ready" ? latest.current.values.groups ?? [] : [];
-    if (revealBot(currentUi(), botId, groups2) !== currentUi()) updateUi((current2) => revealBot(current2, botId, groups2));
+    const groups2 = latest.current.status === "ready" ? userSettings(latest.current.values).groups ?? [] : [];
+    const ui2 = currentUi();
+    const next = revealBot(ui2, botId, groups2, rawBots);
+    if (next !== ui2) updateUi(() => next);
   };
   const settingsReady = settings.status === "ready";
   const revealedRoute = useRef41(null);
@@ -47608,12 +47624,13 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
   const selectionRef = useRef41(selection);
   selectionRef.current = selection;
   useEffect44(() => {
-    const groups2 = latest.current.status === "ready" ? latest.current.values.groups ?? [] : [];
+    const groups2 = latest.current.status === "ready" ? userSettings(latest.current.values).groups ?? [] : [];
     if (!selection || groups2.length === 0) return;
-    for (const tab of tabsOf(selection.botId, groups2)) tabChats.remember(tab, selection);
-    const team = teamOf(selection.botId, groups2);
-    const open = groups2.find((group) => group.id === currentUi().tab);
-    if (open && open !== team) updateUi((current2) => ({ ...current2, tab: team?.id ?? ALL_BOTS_TAB }));
+    const tabs2 = tabsOf(selection.botId, groups2, rawBots);
+    for (const tab of tabs2) tabChats.remember(tab, selection);
+    if (!tabs2.includes(currentUi().tab ?? ALL_BOTS_TAB)) {
+      updateUi((current2) => ({ ...current2, tab: tabs2[tabs2.length - 1] }));
+    }
   }, [selection]);
   if (settings.status !== "ready") {
     return /* @__PURE__ */ jsxs75(View68, { style: { flex: 1, padding: 24, gap: 12, backgroundColor: colors2.surface0, justifyContent: settings.status === "loading" ? "center" : "flex-start", alignItems: settings.status === "loading" ? "center" : "stretch" }, children: [
@@ -47630,7 +47647,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     panelTarget
   );
   const maxListWidth = sidebarMaxWidth(surfaceWidth, panelTarget);
-  const liveListWidth = dragWidths.list !== void 0 ? Math.max(RAIL_WIDTH, Math.min(maxListWidth, dragWidths.list)) : columns.list;
+  const liveListWidth = dragWidths.list !== void 0 ? Math.max(canCollapseSidebar ? RAIL_WIDTH : LIST_WIDTH.min, Math.min(maxListWidth, dragWidths.list)) : columns.list;
   const willCollapse = sidebarOpen && dragWidths.list !== void 0 && liveListWidth < SIDEBAR_COLLAPSE_THRESHOLD;
   const willExpand = !sidebarOpen && dragWidths.list !== void 0 && liveListWidth >= SIDEBAR_EXPAND_THRESHOLD;
   const isTouch = isTouchLayout(layout, hasTouchScreen());
@@ -47797,6 +47814,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
   }));
   const copy = (text5, done) => void copyText12(text5).then(() => toast.show(done, { variant: "success" })).catch(() => toast.error(t("surface.unableToCopy")));
   const openBotMenu = (bot, anchor, source, currentChatId) => {
+    const deletion = chatDeletionScope(bot, rawGroups, rawBots);
     const botHost = resolveHost2(bot.hostId);
     const query = botChatsQuery(botHost, bot);
     const chats = query.select(queryClient.getQueryData(query.queryKey) ?? []);
@@ -47821,7 +47839,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
         onRename: () => setRenaming(bot),
         onDuplicate: () => duplicate(bot).catch((error) => toast.error(t("surface.duplicateError", { error: errorText(error) }))),
         onExport: () => setExporting({ kind: "bot", bot }),
-        onDeleteAllChats: () => deleteAllChats(bot),
+        deletesTeamChats: !!deletion.team,
+        onDeleteAllChats: () => deleteAllChats(deletion),
         onCopyId: () => copy(bot.id, t("surface.botIdCopied")),
         onSaveAsPreset: () => void flush().then(() => commit((values) => ({ ...values, presets: [...values.presets ?? [], presetFromBot(values.bots.find((entry) => entry.id === bot.id) ?? bot)] }))).then((saved) => saved && toast.show(t("surface.savedAsPreset", { name: bot.name }), { variant: "success" })),
         onToggleArchive: async () => {
@@ -48029,51 +48048,69 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     });
     if (confirmed) await removeChat(bot, chat, context, "delete");
   };
-  const deleteAllChats = async (bot) => {
-    const botHost = resolveHost2(bot.hostId);
-    const query = botChatsQuery(botHost, bot);
-    const api = botHost.api;
-    if (!api || !query.enabled) {
+  const deleteAllChats = async ({ team, bots }) => {
+    const name = team?.name ?? bots[0].name;
+    const targets2 = bots.map((bot) => ({ bot, host: resolveHost2(bot.hostId) })).filter(({ host: host2 }) => !host2.workspaceDirectory || host2.isLocal).map(({ bot, host: host2 }) => ({ bot, host: host2, query: botChatsQuery(host2, bot) }));
+    if (!targets2.length || targets2.some(({ query }) => !query.enabled)) {
       toast.error("Host is not connected");
       return;
     }
-    let chats;
+    const chats = /* @__PURE__ */ new Map();
     try {
-      chats = query.select(await queryClient.fetchQuery({ queryKey: query.queryKey, queryFn: query.queryFn, staleTime: 0 }));
+      const snapshots = /* @__PURE__ */ new Map();
+      for (const { host: host2, query } of targets2) {
+        const key = JSON.stringify(query.queryKey);
+        let agents = snapshots.get(key);
+        if (!agents) {
+          agents = await queryClient.fetchQuery({ ...query, staleTime: 0 });
+          snapshots.set(key, agents);
+        }
+        for (const chat of query.select(agents)) chats.set(JSON.stringify([host2.key, chat.id]), { chat, host: host2 });
+      }
     } catch (error) {
       toast.error(`Couldn't list chats: ${errorText(error)}`);
       return;
     }
-    if (!chats.length) {
-      toast.show(`${bot.name} has no chats to delete`);
+    if (!chats.size) {
+      toast.show(`${name} has no chats to delete`);
       return;
     }
-    const running = chats.filter((chat) => isChatRunning(chat) || chat.status === "initializing").length;
+    const running = [...chats.values()].filter(({ chat }) => isChatRunning(chat) || chat.status === "initializing").length;
     const confirmed = await confirmDialog({
-      title: "Delete all chats?",
-      message: deleteAllChatsMessage(bot.name, chats.length, running),
+      title: team ? "Delete all team chats?" : "Delete all chats?",
+      message: deleteAllChatsMessage(name, chats.size, running, !!team),
       confirmLabel: "Delete all",
       cancelLabel: "Cancel",
       destructive: true
     });
     if (!confirmed) return;
     const result = await deleteChats(
-      chats.map((chat) => chat.id),
-      async (id) => {
-        const ref = api.agents.ref(id);
+      [...chats.keys()],
+      async (key) => {
+        const { chat, host: host2 } = chats.get(key);
+        const ref = host2.api.agents.ref(chat.id);
         if (!ref.delete) throw new Error("this Paseo host can't delete chats");
         await ref.delete();
       }
     );
     const deleted = new Set(result.deleted);
+    const hostByBot = new Map(targets2.map(({ bot, host: host2 }) => [bot.id, host2.key]));
+    const wasDeleted = (botId, chatId) => deleted.has(JSON.stringify([hostByBot.get(botId), chatId]));
     const open = selectionRef.current;
-    if (open?.botId === bot.id && open.chatId && deleted.has(open.chatId)) setSelection({ botId: bot.id, chatId: null });
-    if (deleted.size) updateUi((current2) => ({ ...current2, pinnedChats: pinsWithout(current2.pinnedChats, deleted) }));
-    await queryClient.invalidateQueries({ queryKey: ["paseo-bots", "chats", botHost.key] });
+    if (open?.chatId && wasDeleted(open.botId, open.chatId)) {
+      setSelection({ botId: open.botId, chatId: null });
+    }
+    if (deleted.size) updateUi((current2) => ({
+      ...current2,
+      pinnedChats: current2.pinnedChats.filter((pin) => !wasDeleted(pin.botId, pin.chatId))
+    }));
+    await Promise.all([...new Set(targets2.map(({ host: host2 }) => host2.key))].map(
+      (key) => queryClient.invalidateQueries({ queryKey: ["paseo-bots", "chats", key] })
+    ));
     if (result.failed.length) {
-      toast.error(`Deleted ${deleted.size} of ${chats.length} chats. ${result.failed.length} failed: ${errorText(result.failed[0].error)}`);
+      toast.error(`Deleted ${result.deleted.length} of ${chats.size} chats. ${result.failed.length} failed: ${errorText(result.failed[0].error)}`);
     } else {
-      toast.show(deleted.size === 1 ? "Deleted 1 chat" : `Deleted ${deleted.size} chats`, { variant: "success" });
+      toast.show(result.deleted.length === 1 ? "Deleted 1 chat" : `Deleted ${result.deleted.length} chats`, { variant: "success" });
     }
   };
   const openDisplayMenu = (anchor) => {
@@ -48161,7 +48198,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
       onDisplayMenu: openDisplayMenu,
       onEditTeam: setEditingTeam,
       onTeamMap: () => routed ? openScreen(teamMapScreen()) : setTeamMap(true),
-      onCollapse: !layout.compact ? () => setSidebarOpen(false) : void 0
+      hideSearch: !!botWorkspace,
+      onCollapse: canCollapseSidebar && !layout.compact ? () => setSidebarOpen(false) : void 0
     }
   );
   const tabProps = openTab ? { colors: colors2, tabs, openTab, onTab: openTeamTab, resolveHost: resolveHost2, onTeamMenu: openTeamMenu, onNewTeam: () => setEditingTeam("new") } : null;
@@ -48374,13 +48412,14 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
                       wasCollapsed: !sidebarOpen,
                       startWidth,
                       dx,
-                      maxWidth: maxListWidth
+                      maxWidth: maxListWidth,
+                      canCollapse: canCollapseSidebar
                     });
                     if (!outcome) return;
                     if (outcome.collapsed) {
                       setSidebarOpen(false);
                     } else {
-                      setSidebarOpen(true);
+                      if (canCollapseSidebar) setSidebarOpen(true);
                       commitWidth("listWidth", outcome.width);
                     }
                   }

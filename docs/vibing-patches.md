@@ -466,14 +466,15 @@ starts the other bot's chat in that same workspace and chat context, so it is li
 under that bot in the same Bots sidebar and its permission prompts can be answered.
 Chats in a bot's own folder, and routines, keep the target bot's own placement.
 
-With teams, the first tab is **All bots** (every listed bot, teams' included, replacing
-upstream's "Other bots" tab), followed by one tab per team. Tabs remember the chat last
+With teams, the first tab is **All bots**, followed by one full roster tab per team.
+All bots shows standalone bots and team leads, plus members of teams without an
+active lead. Tabs remember the chat last
 opened on them, per worktree and chat context (`paseo-bots:tab-chats:` in local storage).
 Switching tabs on desktop keeps the current chat when the new tab lists its bot, else
 reopens the tab's remembered chat while it is still open, else its most recently active
 chat, else a new chat with its first bot. However a chat is opened (list, restore, host
-prompt), a team tab that doesn't list its bot gives way to the bot's team tab, or to All
-bots. Each tab's icon carries the same status badge as a collapsed
+prompt), a tab that doesn't list its bot gives way to the bot's team tab, or to All
+bots for standalone bots. Each tab's icon carries the same status badge as a collapsed
 bot row, aggregated over its bots' chats: working, needs input, failed, or ready to review
 (Paseo's finished-unread dot).
 

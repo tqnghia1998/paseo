@@ -546,27 +546,39 @@ describe("submitAgentInput", () => {
         mimeType: "image/png",
       });
       let draftAttachments: UserComposerAttachment[] = [{ kind: "image", metadata: image }];
+      let draftText = "queued ok";
       let revision = 0;
 
       const result = await submitAgentInput<UserComposerAttachment>({
-        message: "queued ok",
+        message: draftText,
         attachments: draftAttachments,
         isAgentRunning: true,
         canSubmit: true,
-        queueMessage: async () => {
+        queueMessage: async ({ message, attachments }) => {
+          expect(message).toBe("queued ok");
+          expect(attachments).toEqual([{ kind: "image", metadata: image }]);
+          expect(draftText).toBe("");
+          expect(draftAttachments).toEqual([]);
           await garbageCollectAttachments({ referencedIds: new Set() });
           await expect(readAttachmentBytes(image)).resolves.toEqual(new Uint8Array([7, 8, 9]));
         },
         submitMessage: vi.fn(),
         getDraftRevision: () => revision,
         clearDraft: vi.fn(),
-        setUserInput: vi.fn(),
+        setUserInput: (next) => {
+          draftText = next;
+          revision += 1;
+        },
         setAttachments: (next) => {
           draftAttachments = next;
           revision += 1;
         },
         setSendError: vi.fn(),
         setIsProcessing: vi.fn(),
+        withAttachmentCheckpoint: async (run) => {
+          await Promise.resolve();
+          return await run();
+        },
       });
 
       expect(result).toBe("queued");
