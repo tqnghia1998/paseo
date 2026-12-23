@@ -45,6 +45,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
     provider: "claude",
   }));
   const setPromptConfig = vi.fn();
+  const finishRestart = vi.fn(async (_id: string) => {});
   const applyPromptConfig = vi.fn(async () => ({
     applied: "live" as const,
     hasPendingReload: false,
@@ -54,6 +55,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
   const session = {
     connect,
     restart,
+    finishRestart,
     isConnected,
     agentId,
     agentToken: () => "fixture-agent-token",
@@ -109,6 +111,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
     host,
     connect,
     restart,
+    finishRestart,
     isConnected,
     ready,
     tools,
@@ -177,6 +180,23 @@ test("restart reports a missing Claude provider distinctly and other failures ge
   const failed = await host("/restart", {});
   expect(failed.status).toBe(503);
   expect(JSON.stringify(await failed.json())).not.toContain("boom");
+});
+
+test("the host can defer cleanup and acknowledge the replacement by agent ID", async () => {
+  const { url, host, restart, finishRestart } = await fixture();
+  const agentId = "4d8de5fc-1580-4eb5-97d0-b4e36f7f1876";
+  expect((await host("/restart", { deferCleanup: true })).status).toBe(200);
+  expect(restart).toHaveBeenCalledWith({ deferCleanup: true });
+  expect((await host("/restart/finish", { agentId: "invalid" })).status).toBe(400);
+  const refused = await fetch(url + "/restart/finish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ agentId }),
+  });
+  expect(refused.ok).toBe(false);
+  expect(finishRestart).not.toHaveBeenCalled();
+  expect((await host("/restart/finish", { agentId })).status).toBe(200);
+  expect(finishRestart).toHaveBeenCalledExactlyOnceWith(agentId);
 });
 
 test("restart answers the host requests the old conversation was waiting on as unknown", async () => {

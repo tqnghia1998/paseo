@@ -202,6 +202,23 @@ it("follows host visibility", async () => {
   await vi.waitFor(() => expect(fake.chat.mock.calls.at(-1)![0].active).toBe(true));
 });
 
+it("reports composer readiness only after the active composer registers", async () => {
+  const { send, parent } = await readyChief();
+  const { registerChiefComposer } = await import("./chief-quick-actions");
+  const ready = { type: "paseo:chief-composer-ready", requestId: "r1", agentId: "agent-1" };
+  await send({ type: "space:chief-visibility", requestId: "r1", active: true });
+  expect(parent.postMessage).not.toHaveBeenCalledWith(ready, origin);
+  let unregister = () => {};
+  act(() => {
+    unregister = registerChiefComposer({ send: vi.fn(), fill: vi.fn(), focus: vi.fn() });
+  });
+  try {
+    expect(parent.postMessage).toHaveBeenCalledWith(ready, origin);
+  } finally {
+    act(unregister);
+  }
+});
+
 const closeMessage = { type: "paseo:chief-close", requestId: "r1" };
 const closeCalls = (parent: Window) =>
   vi
