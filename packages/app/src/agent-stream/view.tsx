@@ -1419,11 +1419,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               </ToolCallExpansionContext.Provider>
             </MessageOuterSpacingProvider>
             {/* The web list never renders an empty component, so Chief's chips sit over it. */}
-            {isEmbeddedChiefView && listEmptyComponent ? (
-              <View pointerEvents="box-none" style={stylesheet.chiefEmptyOverlay}>
-                {listEmptyComponent}
-              </View>
-            ) : null}
+            <ChiefEmptyOverlay content={listEmptyComponent} />
             {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (
               <ChatOutlineRail
                 prompts={chatOutline.prompts}
@@ -1443,6 +1439,15 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
   },
 );
+
+function ChiefEmptyOverlay({ content }: { content: React.ReactNode }) {
+  if (!isEmbeddedChiefView || !content) return null;
+  return (
+    <View pointerEvents="box-none" style={stylesheet.chiefEmptyOverlay}>
+      {content}
+    </View>
+  );
+}
 
 function agentCapabilityFlagsEqual(
   left: AgentCapabilityFlags | undefined,
