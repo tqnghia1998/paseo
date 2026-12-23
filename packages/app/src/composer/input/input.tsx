@@ -1082,7 +1082,6 @@ interface QueueMessageContext {
   attachments: ComposerAttachment[];
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
-  replaceText: (text: string) => void;
   exitFullscreen: () => void;
 }
 
@@ -1091,8 +1090,8 @@ function queueMessageImpl(ctx: QueueMessageContext): void {
   const trimmed = ctx.value.trim();
   if (!trimmed && ctx.attachments.length === 0) return;
   ctx.exitFullscreen();
+  // The submit handler owns draft clearing and restores it on delivery failure.
   ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd });
-  ctx.replaceText("");
 }
 
 function computeIsRealtimeVoiceForAgent(
@@ -1829,10 +1828,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           attachments,
           cwd,
           onQueue,
-          replaceText,
           exitFullscreen,
         }),
-      [attachments, cwd, onQueue, replaceText, exitFullscreen],
+      [attachments, cwd, onQueue, exitFullscreen],
     );
 
     const handleDefaultSendAction = useCallback(() => {

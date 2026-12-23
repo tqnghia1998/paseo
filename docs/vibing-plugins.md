@@ -94,7 +94,10 @@ to one worktree per frame and to the host's native chat.
   the generated title is skipped. The prompt is adapted from Arman Khan's MIT-licensed
   Chat Titles plugin.
 - **Delete all chats.** The bot menu (kebab and right-click) has a destructive Delete all chats,
-  between Archive bot and Delete bot (`shared/delete-chats.ts`). It lists the bot's chats fresh
+  between Archive bot and Delete bot (`shared/delete-chats.ts`). For a team lead, the action is
+  **Delete all team chats** and confirms deletion of the lead's and members' chats, including
+  members hidden from All bots. For other bots, the action still applies only to that bot.
+  It lists the affected bots' chats fresh
   through the same query and `select` the sidebar uses (`scopeBotChats` in `shared/chat.ts`, so
   inside an embedded workspace that is this workspace and chat context only), confirms with the
   count and how many are still running (deleting closes the agent first, so they are stopped),
@@ -102,8 +105,12 @@ to one worktree per frame and to the host's native chat.
   chats leave the selection (a new chat opens) and the pins; it never touches the bot itself.
 - **Import session.** A bot's new-chat draft offers Import session; imported or restored agents
   get the bot's labels and open once the bot lists them.
-- **Team tabs.** With teams, the first tab is All bots (every bot, teams' included; it replaced
-  Other bots), then one per team. Tabs remember their last opened chat per workspace and chat
+- **Embedded sidebar.** Vibing workspace Bots omits the search and collapse toolbar.
+  The sidebar stays open on wide layouts and can still be resized. Standalone Paseo
+  keeps the toolbar and mini rail.
+- **Team tabs.** All bots shows standalone bots and team leads. Members of a team with an active
+  lead appear only on their team tab. Teams without an active lead stay visible in All bots.
+  Tabs remember their last opened chat per workspace and chat
   context (`client/teams/tabChats.ts`), fall back to the tab's most recently active chat, and
   carry the most urgent status of their chats as a badge (`tabStatus.ts`, `shared/groups.ts`).
 - **Header height.** On desktop the team tab bar (`client/teams/TeamTabs.tsx`), the chat header

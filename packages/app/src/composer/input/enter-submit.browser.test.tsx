@@ -54,6 +54,7 @@ function renderComposer(options: {
   pointer?: PointerCapabilitiesSource;
   hardwareKeyboard?: HardwareKeyboardPresenceSource;
   onSubmit: (payload: MessagePayload) => void;
+  onQueue?: (payload: MessagePayload) => void;
 }) {
   // The draft the composer last reported to its owner.
   let draft = "";
@@ -78,11 +79,13 @@ function renderComposer(options: {
                   value={value}
                   onChangeText={handleChangeText}
                   onSubmit={handleSubmit}
+                  onQueue={options.onQueue}
+                  isAgentRunning={Boolean(options.onQueue)}
                   attachments={EMPTY_ATTACHMENTS}
                   cwd="/workspace"
                   attachmentMenuItems={EMPTY_MENU_ITEMS}
                   client={null}
-                  defaultSendBehavior="interrupt"
+                  defaultSendBehavior={options.onQueue ? "queue" : "interrupt"}
                   sendShortcut={options.sendShortcut ?? "enter"}
                   textReplacement={EMPTY_REPLACEMENT}
                 />
@@ -181,6 +184,21 @@ describe("MessageInput Enter-to-send across compact and desktop/touch capabiliti
     await userEvent.type(textbox, "second line");
     await expect.poll(composer.draft).toBe("touch draft\nsecond line");
     expect(submitted).toEqual([]);
+  });
+
+  it("lets the queue handler own clearing the draft", async () => {
+    const queued: MessagePayload[] = [];
+    const onSubmit = vi.fn();
+    const composer = renderComposer({ onSubmit, onQueue: (payload) => queued.push(payload) });
+
+    const textbox = page.getByRole("textbox", { name: "Message agent..." });
+    await textbox.click();
+    await userEvent.type(textbox, "queued follow-up");
+    await userEvent.keyboard("{Enter}");
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(queued.map(({ text }) => text)).toEqual(["queued follow-up"]);
+    expect(composer.draft()).toBe("queued follow-up");
   });
 
   // Keep this last: getIsElectron() latches true once window.paseoDesktop is observed.
