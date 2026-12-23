@@ -732,6 +732,30 @@ function startWorkspaceReconciliation(
   });
 }
 
+function startOptionalBackgroundServices(
+  options: Pick<PaseoDaemonDependencies, "disableSpeech" | "disableScriptHealthMonitor">,
+  speech: { start(): void },
+  scripts: { start(): void },
+): void {
+  if (!options.disableSpeech) speech.start();
+  if (!options.disableScriptHealthMonitor) scripts.start();
+}
+
+function resolveSpeechService(
+  config: PaseoDaemonConfig,
+  dependencies: PaseoDaemonDependencies,
+  logger: Logger,
+): SpeechService {
+  return (
+    dependencies.speechService ??
+    createSpeechService({
+      logger,
+      openaiConfig: config.openai,
+      speechConfig: config.speech,
+    })
+  );
+}
+
 async function assemblePaseoDaemon({
   config,
   logger,
@@ -746,13 +770,7 @@ async function assemblePaseoDaemon({
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
   const initialMutableConfig = createInitialMutableDaemonConfig(config);
-  const speechService =
-    dependencies.speechService ??
-    createSpeechService({
-      logger,
-      openaiConfig: config.openai,
-      speechConfig: config.speech,
-    });
+  const speechService = resolveSpeechService(config, dependencies, logger);
   logger.info({ elapsed: elapsed() }, "Speech service created");
   const relayLocks = resolveRelayLocks(
     resolveRelayLaunchSources(resolveReloadEnv(config), config.configReload?.cli),
@@ -2766,12 +2784,7 @@ async function assemblePaseoDaemon({
 
       // Start speech service after listening so synchronous Sherpa native
       // model loading doesn't block the server from accepting connections.
-      if (!dependencies.disableSpeech) {
-        speechService.start();
-      }
-      if (!dependencies.disableScriptHealthMonitor) {
-        scriptHealthMonitor.start();
-      }
+      startOptionalBackgroundServices(dependencies, speechService, scriptHealthMonitor);
     } catch (error) {
       // First, as in stop(): the resumes not yet started stay owed to the next start.
       restartRecovery.close();

@@ -1,4 +1,4 @@
-import { type ChildProcess, fork } from "node:child_process";
+import { type ChildProcess, fork, type ForkOptions, type SpawnOptions } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fsPromises from "node:fs/promises";
 import os from "node:os";
@@ -142,7 +142,8 @@ class CompilerSlot {
   }
 
   private startWorker(): CompilerProcess {
-    const child = this.forkWorker(workerUrl, [], {
+    // Node forwards fork options to spawn, but ForkOptions omits windowsHide.
+    const options = {
       execArgv: workerExecArgv,
       serialization: "advanced",
       stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -151,7 +152,8 @@ class CompilerSlot {
         ...process.env,
         NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || DEFAULT_COMPILE_CACHE_DIR,
       },
-    });
+    } satisfies ForkOptions & Pick<SpawnOptions, "windowsHide">;
+    const child = this.forkWorker(workerUrl, [], options);
     const exited = new Promise<void>((resolve) => {
       child.once("exit", () => resolve());
       child.on("error", () => {
