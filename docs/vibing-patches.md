@@ -447,12 +447,18 @@ and configured background placement remain shared.
 
 `bot-workspace.tsx` activates conversations for review/recovery prompts and Live
 Design, including pending completion recovery and unique fresh-draft handshakes.
-It remembers the selected started chat or unsent draft per worktree in iframe
-`localStorage`, including the draft ID and owning bot. An explicit New Chat takes
-precedence on feature return and remount; selecting a started chat clears that
+The named workspace Bots frame reports only the selected agent and draft IDs
+to Vibing. Vibing saves them per folder in its own `localStorage`; folder entry
+reads `botsSelection` before the router replaces the URL. This takes precedence
+over legacy iframe storage, which remains available for existing selections and
+Live Design's separate context. An explicit New Chat takes
+precedence on feature return and remount; selecting a direct chat clears that
 draft selection. Deleted and remote-host bots cannot be restored. Without a valid
 draft selection, restoration uses the last eligible started chat, then the newest
-eligible chat, then New Chat. Prompts and Live Design win over a pending restore.
+eligible chat, then New Chat. Only direct chats qualify for either saved or
+fallback selection. Exclude `paseo-bots.asked-by` delegations, subagents, helpers
+and background agents. Explicit handoff opens still work without replacing the
+saved direct chat or draft. Prompts and Live Design win over a pending restore.
 Native draft keys include the workspace. Web draft persistence writes only changed
 records to separate storage keys, importing legacy shared snapshots without replacing
 newer records; stale iframe snapshots must never overwrite another feature's drafts.
