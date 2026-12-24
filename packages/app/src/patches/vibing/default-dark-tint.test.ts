@@ -39,8 +39,8 @@ describe("Space App Vibing default tints", () => {
       surface1: "#f4f4f7",
       surface2: "#f8f8fa",
       surface3: "#f4f4f7",
-      foreground: "#202325",
-      accent: "#1571be",
+      foreground: "#1a1d1e",
+      accent: "#1260a2",
       destructive: "#b04138",
     });
   });
