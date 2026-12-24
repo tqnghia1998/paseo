@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import { useSessionStore } from "@/stores/session-store";
 import { useEmbeddedWorkspace, getEmbeddedWorkspaceDirectory } from "./workspace-boundary";
 import { useEmbeddedPromptActivation } from "./host-prompts";
 import { useEmbeddedChatOpen, type OpenChatVerdict } from "./host-chat-open";
 import { useEmbeddedLiveDesignActivation } from "./live-design";
 import { getEmbeddedHostOrigin, subscribeToHostMessages } from "./host-messages";
+import { readHostedBotsSelection, saveHostedBotsSelection } from "./host-bots-selection";
 import { isEmbeddedLiveDesignMessaging } from "./focus-mode";
 
 import { isBotChatContext, botChatDraftId, botChatSelectionKey } from "./bot-chat-scope";
@@ -12,7 +14,17 @@ import { isBotChatContext, botChatDraftId, botChatSelectionKey } from "./bot-cha
 const LAST_CHAT_KEY = "vibing:paseo-bots:last-chat:";
 const LAST_DRAFT_KEY = "vibing:paseo-bots:last-draft:";
 
-/** Only started chats are remembered; opening a draft must not erase the last active chat. */
+// Explicit opens may target delegated work, but it must never take over workspace startup.
+function isDirectChat(agent: { labels: Record<string, string>; background?: boolean }) {
+  return (
+    !agent.background &&
+    !agent.labels["paseo-bots.asked-by"] &&
+    !agent.labels["paseo-bots.helper"] &&
+    !getParentAgentIdFromLabels(agent.labels)
+  );
+}
+
+/** Only direct chats are remembered; opening a draft must not erase the last active chat. */
 function readLastChat(directory: string | null | undefined): string | undefined {
   if (!directory) return undefined;
   try {
@@ -32,28 +44,38 @@ function writeLastChat(directory: string, agentId: string) {
   }
 }
 
-function readLastDraft(directory: string, workspaceId: string, localBotIds: readonly string[]) {
+function readLastDraft(directory: string): unknown {
   try {
-    const saved: unknown = JSON.parse(
+    return JSON.parse(
       localStorage.getItem(botChatSelectionKey(LAST_DRAFT_KEY, directory)) ?? "null",
     );
-    if (
-      saved &&
-      typeof saved === "object" &&
-      "botId" in saved &&
-      "draftId" in saved &&
-      typeof saved.botId === "string" &&
-      typeof saved.draftId === "string" &&
-      localBotIds.includes(saved.botId) &&
-      (saved.draftId === botChatDraftId(saved.botId, workspaceId) ||
-        saved.draftId.startsWith(`${botChatDraftId(saved.botId, workspaceId)}:`))
-    ) {
-      return { botId: saved.botId, draftId: saved.draftId };
-    }
   } catch {
     // Ignore unavailable storage or an invalid saved draft selection.
   }
-  return undefined;
+}
+
+function readSavedSelection(directory: string) {
+  if (!isEmbeddedLiveDesignMessaging) {
+    const hosted = readHostedBotsSelection();
+    if (hosted) return hosted;
+  }
+  return { agentId: readLastChat(directory), draft: readLastDraft(directory) };
+}
+
+function validateDraft(saved: unknown, workspaceId: string, localBotIds: readonly string[]) {
+  if (
+    saved &&
+    typeof saved === "object" &&
+    "botId" in saved &&
+    "draftId" in saved &&
+    typeof saved.botId === "string" &&
+    typeof saved.draftId === "string" &&
+    localBotIds.includes(saved.botId) &&
+    (saved.draftId === botChatDraftId(saved.botId, workspaceId) ||
+      saved.draftId.startsWith(`${botChatDraftId(saved.botId, workspaceId)}:`))
+  ) {
+    return { botId: saved.botId, draftId: saved.draftId };
+  }
 }
 
 export interface BotWorkspaceBridgeProps {
@@ -78,6 +100,19 @@ export function BotWorkspaceBridge({
   const restoreReady = useSessionStore((state) =>
     Boolean(bound && state.sessions[bound.serverId]?.hasHydratedAgents),
   );
+  const directSelection = useSessionStore((state) => {
+    if (!bound || !directory || !selectedAgentId) return undefined;
+    const session = state.sessions[bound.serverId];
+    const agent =
+      session?.agents.get(selectedAgentId) ?? session?.agentDetails.get(selectedAgentId);
+    if (
+      agent?.cwd === directory &&
+      isBotChatContext(agent) &&
+      !agent.archivedAt &&
+      isDirectChat(agent)
+    )
+      return selectedAgentId;
+  });
   useEffect(() => {
     const origin = getEmbeddedHostOrigin();
     if (!origin) return;
@@ -126,13 +161,14 @@ export function BotWorkspaceBridge({
     if (!pendingRestore || !restoreReady || !localBotIds) return;
     setPendingRestore(false);
     if (!bound || !directory) return;
-    const savedDraft = readLastDraft(directory, bound.workspaceId, localBotIds);
+    const selection = readSavedSelection(directory);
+    const savedDraft = validateDraft(selection.draft, bound.workspaceId, localBotIds);
     if (savedDraft) {
       onActivate(savedDraft);
       return;
     }
     const session = useSessionStore.getState().sessions[bound.serverId];
-    const savedId = readLastChat(directory);
+    const savedId = selection.agentId;
     const saved = savedId
       ? (session?.agents.get(savedId) ?? session?.agentDetails.get(savedId))
       : undefined;
@@ -144,6 +180,7 @@ export function BotWorkspaceBridge({
       agent.cwd === directory &&
       isBotChatContext(agent) &&
       !agent.archivedAt &&
+      isDirectChat(agent) &&
       localBotIds.includes(agent.labels["paseo-bots.bot"] ?? "vibing-general");
     const target =
       saved && eligible(saved)
@@ -174,33 +211,43 @@ export function BotWorkspaceBridge({
   ]);
   useEffect(() => {
     if (pendingRestore || !directory || !bound) return;
-    if (selectedAgentId) {
-      const session = useSessionStore.getState().sessions[bound.serverId];
-      const selected =
-        session?.agents.get(selectedAgentId) ?? session?.agentDetails.get(selectedAgentId);
-      if (selected?.cwd === directory && isBotChatContext(selected) && !selected.archivedAt) {
-        writeLastChat(directory, selectedAgentId);
-        try {
-          localStorage.removeItem(botChatSelectionKey(LAST_DRAFT_KEY, directory));
-        } catch {
-          /* Best effort. */
-        }
+    if (directSelection && localBotIds?.includes(botId)) {
+      if (!isEmbeddedLiveDesignMessaging) saveHostedBotsSelection({ agentId: directSelection });
+      writeLastChat(directory, directSelection);
+      try {
+        localStorage.removeItem(botChatSelectionKey(LAST_DRAFT_KEY, directory));
+      } catch {
+        /* Best effort. */
       }
     }
     if (selectedAgentId === null && localBotIds?.includes(botId)) {
+      const draft = {
+        botId,
+        draftId: selectedDraftId ?? botChatDraftId(botId, bound.workspaceId),
+      };
+      if (!isEmbeddedLiveDesignMessaging) {
+        const hosted = readHostedBotsSelection();
+        saveHostedBotsSelection({
+          agentId: hosted ? hosted.agentId : readLastChat(directory),
+          draft,
+        });
+      }
       try {
-        localStorage.setItem(
-          botChatSelectionKey(LAST_DRAFT_KEY, directory),
-          JSON.stringify({
-            botId,
-            draftId: selectedDraftId ?? botChatDraftId(botId, bound.workspaceId),
-          }),
-        );
+        localStorage.setItem(botChatSelectionKey(LAST_DRAFT_KEY, directory), JSON.stringify(draft));
       } catch {
         /* Keep the in-memory selection when storage is unavailable. */
       }
     }
-  }, [pendingRestore, directory, selectedAgentId, selectedDraftId, bound, botId, localBotIds]);
+  }, [
+    pendingRestore,
+    directory,
+    directSelection,
+    selectedAgentId,
+    selectedDraftId,
+    bound,
+    botId,
+    localBotIds,
+  ]);
   // Chief's handoff Open button: a started chat in this worktree's ordinary chat context.
   const evaluateOpenChat = useCallback(
     (agentId: string): OpenChatVerdict => {

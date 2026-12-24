@@ -6,6 +6,7 @@ const fake = vi.hoisted(() => ({
   activate: undefined as ((agentId?: string, newChat?: boolean) => string | void) | undefined,
   hydrated: true,
   liveDesign: false,
+  hostOrigin: "http://host" as string | null,
   agents: new Map<
     string,
     { id: string; cwd: string; createdAt: Date; labels: Record<string, string> }
@@ -24,6 +25,7 @@ const fake = vi.hoisted(() => ({
   ]),
 }));
 vi.mock("./focus-mode", () => ({
+  isEmbeddedFocusMode: true,
   get isEmbeddedLiveDesignMessaging() {
     return fake.liveDesign;
   },
@@ -47,7 +49,7 @@ vi.mock("@/stores/session-store", () => {
 });
 vi.mock("./host-messages", async (original) => ({
   ...(await original<typeof import("./host-messages")>()),
-  getEmbeddedHostOrigin: () => "http://host",
+  getEmbeddedHostOrigin: () => fake.hostOrigin,
 }));
 vi.mock("./host-prompts", () => ({ useEmbeddedPromptActivation: () => {} }));
 vi.mock("./live-design", () => ({
@@ -58,12 +60,14 @@ vi.mock("./live-design", () => ({
 import { BotWorkspaceBridge } from "./bot-workspace";
 import { BotChatForkProvider, useBotChatFork } from "./bot-chat-fork";
 import { botChatDraftId } from "./bot-chat-scope";
+import { initializeHostedBotsSelection, readHostedBotsSelection } from "./host-bots-selection";
 const localBotIds = ["reviewer", "vibing-general"];
 const LAST_CHAT = "vibing:paseo-bots:last-chat:/worktree";
 // Node's own localStorage global shadows jsdom's, so give the bridge a plain store.
 beforeEach(() => {
   fake.hydrated = true;
   fake.liveDesign = false;
+  fake.hostOrigin = "http://host";
   fake.agents.delete("design");
   const items = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -130,6 +134,81 @@ it("reopens the worktree's last chat when the surface remounts", () => {
   expect(activate).toHaveBeenCalledWith({ botId: "reviewer", agentId: "existing" });
 });
 
+describe("hosted Bots selection", () => {
+  const draft = { botId: "reviewer", draftId: "paseo-bots:reviewer:workspace:saved" };
+  const launch = (selection: { agentId: string; draft?: typeof draft }) => {
+    window.history.replaceState(
+      null,
+      "",
+      `/?${new URLSearchParams({
+        botsSelection: JSON.stringify(selection),
+      })}`,
+    );
+    initializeHostedBotsSelection();
+    window.history.replaceState(null, "", "/");
+  };
+
+  beforeEach(() => {
+    cleanup();
+    vi.stubGlobal("parent", { postMessage: vi.fn() });
+    window.name = "paseo-workspace:bots:/worktree";
+  });
+  afterEach(() => {
+    cleanup();
+    initializeHostedBotsSelection();
+    window.name = "";
+    vi.unstubAllGlobals();
+  });
+
+  it.each([undefined, draft])(
+    "restores the host selection (%j) over stale iframe history after the entry URL is replaced",
+    (savedDraft) => {
+      localStorage.setItem(LAST_CHAT, JSON.stringify("legacy"));
+      localStorage.setItem(
+        "vibing:paseo-bots:last-draft:/worktree",
+        JSON.stringify({ botId: "reviewer", draftId: "paseo-bots:reviewer:workspace:stale" }),
+      );
+      launch({ agentId: "existing", draft: savedDraft });
+      const activate = vi.fn();
+      renderHook(() =>
+        BotWorkspaceBridge({ localBotIds, botId: "reviewer", onActivate: activate }),
+      );
+      expect(activate).toHaveBeenCalledExactlyOnceWith(
+        savedDraft ?? { botId: "reviewer", agentId: "existing" },
+      );
+    },
+  );
+
+  it("records the selected chat once its directory entry arrives even without a desktop referrer", () => {
+    fake.hostOrigin = null;
+    fake.hydrated = false;
+    const activated = vi.fn();
+    const chat = fake.agents.get("existing")!;
+    fake.agents.delete(chat.id);
+    try {
+      const view = renderHook(() =>
+        BotWorkspaceBridge({
+          localBotIds,
+          botId: "reviewer",
+          selectedAgentId: chat.id,
+          onActivate: activated,
+        }),
+      );
+      expect(window.parent.postMessage).not.toHaveBeenCalled();
+      fake.agents.set(chat.id, chat);
+      view.rerender();
+      expect(window.parent.postMessage).toHaveBeenCalledWith(
+        { type: "paseo:bots-selection", selection: { agentId: chat.id } },
+        "*",
+      );
+      expect(readHostedBotsSelection()).toEqual({ agentId: chat.id });
+      expect(activated).not.toHaveBeenCalled();
+    } finally {
+      fake.agents.set(chat.id, chat);
+    }
+  });
+});
+
 it.each([null, "foreign", "deleted"])(
   "opens the newest worktree chat when saved selection %s cannot restore",
   (saved) => {
@@ -139,6 +218,67 @@ it.each([null, "foreign", "deleted"])(
     expect(activate).toHaveBeenCalledWith({ botId: "vibing-general", agentId: "legacy" });
   },
 );
+
+describe("direct chat restoration", () => {
+  beforeEach(() => {
+    fake.agents.set("worker", {
+      id: "worker",
+      cwd: "/worktree",
+      createdAt: new Date("2026-05-01"),
+      labels: { "paseo-bots.bot": "reviewer", "paseo-bots.asked-by": "lead" },
+    });
+    fake.agents.set("child", {
+      id: "child",
+      cwd: "/worktree",
+      createdAt: new Date("2026-04-01"),
+      labels: { "paseo.parent-agent-id": "worker" },
+    });
+  });
+  afterEach(() => {
+    fake.agents.delete("worker");
+    fake.agents.delete("child");
+  });
+
+  it.each([null, "worker", "child"])("ignores automatic work with saved id %s", (saved) => {
+    if (saved) localStorage.setItem(LAST_CHAT, JSON.stringify(saved));
+    const activate = vi.fn();
+    renderHook(() =>
+      BotWorkspaceBridge({ localBotIds, botId: "vibing-general", onActivate: activate }),
+    );
+    expect(activate).toHaveBeenCalledWith({ botId: "vibing-general", agentId: "legacy" });
+  });
+
+  it("opens a delegated reviewer on request without replacing the last direct chat", () => {
+    const activate = vi.fn();
+    const view = renderHook(
+      (selectedAgentId: string) =>
+        BotWorkspaceBridge({
+          localBotIds,
+          botId: "reviewer",
+          selectedAgentId,
+          onActivate: activate,
+        }),
+      { initialProps: "existing" },
+    );
+    fake.activate!("worker");
+    expect(activate).toHaveBeenCalledWith({ botId: "reviewer", agentId: "worker" });
+    view.rerender("worker");
+    expect(localStorage.getItem(LAST_CHAT)).toBe(JSON.stringify("existing"));
+  });
+
+  it("opens New Chat when only delegated chats are in scope", () => {
+    fake.liveDesign = true;
+    fake.agents.get("worker")!.labels["paseo-bots.context"] = "live-design";
+    const activate = vi.fn();
+    renderHook(() =>
+      BotWorkspaceBridge({ localBotIds, botId: "vibing-general", onActivate: activate }),
+    );
+    expect(activate).toHaveBeenCalledWith({
+      botId: "vibing-general",
+      draftId: "paseo-bots-live-design:vibing-general:workspace",
+    });
+  });
+});
 
 it("preserves the last active chat when an explicit New Chat draft is opened", () => {
   const view = renderHook(

@@ -5,6 +5,7 @@ import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-
 import { resolveEmbeddedToolEntryRoute } from "./embedded-tools";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { isEmbeddedFocusMode, preserveEmbeddedLiveDesignMessagingQuery } from "./focus-mode";
+import { initializeHostedBotsSelection } from "./host-bots-selection";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import {
   normalizeWorkspaceDescriptor,
@@ -56,6 +57,7 @@ export function useEmbeddedFolderWorkspace(input: FolderWorkspaceLaunchInput): s
         });
         if (cancelled || !workspace) return;
 
+        if (isEmbeddedFocusMode && !embeddedLiveDesignMessaging) initializeHostedBotsSelection();
         bindEmbeddedWorkspace({
           serverId,
           workspaceId: workspace.id,
