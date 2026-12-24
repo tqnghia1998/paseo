@@ -28,8 +28,8 @@ const HOST_CHIEF_CSS = {
     surface: "#f8f8fa",
     control: "#f4f4f7",
     border: "#dddde2",
-    textMuted: "#5c5e63",
-    accent: "#1571be",
+    textMuted: "#414246",
+    accent: "#1260a2",
   },
 } as const;
 const CHIEF_PALETTE = CHIEF_PALETTES.dark;

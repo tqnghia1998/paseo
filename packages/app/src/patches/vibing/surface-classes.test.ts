@@ -28,7 +28,7 @@ const CLASSES = {
     raised: "#f8f8fa",
     hover: "#f4f4f7",
     selected: "#ebebef",
-    faint: "#6d6f71",
+    faint: "#58595b",
   },
 } as const;
 

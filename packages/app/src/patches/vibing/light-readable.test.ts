@@ -28,7 +28,7 @@ const SURFACES = ["#ffffff", "#f4f4f7", "#f8f8fa"];
 
 describe("readableOnSurfaces", () => {
   it("leaves a colour that already passes alone", () => {
-    expect(readableOnSurfaces("#202325", SURFACES, 4.5)).toBe("#202325");
+    expect(readableOnSurfaces("#1a1d1e", SURFACES, 4.5)).toBe("#1a1d1e");
   });
 
   it("darkens toward black by the least amount that reaches the floor on every surface", () => {
@@ -113,7 +113,7 @@ describe("embedded light theme text colours", () => {
     expect(background).toBe(tint.surface0);
     expect(ansi).toHaveLength(16);
     for (const [name, color] of ansi) {
-      // Bright black is the palette's faint tone (#6d6f71, 3.77:1 on the canvas), the 3:1 hint floor.
+      // Bright black is the palette's faint tone (#58595b, 3.77:1 on the canvas), the 3:1 hint floor.
       const floor = name === "brightBlack" ? 3 : 4.5;
       expect(ratio(color, background), `terminal ${name}`).toBeGreaterThanOrEqual(floor);
     }

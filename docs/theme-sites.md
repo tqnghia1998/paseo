@@ -9,15 +9,15 @@ frame derives from them by ONE role mapping that is identical in light and dark;
 | `raised`   | `#24292e` | `#f8f8fa` |
 | `hover`    | `#292f35` | `#f4f4f7` |
 | `selected` | `#444d56` | `#ebebef` |
-| `faint`    | `#959da5` | `#6d6f71` |
-| `subdued`  | `#d1d5da` | `#5c5e63` |
-| `text`     | `#f6f8fa` | `#202325` |
+| `faint`    | `#959da5` | `#58595b` |
+| `subdued`  | `#d1d5da` | `#414246` |
+| `text`     | `#f6f8fa` | `#1a1d1e` |
 | `border`   | `#2b3137` | `#dddde2` |
-| `blue`     | `#79b8ff` | `#1571be` |
-| `green`    | `#28a745` | `#0f811c` |
-| `yellow`   | `#f9c513` | `#926610` |
-| `red`      | `#f97583` | `#d91e28` |
-| `purple`   | `#b392f0` | `#5c4dff` |
+| `blue`     | `#79b8ff` | `#1260a2` |
+| `green`    | `#28a745` | `#0d6d18` |
+| `yellow`   | `#f9c513` | `#7c570e` |
+| `red`      | `#f97583` | `#b91a22` |
+| `purple`   | `#b392f0` | `#4e41d8` |
 
 Roles: `canvas` = neutral-850, `raised` = neutral-800, `hover` = neutral-750, `selected` = neutral-700, `faint` /
 `subdued` / `text` = neutral-400 / 300 / 200, `border`, and the `blue`, `green`, `yellow`, `red`, `purple` hues. They equal
@@ -79,15 +79,15 @@ excluded from the scan and from any substitution).
 | 49   | `#f8f8fa` | light.raised   |
 | 50   | `#f4f4f7` | light.hover    |
 | 51   | `#ebebef` | light.selected |
-| 52   | `#6d6f71` | light.faint    |
-| 53   | `#5c5e63` | light.subdued  |
-| 54   | `#202325` | light.text     |
+| 52   | `#58595b` | light.faint    |
+| 53   | `#414246` | light.subdued  |
+| 54   | `#1a1d1e` | light.text     |
 | 55   | `#dddde2` | light.border   |
-| 56   | `#1571be` | light.blue     |
-| 57   | `#0f811c` | light.green    |
-| 58   | `#926610` | light.yellow   |
-| 59   | `#d91e28` | light.red      |
-| 60   | `#5c4dff` | light.purple   |
+| 56   | `#1260a2` | light.blue     |
+| 57   | `#0d6d18` | light.green    |
+| 58   | `#7c570e` | light.yellow   |
+| 59   | `#b91a22` | light.red      |
+| 60   | `#4e41d8` | light.purple   |
 
 ### `plugins/space-app-vibing-theme/index.client.ts`
 
@@ -110,15 +110,15 @@ excluded from the scan and from any substitution).
 | 48   | `#f8f8fa` | light.raised   |
 | 49   | `#f4f4f7` | light.hover    |
 | 50   | `#ebebef` | light.selected |
-| 51   | `#6d6f71` | light.faint    |
-| 52   | `#5c5e63` | light.subdued  |
-| 53   | `#202325` | light.text     |
+| 51   | `#58595b` | light.faint    |
+| 52   | `#414246` | light.subdued  |
+| 53   | `#1a1d1e` | light.text     |
 | 54   | `#dddde2` | light.border   |
-| 55   | `#1571be` | light.blue     |
-| 56   | `#0f811c` | light.green    |
-| 57   | `#926610` | light.yellow   |
-| 58   | `#d91e28` | light.red      |
-| 59   | `#5c4dff` | light.purple   |
+| 55   | `#1260a2` | light.blue     |
+| 56   | `#0d6d18` | light.green    |
+| 57   | `#7c570e` | light.yellow   |
+| 58   | `#b91a22` | light.red      |
+| 59   | `#4e41d8` | light.purple   |
 
 ## C. Tests that mirror primitives
 
@@ -136,8 +136,8 @@ These pin the palette or an expected relation and must follow a value change.
 | 27   | `#f8f8fa` | light.raised  |
 | 28   | `#f4f4f7` | light.hover   |
 | 29   | `#dddde2` | light.border  |
-| 30   | `#5c5e63` | light.subdued |
-| 31   | `#1571be` | light.blue    |
+| 30   | `#414246` | light.subdued |
+| 31   | `#1260a2` | light.blue    |
 | 143  | `#24292e` | dark.raised   |
 | 144  | `#292f35` | dark.hover    |
 | 145  | `#2b3137` | dark.border   |
@@ -164,8 +164,8 @@ These pin the palette or an expected relation and must follow a value change.
 | 39   | `#f4f4f7` | light.hover  |
 | 40   | `#f8f8fa` | light.raised |
 | 41   | `#f4f4f7` | light.hover  |
-| 42   | `#202325` | light.text   |
-| 43   | `#1571be` | light.blue   |
+| 42   | `#1a1d1e` | light.text   |
+| 43   | `#1260a2` | light.blue   |
 
 ### `packages/app/src/patches/vibing/light-readable.test.ts`
 
@@ -174,9 +174,9 @@ These pin the palette or an expected relation and must follow a value change.
 | 27   | `#ffffff` | light.canvas |
 | 27   | `#f4f4f7` | light.hover  |
 | 27   | `#f8f8fa` | light.raised |
-| 31   | `#202325` | light.text   |
-| 31   | `#202325` | light.text   |
-| 116  | `#6d6f71` | light.faint  |
+| 31   | `#1a1d1e` | light.text   |
+| 31   | `#1a1d1e` | light.text   |
+| 116  | `#58595b` | light.faint  |
 
 ### `packages/app/src/patches/vibing/standalone-light.test.ts`
 
@@ -198,7 +198,7 @@ These pin the palette or an expected relation and must follow a value change.
 | 28   | `#f8f8fa` | light.raised   |
 | 29   | `#f4f4f7` | light.hover    |
 | 30   | `#ebebef` | light.selected |
-| 31   | `#6d6f71` | light.faint    |
+| 31   | `#58595b` | light.faint    |
 | 101  | `#1d2125` | dark.canvas    |
 | 102  | `#24292e` | dark.raised    |
 | 103  | `#1d2125` | dark.canvas    |
@@ -254,10 +254,10 @@ These pin the palette or an expected relation and must follow a value change.
 | 58   | `#f4f4f7` | light.hover    |
 | 59   | `#f8f8fa` | light.raised   |
 | 60   | `#dddde2` | light.border   |
-| 61   | `#202325` | light.text     |
-| 62   | `#5c5e63` | light.subdued  |
-| 63   | `#1571be` | light.blue     |
-| 64   | `#6d6f71` | light.faint    |
+| 61   | `#1a1d1e` | light.text     |
+| 62   | `#414246` | light.subdued  |
+| 63   | `#1260a2` | light.blue     |
+| 64   | `#58595b` | light.faint    |
 | 65   | `#ebebef` | light.selected |
 | 119  | `#1d2125` | dark.canvas    |
 | 129  | `#444d56` | dark.selected  |
