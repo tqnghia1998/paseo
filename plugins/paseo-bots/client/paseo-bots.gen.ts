@@ -4132,6 +4132,13 @@ function readWebStorage(key) {
     return null;
   }
 }
+function writeWebStorage(key, value) {
+  if (!web) return;
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, value);
+  } catch {
+  }
+}
 function ensureStyle(id, css) {
   if (!web || typeof document === "undefined" || !document.head) return;
   const existing = document.getElementById(id);
@@ -47350,7 +47357,7 @@ function BotsSurface(props) {
         rememberSurfaceWidth(measured, currentViewportWidth());
         setWidth((current2) => current2 === measured ? current2 : measured);
       },
-      children: ready ? /* @__PURE__ */ jsx82(MenuProvider, { colors: colors2, compact: stacked, children: /* @__PURE__ */ jsx82(AvatarTheme, { dark: nativeTokens(colors2).dark, children: /* @__PURE__ */ jsx82(BotsSurfaceContent, { ...props, layout, hostCompact: props.layout.compact, measuredWidth: width }) }) }) : null
+      children: ready ? /* @__PURE__ */ jsx82(MenuProvider, { colors: colors2, compact: stacked, children: /* @__PURE__ */ jsx82(AvatarTheme, { dark: nativeTokens(colors2).dark, children: /* @__PURE__ */ jsx82(BotsSurfaceContent, { ...props, layout, hostCompact: props.layout.compact, measuredWidth: width }, JSON.stringify([props.host.id, props.botWorkspace?.directory, props.botWorkspace?.chatContext])) }) }) : null
     }
   );
 }
@@ -47388,7 +47395,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
   const setSidebarOpen = (open) => {
     void device.writeItem(sidebarKey, String(!open)).catch((error) => device.reportError(error));
   };
-  const initialSelection = () => params.botId ? { botId: params.botId, chatId: params.chatId || startedChat(host.id, params.draftId), forkId: params.forkId, ...params.prompt ? { prompt: params.prompt, title: params.chatTitle } : {} } : botWorkspace ? { botId: DEFAULT_BOT_ID, chatId: null } : null;
+  const initialSelection = () => params.botId ? { botId: params.botId, chatId: params.chatId || startedChat(host.id, params.draftId), forkId: params.forkId, ...params.prompt ? { prompt: params.prompt, title: params.chatTitle } : {} } : botWorkspace ? { botId: DEFAULT_BOT_ID, chatId: null, placeholder: !!WorkspaceBridge } : null;
   const initialPanel = () => ({ open: screen === "bot-settings" || screen === "bot-section" || !layout.compact && params.panel === "open", section: botSectionTitle(params.section) ? params.section : null });
   const [selection, setSelection] = useState70(initialSelection);
   const selectionKey = chatSelectionKey(host.id, selection, params.draftId);
@@ -47434,6 +47441,10 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
   const [uiOverride, setUiOverride] = useState70(null);
   const [botOrderOverride, setBotOrderOverride] = useState70(null);
   const uiRef = useRef41(null);
+  const tabScope = `${host.id}:${botWorkspace?.directory ?? ""}:${botWorkspace?.chatContext ?? "workspace"}`;
+  const tabKey = botWorkspace ? `paseo-bots:active-tab:${tabScope}` : null;
+  const [workspaceTab, setWorkspaceTab] = useState70(() => tabKey ? readWebStorage(tabKey) ?? ALL_BOTS_TAB : null);
+  const tabRef = useRef41(workspaceTab);
   const paneRef = useRef41(null);
   const activeChatFileRef = useRef41(null);
   const fileActionRef = useRef41({ openWorkspace: navigation?.openWorkspace, toast, cannotOpen: t("surface.cannotOpenFile") });
@@ -47509,13 +47520,25 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     const next = mutate(currentUi());
     uiRef.current = next;
     setUiOverride(next);
-    void commit((values) => ({ ...values, ui: uiRef.current ?? next }));
+    void commit((values) => {
+      const ui2 = uiRef.current ?? next;
+      return { ...values, ui: tabKey ? { ...ui2, tab: values.ui?.tab ?? null } : ui2 };
+    });
+  };
+  const currentTab = () => tabRef.current ?? currentUi().tab ?? ALL_BOTS_TAB;
+  const setTab = (tab) => {
+    if (currentTab() === tab) return;
+    if (!tabKey) return updateUi((current2) => ({ ...current2, tab }));
+    tabRef.current = tab;
+    setWorkspaceTab(tab);
+    writeWebStorage(tabKey, tab);
   };
   const showInList = (botId) => {
     const groups2 = latest.current.status === "ready" ? userSettings(latest.current.values).groups ?? [] : [];
-    const ui2 = currentUi();
+    const ui2 = { ...currentUi(), tab: currentTab() };
     const next = revealBot(ui2, botId, groups2, rawBots);
-    if (next !== ui2) updateUi(() => next);
+    if (next.tab) setTab(next.tab);
+    if (ui2.collapsed.includes(botId)) updateUi((current2) => ({ ...current2, collapsed: next.collapsed }));
   };
   const settingsReady = settings.status === "ready";
   const revealedRoute = useRef41(null);
@@ -47599,7 +47622,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
   defaultBotRef.current = defaultBotId ?? DEFAULT_BOT_ID;
   useEffect44(() => {
     if (!botWorkspace || !defaultBotId || defaultBotId === DEFAULT_BOT_ID) return;
-    setSelection((current2) => current2?.botId === DEFAULT_BOT_ID && !current2.chatId && !current2.draftId ? { botId: defaultBotId, chatId: null } : current2);
+    setSelection((current2) => current2?.botId === DEFAULT_BOT_ID && !current2.chatId && !current2.draftId ? { ...current2, botId: defaultBotId } : current2);
   }, [botWorkspace, defaultBotId]);
   useEffect44(() => {
     if (!botWorkspace || settings.status !== "ready" || seedingDefaults.current || !applyVibingDefaults(settings.values)) return;
@@ -47620,17 +47643,15 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     setLibraryView(null);
     setTeamMap(false);
   }, [host.id, latest]);
-  const tabChats = useTabChats(`${host.id}:${botWorkspace?.directory ?? ""}:${botWorkspace?.chatContext ?? "workspace"}`);
+  const tabChats = useTabChats(tabScope);
   const selectionRef = useRef41(selection);
   selectionRef.current = selection;
   useEffect44(() => {
     const groups2 = latest.current.status === "ready" ? userSettings(latest.current.values).groups ?? [] : [];
-    if (!selection || groups2.length === 0) return;
+    if (!selection || selection.placeholder || groups2.length === 0) return;
     const tabs2 = tabsOf(selection.botId, groups2, rawBots);
     for (const tab of tabs2) tabChats.remember(tab, selection);
-    if (!tabs2.includes(currentUi().tab ?? ALL_BOTS_TAB)) {
-      updateUi((current2) => ({ ...current2, tab: tabs2[tabs2.length - 1] }));
-    }
+    if (!tabs2.includes(currentTab())) setTab(tabs2[tabs2.length - 1]);
   }, [selection]);
   if (settings.status !== "ready") {
     return /* @__PURE__ */ jsxs75(View68, { style: { flex: 1, padding: 24, gap: 12, backgroundColor: colors2.surface0, justifyContent: settings.status === "loading" ? "center" : "flex-start", alignItems: settings.status === "loading" ? "center" : "stretch" }, children: [
@@ -47664,7 +47685,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
   const listed = allBots.filter((bot) => listUi.showArchived || !bot.archived).sort((a, b) => Number(b.pinned) - Number(a.pinned));
   const archivedCount = allBots.filter((bot) => bot.archived).length;
   const tabs = teamTabs(groups, listed);
-  const openTab = tabs.find((tab) => tab.id === listUi.tab) ?? tabs[0] ?? null;
+  const openTab = tabs.find((tab) => tab.id === (workspaceTab ?? listUi.tab)) ?? tabs[0] ?? null;
   const chatHeaderTitle = (next) => {
     const bot = allBots.find((entry) => entry.id === next.botId);
     if (!next.chatId) return next.title || t("chat.newChat");
@@ -47686,7 +47707,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     setTeamMap(false);
   };
   const openTeamTab = (tabId) => {
-    updateUi((current2) => ({ ...current2, tab: tabId }));
+    setTab(tabId);
     const tab = tabs.find((entry) => entry.id === tabId);
     if (!tab || layout.compact || selection && tab.bots.some((bot) => bot.id === selection.botId)) return;
     const before = selection;
@@ -47698,7 +47719,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
     };
     void Promise.all(tab.bots.map((bot) => chatsOf(bot).catch(() => []))).then((lists) => {
       const target = chatForTab(tab, tabChats.get(tabId), lists.flat());
-      if (!target || selectionRef.current !== before || currentUi().tab !== tabId) return;
+      if (!target || selectionRef.current !== before || currentTab() !== tabId) return;
       setSelection(target);
       setTeamMap(false);
     });
@@ -48443,7 +48464,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params = {}, nati
                 const id = editingTeam === "new" ? null : editingTeam.id;
                 const teamId = id ?? newGroupId();
                 setEditingTeam(null);
-                void commit((values) => ({ ...values, groups: saveTeam(values.groups ?? [], id, draft4, teamId, (/* @__PURE__ */ new Date()).toISOString()) })).then((saved) => saved && !id && updateUi((current2) => ({ ...current2, tab: teamId })));
+                void commit((values) => ({ ...values, groups: saveTeam(values.groups ?? [], id, draft4, teamId, (/* @__PURE__ */ new Date()).toISOString()) })).then((saved) => saved && !id && setTab(teamId));
               },
               onDelete: editingTeam === "new" ? void 0 : () => void deleteTeam(editingTeam).then((deleted) => deleted && setEditingTeam(null))
             }

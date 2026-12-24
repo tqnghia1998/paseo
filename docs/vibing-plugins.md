@@ -110,6 +110,9 @@ to one worktree per frame and to the host's native chat.
   keeps the toolbar and mini rail.
 - **Team tabs.** All bots shows standalone bots and team leads. Members of a team with an active
   lead appear only on their team tab. Teams without an active lead stay visible in All bots.
+  Embedded Bots remembers the active tab per host, folder and chat context, defaulting to
+  All bots. Only standalone Paseo uses the shared `ui.tab`. The temporary default bot before
+  workspace restoration must not change the active tab or its chat history.
   Tabs remember their last opened chat per workspace and chat
   context (`client/teams/tabChats.ts`), fall back to the tab's most recently active chat, and
   carry the most urgent status of their chats as a badge (`tabStatus.ts`, `shared/groups.ts`).
