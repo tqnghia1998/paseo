@@ -1,10 +1,10 @@
-  const { kind } = turnSource(item);
-  return (
-    isTurnTrigger(item) ||
-    kind === "compaction" ||
-    kind === "provider_switch" ||
-    isBotActionCard(item)
-  );
+import { isBotActionCard } from "@/patches/vibing/bot-action-cards";
+import {
+  continuesProjectedTrigger,
+  isTurnBoundary,
+  isTurnTrigger,
+  turnSource,
+} from "../turn-membership";
 import {
   getStreamItemMessageId,
   getAssistantReply,

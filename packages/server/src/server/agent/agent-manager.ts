@@ -3763,7 +3763,7 @@ export class AgentManager {
       throw new Error(`Agent is archived: ${agentId}`);
     }
     const live = this.agents.get(agentId) ?? null;
-    const current = live?.config ?? (storedRecord && buildSessionConfig(storedRecord));
+    const current = live?.config ?? (storedRecord && this.requireSessionConfig(storedRecord));
     if (
       this.hostManagedSession?.workspaceId(agentId) ||
       (current && this.isConfiguredMcpOnly(current))
