@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StreamItem, ToolCallItem } from "@/types/stream";
+import type { PluginTimelineStreamItem, StreamItem, ToolCallItem } from "@/types/stream";
 import { collapseTurns, type CollapseTurnsInput } from "./model";
 
 const at = new Date("2026-01-01T00:00:00.000Z");
@@ -12,7 +12,7 @@ function reply(id: string): StreamItem {
   return { kind: "assistant_message", id, text: id, timestamp: at };
 }
 
-function pluginReply(sourceId: string, part = "0"): StreamItem {
+function pluginReply(sourceId: string, part = "0"): PluginTimelineStreamItem {
   return {
     kind: "plugin",
     id: `math/${sourceId}/${part}`,
@@ -337,4 +337,22 @@ describe("collapseTurns", () => {
     expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "r1", "u2", "c2", "r2"]);
     expect([...result.summaryRowsByHostId.keys()]).toEqual(["u1"]);
   });
+
+  it.each(["proposal", "app-sign-in", "interaction", "interaction-reference", "bot-handoff"])(
+    "keeps a Bots %s card visible when its turn folds",
+    (itemKind) => {
+      const card: StreamItem = {
+        ...pluginReply("card"),
+        source: shell("card"),
+        pluginId: "paseo-bots",
+        itemKind,
+      };
+      const items = [user("prompt"), shell("call"), card, reply("answer")];
+
+      const result = collapse(items);
+
+      expect(ids(result.tail)).toEqual(["prompt", "turn-summary:prompt", card.id, "answer"]);
+      expect(result.hostIdByHiddenRowId.has(card.id)).toBe(false);
+    },
+  );
 });

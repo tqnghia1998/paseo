@@ -1,3 +1,4 @@
+import { isBotActionCard } from "@/patches/vibing/bot-action-cards";
 import { continuesProjectedTrigger, isTurnBoundary, isTurnTrigger } from "../turn-membership";
 import {
   getStreamItemMessageId,
@@ -116,7 +117,12 @@ function summaryRow(
 }
 
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  return isTurnTrigger(item) || item.kind === "compaction" || item.kind === "provider_switch";
+  return (
+    isTurnTrigger(item) ||
+    item.kind === "compaction" ||
+    item.kind === "provider_switch" ||
+    isBotActionCard(item)
+  );
 }
 
 function canHostSummary(item: StreamItem): boolean {
