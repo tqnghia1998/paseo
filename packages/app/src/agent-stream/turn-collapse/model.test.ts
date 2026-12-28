@@ -576,4 +576,22 @@ describe("collapseTurns", () => {
     expect(foldedMulti.replacementRowIdByHiddenRowId.get("b1")).toBe("turn-summary:turn:turn-b");
     expect(foldedMulti.disclosureKeyByFoldedMessageId.get("b1")).toBe("turn:turn-b");
   });
+
+  it.each(["proposal", "app-sign-in", "interaction", "interaction-reference", "bot-handoff"])(
+    "keeps a Bots %s card visible when its turn folds",
+    (itemKind) => {
+      const card: StreamItem = {
+        ...pluginReply("card"),
+        source: shell("card"),
+        pluginId: "paseo-bots",
+        itemKind,
+      };
+      const items = [user("prompt"), shell("call"), card, reply("answer")];
+
+      const result = collapse(items);
+
+      expect(ids(result.tail)).toEqual(["prompt", "turn-summary:prompt", card.id, "answer"]);
+      expect(result.hostIdByHiddenRowId.has(card.id)).toBe(false);
+    },
+  );
 });

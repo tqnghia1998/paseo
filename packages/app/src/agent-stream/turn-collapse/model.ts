@@ -1,9 +1,10 @@
-import {
-  continuesProjectedTrigger,
-  isTurnBoundary,
-  isTurnTrigger,
-  turnSource,
-} from "../turn-membership";
+  const { kind } = turnSource(item);
+  return (
+    isTurnTrigger(item) ||
+    kind === "compaction" ||
+    kind === "provider_switch" ||
+    isBotActionCard(item)
+  );
 import {
   getStreamItemMessageId,
   getAssistantReply,
@@ -133,7 +134,12 @@ function summaryRow(input: {
 
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
   const { kind } = turnSource(item);
-  return isTurnTrigger(item) || kind === "compaction" || kind === "provider_switch";
+  return (
+    isTurnTrigger(item) ||
+    kind === "compaction" ||
+    kind === "provider_switch" ||
+    isBotActionCard(item)
+  );
 }
 
 function resolveSummaryHost(item: StreamItem | undefined): StreamItem | undefined {
