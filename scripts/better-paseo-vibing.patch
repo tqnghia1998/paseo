@@ -20,7 +20,7 @@ index a3f2a6ce..729a6b7d 100644
              .then((result) => {
                if (result.errorKind === "missing") return copyLabel();
 diff --git a/client/components/markdown/render/local-path.ts b/client/components/markdown/render/local-path.ts
-index d32ade38..c0bdebf9 100644
+index f02e9880..1477db65 100644
 --- a/client/components/markdown/render/local-path.ts
 +++ b/client/components/markdown/render/local-path.ts
 @@ -3,8 +3,11 @@ import { isNetworkOrDevicePath } from "../../../../shared/network-path";
@@ -94,19 +94,19 @@ index f96d0792..8586ddc5 100644
    // own: a settings change never releases the pane, so an open card stays.
    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per pane; the effect below keeps it current
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index e37d1b07..6627a685 100644
+index c7d20b5d..35d88d25 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
-@@ -6,7 +6,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
- import { isHtmlPath } from "../../shared/file-rpc";
- import { useRevealPath } from "../use-reveal-path";
- import { TEXT_PREVIEW_MIB, isMarkdownPath, isPdfPath, isSvgPath, pdfFileRpc, previewsAsText, textFileRpc, workspacePanelOnly, type TextFileErrorKind } from "../../shared/text-file-rpc";
+@@ -9,7 +9,7 @@ import { isImagePath, type ImageFile } from "../image-file";
+ import { imageRpc } from "../../shared/image-rpc";
+ import { ImagePreview } from "../components/image-preview";
+ import { TEXT_PREVIEW_MIB, isMarkdownPath, isPdfPath, isSvgPath, isVideoPath, pdfFileRpc, previewsAsText, textFileRpc, workspacePanelOnly, type TextFileErrorKind } from "../../shared/text-file-rpc";
 -import { copyOpenerFallback, fileOpenError } from "../i18n/file-open-error";
 +import { copyOpenerFallback, fileOpenError, tryOpenInEmbeddedHost } from "../i18n/file-open-error";
  import { BlockPlacementContext, DetailsShellContext, type BlockEntry, type Detent, type DetailsShellValue, type DetailsZoom } from "./contracts";
  import { SIDEBAR_SURFACE_SELECTOR, type StageRect } from "./layout-model";
  import { FloatingPanel } from "./shell/floating-panel";
-@@ -524,6 +524,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -567,6 +567,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    // Only pass an explicit workspace directory (never fall back to a bare cwd root,
    // which could be a multi-repo parent folder like ~/workspace).
    const searchWorkspaceDirectory = paths.workspace?.directory;
@@ -114,7 +114,7 @@ index e37d1b07..6627a685 100644
    const canDocumentPdf = hostDocumentFrame() !== null && Platform.OS === "web";
    // Only route workspace PDFs into `paseo/file` when the host supports DocumentFrame + useFileUrl
    // (or our PDF file panel actually registered) and we're not on Android (where native DocumentFrame rejects PDFs).
-@@ -534,11 +535,13 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -579,12 +580,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    return (target, onMissing, onUnreadable, options) => {
      if (sidebar && /\.xcresult[\\/]?$/i.test(target)) {
        const path = resolveLocalLink(target.replace(/[\\/]$/, ""), cwd);
@@ -122,7 +122,8 @@ index e37d1b07..6627a685 100644
        sidebar({ path: home && path.startsWith("~/") ? home + path.slice(1) : path, context, reveal, bundle: true });
        return true;
      }
-     const fileTarget = previewTarget(target, cwd, canDocumentPdf || canLayoutPdf, allowWorkspacePanel);
+     const fileTarget = previewTarget(target, cwd, canDocumentPdf || canLayoutPdf,
+       allowWorkspacePanel || Boolean(sidebar || (bridgeHost && bridgeAgent)) && isImagePath(target), allowTouchVideoPanel);
      if (!fileTarget) return false;
 +    if (tryOpenInEmbeddedHost(embeddedRoot, resolveLocalLink(target, cwd))) return true;
      const { path: targetPath, lines, pdf } = fileTarget;
@@ -227,7 +228,7 @@ index 4f1986ff..f58b3176 100644
 +  return EMPTY_RESPONSE;
  }
 diff --git a/client/i18n/file-open-error.ts b/client/i18n/file-open-error.ts
-index cedb81c0..57b2f0e3 100644
+index 4058005d..08d8924d 100644
 --- a/client/i18n/file-open-error.ts
 +++ b/client/i18n/file-open-error.ts
 @@ -1,4 +1,5 @@
@@ -236,7 +237,7 @@ index cedb81c0..57b2f0e3 100644
  import { getEnhancerPreferences } from "../preferences";
  import { copiedToast } from "./toolbar-strings";
  import { resolveLanguage, type SettingsLanguage } from "./settings-strings";
-@@ -47,6 +48,40 @@ export function copyOpenerFallback(
+@@ -48,6 +49,40 @@ export function copyOpenerFallback(
    return true;
  }
  
@@ -277,7 +278,7 @@ index cedb81c0..57b2f0e3 100644
  /**
   * A path press: opens or reveals the path on the host with the current file
   * open setting, and shows any failure in a toast. A host with no system
-@@ -58,8 +93,11 @@ export function revealWithSetting(
+@@ -59,8 +94,11 @@ export function revealWithSetting(
    cwd: string,
    path: string,
    onMissing?: () => void,
@@ -291,10 +292,10 @@ index cedb81c0..57b2f0e3 100644
        if (result.errorKind === "missing" && onMissing) return onMissing();
        if (result.error && !copyOpenerFallback(result, cwd, path, toast)) toast.error(fileOpenError(result));
 diff --git a/client/live-renderers.tsx b/client/live-renderers.tsx
-index 860f91ed..1430fb86 100644
+index 3a0f74d2..2cec2dbc 100644
 --- a/client/live-renderers.tsx
 +++ b/client/live-renderers.tsx
-@@ -249,16 +249,16 @@ function LiveToolCallRendererBody(props: PluginTimelineItemProps<LiveToolCallPay
+@@ -247,16 +247,16 @@ function LiveToolCallRendererBody(props: PluginTimelineItemProps<LiveToolCallPay
  
    // The daemon side owns the shell, so revealing a file is one RPC. Paths
    // arrive absolute (PathText resolves them); errors are shown in a toast.
@@ -314,7 +315,7 @@ index 860f91ed..1430fb86 100644
  
    // The dock has no access to the job manager, so the timeline is its only
    // source: every job snapshot that passes through a card is republished, and
-@@ -709,14 +709,8 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
+@@ -710,14 +710,8 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
    const preferences = useEnhancerPreferences();
    const tokens = useThemeTokens(theme, preferences, layout.platform);
    useSelectionActions(tokens, preferences.selectionActions);
@@ -329,7 +330,7 @@ index 860f91ed..1430fb86 100644
    const probe = probeCard("assistant", textItemKey("assistant", item.data.text), false);
    const hostSlotKey = useRef(`assistant:${agentId}:${timestamp.getTime()}:${item.data.blockIndex ?? "block"}`).current;
    const wholeShown = useWholeReplyTranslationVisible(replyTranslationKey(agentId, timestamp.getTime()));
-@@ -734,6 +728,7 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
+@@ -735,6 +729,7 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
      return next;
    }, [splitImagePaths, shown, directives]);
    const replyPaths = useReplyPaths(imagePaths, timestamp.getTime());
@@ -337,7 +338,7 @@ index 860f91ed..1430fb86 100644
    if (wholeShown) return null;
    return <View {...surfaceProps(itemRootFont(preferences.uiFont), pluginRoot)} {...probe.viewProps}
      style={assistantBlockStyles.continuation}>
-@@ -751,6 +746,16 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
+@@ -752,6 +747,16 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
    </View>;
  }
  
@@ -354,7 +355,7 @@ index 860f91ed..1430fb86 100644
  function useReplyPaths(imageBatch: readonly string[], imageReplyAt: number) {
    const paths = useContext(PathContext);
    return useMemo(() => imageBatch.length ? { ...paths, imageBatch, imageReplyAt } : paths, [paths, imageBatch, imageReplyAt]);
-@@ -828,17 +833,7 @@ function LiveAssistantMessageRenderer({
+@@ -829,17 +834,7 @@ function LiveAssistantMessageRenderer({
      return next;
    }, [splitImagePaths, imageSource, directives]);
    const replyPaths = useReplyPaths(imagePaths, timestamp.getTime());
@@ -371,8 +372,8 @@ index 860f91ed..1430fb86 100644
 -  );
 +  const handleRevealPath = useReplyReveal(replyPaths);
  
-   // Above a 0.17.5+ host's turn footer the reply's own footer comes last.
-   const hostFooter = useHostDrawsTurnFooter();
+   const compensated = preferences.compactReplySpacing && !streaming && rowBelow;
+   const footer = (
 diff --git a/client/paths/file-location.ts b/client/paths/file-location.ts
 new file mode 100644
 index 00000000..69631b61
@@ -391,10 +392,10 @@ index 00000000..69631b61
 +  return { path, lines: { lineStart, lineEnd } };
 +}
 diff --git a/client/settings-page.tsx b/client/settings-page.tsx
-index 3bbf4419..12bf838d 100644
+index ca452be9..9656f59b 100644
 --- a/client/settings-page.tsx
 +++ b/client/settings-page.tsx
-@@ -1,23 +1,13 @@
+@@ -1,28 +1,18 @@
 -import { useHomeDirectory } from "./state/home-directory";
 -import { UPDATE_INDICATOR_COLOR } from "./ui/update-indicator";
 -import { useRpc } from "./debug/use-rpc";
@@ -409,7 +410,7 @@ index 3bbf4419..12bf838d 100644
  import React, { useEffect, useMemo, useRef, useState } from "react";
  import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 -import { copyText, Icon, TextInput } from "@getpaseo/plugin/client/ui";
-+import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
++import { TextInput } from "@getpaseo/plugin/client/ui";
  import { DETAILS_ZOOM_DEFAULT, DETAILS_ZOOM_MIN, DETAILS_ZOOM_MAX, DETAILS_ZOOM_STEP, PASS_THROUGH_TOOLS_MAX_LENGTH, clampDetailsZoom } from "../shared/preferences-settings";
  import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
  import { codeSurface, itemRootFont } from "./components/host-font-escape";
@@ -418,9 +419,15 @@ index 3bbf4419..12bf838d 100644
  import { pluginRoot } from "./components/focus-ring";
 -import { MarkdownView } from "./components/markdown/markdown-view";
  import { useHostAppearance } from "./ui/tokens/host-appearance-shim";
- import { useHostLanguageVersion } from "./i18n/host-language";
+ import { getActiveLocales, useHostLanguageVersion } from "./i18n/host-language";
+ import { HostLocaleSdkBridge } from "./i18n/sdk-bridge";
+ import { clearLanguageSwitchError, getRemoteLocaleMessage, requestLanguageSwitch, useI18nSnapshot } from "./i18n/loader";
+-import { BCP47_LOCALE, LOCALE_NATIVE_NAMES, formatLanguageOptionLabel, type SupportedLocale } from "../shared/i18n";
++import { LOCALE_NATIVE_NAMES, formatLanguageOptionLabel } from "../shared/i18n";
  import { surfaceProps } from "./components/view-props";
-@@ -50,26 +40,16 @@ import {
+ import {
+   ACCENT_PRESETS,
+@@ -53,27 +43,16 @@ import {
    needsHostAppearance,
  } from "./ui/tokens/typography";
  import { usePreferenceSettings } from "./state/preference-sync-slot";
@@ -430,24 +437,26 @@ index 3bbf4419..12bf838d 100644
 -import { selectionCodeText } from "./components/selection-actions";
 -import { CommandBand } from "./ui/command-band";
 -import { SelectableSpan, SelectableText } from "./ui/prose-text";
- import { Group, PHONE_PREVIEW_WIDTH, PlainButton, ResetRow, Section, SectionNote, Segmented, SettingsTips, SettingRow, Toggle, controlStyles, settingsTextStyle, type PageLook } from "./settings-controls";
+ import { Group, PHONE_PREVIEW_WIDTH, PlainButton, ResetRow, RowNotice, Section, SectionNote, Segmented, SettingsTips, SettingRow, Toggle, controlStyles, settingsTextStyle, type PageLook } from "./settings-controls";
  import { FileOpenChoices } from "./settings-file-open";
  import { installedEditorsRpc } from "../shared/file-rpc";
  import { FILE_OPEN_APPS, type FileOpenApp } from "../shared/file-open-apps";
 -import { setSettingsTab, useSettingsTab, type SettingsTab } from "./settings-tab";
 -import { TasksSettingsPanel } from "./tasks/settings/tasks-panel";
  import type { SyncStatus } from "./state/preference-sync";
- import { resolveLanguage, type SettingsLanguagePreference } from "./i18n/settings-strings";
+-import { resolveLanguage, type SettingsLanguagePreference } from "./i18n/settings-strings";
++import { type SettingsLanguagePreference } from "./i18n/settings-strings";
  import { SETTINGS_STRINGS, type SettingsStrings } from "./i18n/settings-page-strings";
  import { describeMonoSource } from "./settings-mono-source";
 -import { ProviderLogo, providerBrand } from "./components/provider-logo";
 -import { tildePath } from "./tasks/cards/format";
--import { releaseNotesMarkdown } from "./release-notes";
+-import { ReleaseDetailsButton } from "./release-details";
+-import { releaseNotesBody, releaseNotesMarkdown } from "./release-notes";
 -import { selectionColorProps } from "./components/text-selection";
  
  /** What the settings page says about the daemon store, or null when all is well. */
  function storageHint(sync: SyncStatus, t: SettingsStrings): string | null {
-@@ -605,250 +585,9 @@ function useInstalledFileOpenApps(): readonly FileOpenApp[] | null {
+@@ -609,251 +588,9 @@ function useInstalledFileOpenApps(): readonly FileOpenApp[] | null {
    return apps;
  }
  
@@ -497,7 +506,7 @@ index 3bbf4419..12bf838d 100644
 -function VersionResult({ state, look, language, updateAvailable }: {
 -  state: Extract<ReturnType<typeof useVersionCheck>["state"], { state: "done" }>;
 -  look: PageLook;
--  language: "en" | "zh";
+-  language: SupportedLocale;
 -  updateAvailable: boolean;
 -}) {
 -  const { t, tokens } = look;
@@ -515,7 +524,7 @@ index 3bbf4419..12bf838d 100644
 -    </View>)}</View>
 -    <View style={{ gap: 2, marginTop: space.xs }}>
 -      <Text style={[labelStyle, { color: tokens.foreground, fontWeight: updateAvailable ? "500" : "400" }]}>{state.matches ? t.versionUpToDate : updateAvailable ? t.versionNewAvailable : t.versionAvailable}</Text>
--      <Text style={labelStyle}>{t.versionChecked(new Date(state.checkedAt).toLocaleString(language === "zh" ? "zh-CN" : "en-US", { year: new Date(state.checkedAt).getFullYear() === new Date().getFullYear() ? undefined : "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }))}</Text>
+-      <Text style={labelStyle}>{t.versionChecked(new Date(state.checkedAt).toLocaleString(BCP47_LOCALE[language] ?? "en-US", { year: new Date(state.checkedAt).getFullYear() === new Date().getFullYear() ? undefined : "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }))}</Text>
 -      {state.versions.status === "unavailable" ? <Text style={labelStyle}>{t.versionMapUnavailable}</Text> : null}
 -      {state.versions.status === "available" && (state.versions.current === null || state.versions.latest === null || state.versions.currentBuild === null || state.versions.latestBuild === null) ? <Text style={labelStyle}>{t.versionUnmapped}</Text> : null}
 -    </View>
@@ -616,7 +625,7 @@ index 3bbf4419..12bf838d 100644
 -  </View>;
 -}
 -
--function VersionSection({ look, language, version, performanceLog, autoUpdateCheck, native, agents, host, knownUpdate }: { look: PageLook; language: "en" | "zh"; version: ReturnType<typeof useVersionCheck>; performanceLog: boolean; autoUpdateCheck: boolean; native: boolean; agents: ReturnType<typeof useAgentUpdates>; host: PluginSurfaceProps["host"]; knownUpdate: boolean }) {
+-function VersionSection({ look, language, version, performanceLog, autoUpdateCheck, native, agents, host, knownUpdate }: { look: PageLook; language: SupportedLocale; version: ReturnType<typeof useVersionCheck>; performanceLog: boolean; autoUpdateCheck: boolean; native: boolean; agents: ReturnType<typeof useAgentUpdates>; host: PluginSurfaceProps["host"]; knownUpdate: boolean }) {
 -  const { state, run } = version;
 -  const { copied, copy } = useCopy();
 -  const openTerminal = useRpc(openTerminalRpc);
@@ -644,7 +653,7 @@ index 3bbf4419..12bf838d 100644
 -    <SettingRow title={t.versionAutoCheck} description={t.versionAutoCheckDescription} first look={look}
 -      control={<Toggle value={autoUpdateCheck} onChange={(autoUpdateCheck) => updateEnhancerPreferences({ autoUpdateCheck })} label={t.versionAutoCheck} look={look} />} />
 -    <SettingRow title={t.versionInfo} description={description} look={look}
--      control={<PlainButton label={state.state === "checking" || state.state === "starting" ? t.versionChecking : t.versionCheck} updateBadge={updateAvailable} disabled={state.state === "checking" || state.state === "starting"} loading={state.state === "checking" || state.state === "starting"} onPress={() => { void run(); }} look={look} />} />
+-      control={<PlainButton label={state.state === "checking" || state.state === "starting" ? t.versionChecking : t.versionCheck} disabled={state.state === "checking" || state.state === "starting"} loading={state.state === "checking" || state.state === "starting"} onPress={() => { void run(); }} look={look} />} />
 -    <SettingRow title={t.performanceLog} description={t.performanceLogDescription} look={look}
 -      control={<Toggle value={performanceLog} onChange={(performanceLog) => updateEnhancerPreferences({ performanceLog })} label={t.performanceLog} look={look} />} />
 -  </Section>
@@ -672,7 +681,8 @@ index 3bbf4419..12bf838d 100644
 -      {state.notes.status === "available"
 -        ? <View style={{ gap: space.lg }}>
 -            {state.notes.releases.map((release) => <View key={release.version} testID={`release-notes-${release.version}`}>
--              <MarkdownView text={releaseNotesMarkdown(release, language)} tokens={look.tokens} variant="document" compact={look.compact} blockSelection={false} />
+-              {release.details ? <ReleaseDetailsButton version={release.version} details={release.details} language={language} colors={look.tokens} /> : null}
+-              <MarkdownView text={release.details ? releaseNotesBody(release, language) : releaseNotesMarkdown(release, language)} tokens={look.tokens} variant="document" compact={look.compact} blockSelection={false} />
 -            </View>)}
 -          </View>
 -        : <Text style={[styles.rowNote, settingsTextStyle(look.tokens, -1), { color: look.tokens.foregroundMuted, fontFamily: look.tokens.fontUi }]}>
@@ -695,11 +705,11 @@ index 3bbf4419..12bf838d 100644
 -  const version = useVersionCheck(host.id);
 -  const knownUpdate = useKnownPluginUpdate(host.id);
 -  const agents = useAgentUpdates(host.id);
--  const updateAvailable = knownUpdate || hasAgentUpdate(agents.state);
+-  const updateAvailable = hasAgentUpdate(agents.state);
    // The settings screen reads (and, through the store, saves) the daemon
    // record itself, so it works with no chat open.
    const sync = usePreferenceSettings();
-@@ -975,9 +714,6 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
+@@ -1096,9 +833,6 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
            </View>} /> : null}
        </Section>
  
@@ -709,9 +719,9 @@ index 3bbf4419..12bf838d 100644
        <Section title={t.sectionAppearance} look={look}>
          <SettingRow
            title={t.accentTitle}
-@@ -1412,33 +1148,15 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
-       style={[styles.container, compact ? styles.pageInset : null, { backgroundColor: tokens.v2.surface0 }]}
+@@ -1534,33 +1268,15 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
      >
+       <HostLocaleSdkBridge />
        <View style={compact ? null : styles.introDesktop}>
 -        <View style={tab === "display" ? styles.tabs : null}>
 -          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -752,13 +762,13 @@ index 3bbf4419..12bf838d 100644
            <Text
              accessibilityRole="alert"
              style={[
-@@ -1456,12 +1174,7 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
+@@ -1578,12 +1294,7 @@ export function BetterPaseoSettingsPage({ theme, layout, host }: PluginSurfacePr
          ) : null}
        </View>
  
 -      {tab === "display" && translationTarget ? <TimelineTranslationSettings look={look} /> : null}
 -      {tab === "version" ? (
--        <VersionSection key={host.id} look={look} language={resolveLanguage(preferences.language)} version={version} performanceLog={preferences.performanceLog} autoUpdateCheck={preferences.autoUpdateCheck} native={native} agents={agents} host={host} knownUpdate={knownUpdate} />
+-        <VersionSection key={host.id} look={look} language={activeUiLocale} version={version} performanceLog={preferences.performanceLog} autoUpdateCheck={preferences.autoUpdateCheck} native={native} agents={agents} host={host} knownUpdate={knownUpdate} />
 -      ) : tab === "tasks" ? (
 -        <TasksSettingsPanel look={look} theme={theme} side={side} hostId={host?.id} layout={{ compact, platform }} />
 -      ) : side ? (
@@ -767,60 +777,46 @@ index 3bbf4419..12bf838d 100644
            <View style={styles.optionsColumn}>
              {options}
 diff --git a/client/settings-screen.ts b/client/settings-screen.ts
-index 7a192ecc..e79fe9c3 100644
+index b44a54c6..2fdd684e 100644
 --- a/client/settings-screen.ts
 +++ b/client/settings-screen.ts
-@@ -1,24 +1,17 @@
+@@ -1,21 +1,16 @@
 -import { registerTranslationSettingsOpener } from "./translation/navigation";
  import type { PluginClientContext } from "@getpaseo/plugin/client";
--import { SETTINGS_SCREEN_TITLES } from "./i18n/settings-strings";
-+import { SETTINGS_SCREEN_TITLES, resolveLanguage } from "./i18n/settings-strings";
+ import { settingsScreenTitle } from "./i18n/settings-strings";
  import { subscribeHostLanguage } from "./i18n/host-language";
+ import { getI18nSnapshot, subscribeI18n } from "./i18n/loader";
 -import { BetterPaseoSettingsPage } from "./tasks/chunk/load";
-+import { getEnhancerPreferences, subscribeEnhancerPreferences } from "./preferences";
 +import { BetterPaseoSettingsPage } from "./settings-page";
  import { SETTINGS_SCREEN_ID } from "./settings-tab";
--import { onTasksLanguageChange, resolveTasksLanguage } from "./tasks/i18n";
+-import { onTasksLanguageChange } from "./tasks/i18n";
  
  /**
 - * Registers Better Paseo's one settings screen: the chat options and the
 - * Tasks board's, as two halves of one page. Paseo lists it in the plugin's
 - * menu under Settings > Plugins and heads the page with its title, which is a
-- * plain string: it follows the language by registering again, with the same
-- * component, so an open page keeps its state. The page itself is in the
-- * Tasks chunk (`chunk/load.tsx`), fetched when it opens, so the bundle every
-- * connect loads leaves it out. Returns the cleanup.
+- * plain string: it follows the active i18n snapshot revision by registering
+- * again with the same component, so an open page keeps its state.
 + * Registers Better Paseo's chat display settings screen in Vibing without
-+ * pulling in the Tasks board chunk or translation navigation.
++ * pulling in the Tasks board chunk or translation navigation. The title follows
++ * the active i18n snapshot by registering again with the same component.
   */
  export function contributeSettingsScreen(client: PluginClientContext): () => void {
 -  const removeTranslationOpener = registerTranslationSettingsOpener(client.paseo, (id) => client.openSettings(id));
    let live = true;
--  let language = resolveTasksLanguage();
-+  let language = resolveLanguage(getEnhancerPreferences().language);
-   const register = () => {
-     const remove = client.addSettingsScreen({
-       id: SETTINGS_SCREEN_ID,
-@@ -30,19 +23,17 @@ export function contributeSettingsScreen(client: PluginClientContext): () => voi
-   };
-   let remove = register();
-   const relabel = () => {
--    const next = resolveTasksLanguage();
-+    const next = resolveLanguage(getEnhancerPreferences().language);
-     if (!live || next === language) return;
-     language = next;
-     remove();
+   let snapshot = getI18nSnapshot();
+   let title = settingsScreenTitle(snapshot.resolvedLocale);
+@@ -40,13 +35,10 @@ export function contributeSettingsScreen(client: PluginClientContext): () => voi
      remove = register();
    };
+   const unsubscribeI18n = subscribeI18n(relabel);
 -  const unsubscribeLanguage = onTasksLanguageChange(relabel);
--  // iOS and Android learn the host's language from AsyncStorage after this first look.
-+  const unsubscribePreferences = subscribeEnhancerPreferences(relabel);
    const unsubscribeHostLanguage = subscribeHostLanguage(relabel);
    return () => {
      live = false;
 -    removeTranslationOpener();
+     unsubscribeI18n();
 -    unsubscribeLanguage();
-+    unsubscribePreferences();
      unsubscribeHostLanguage();
      remove();
    };
@@ -974,17 +970,16 @@ index 68ae6879..e9f3f692 100644
    if (leavesToolToOtherPlugins(input.item, preferences.passThroughTools)) return undefined;
    if (!showToolAtLevel(input.item, preferences.timelineLevel, standardFoldActive(preferences))) return { items: [] };
 diff --git a/index.client.tsx b/index.client.tsx
-index 794e9b87..29662c5b 100644
+index 1389306a..54f871e4 100644
 --- a/index.client.tsx
 +++ b/index.client.tsx
-@@ -1,24 +1,18 @@
+@@ -1,23 +1,18 @@
 -import { startPerformanceLog } from "./client/debug/performance-log";
  import type { PluginTimelineTransformResult } from "@getpaseo/plugin";
  import type { PluginClientContext, PluginTimelineTransformerContribution } from "@getpaseo/plugin/client";
  import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
  import { z } from "zod";
  import { contributeSettingsScreen } from "./client/settings-screen";
--import { PluginUpdateIndicator } from "./client/plugin-update-indicator";
  import { removeEmbeddedFonts, setEmbeddedFontLoader } from "./client/components/embed-fonts";
 -import { installChatFind } from "./client/components/chat-find";
  import { installPointerFocusRing } from "./client/components/focus-ring";
@@ -1002,10 +997,10 @@ index 794e9b87..29662c5b 100644
  import { transformCompaction, transformToolCallAt } from "./client/tools/transform";
  import { hostDropsItem, isSplitTodoCopy } from "./client/tools/host-dropped";
  import { standardFoldActive } from "./client/tools/standard-fold";
-@@ -29,11 +23,9 @@ import { externalHistoryRows } from "./client/external-history";
- import { embeddedFontsRpc } from "./shared/font-rpc";
- import { markBitmapsRpc } from "./shared/mark-rpc";
+@@ -30,11 +25,9 @@ import { markBitmapsRpc } from "./shared/mark-rpc";
  import { setMarkLoader } from "./client/components/marks";
+ import { setHostI18n } from "./client/i18n/host-language";
+ import { setLocaleRpcClient } from "./client/i18n/loader";
 -import { contributeTasks } from "./client/tasks/contribute";
  import { registerImageFilePanel } from "./client/details/image-file-panel";
  import { registerTextFilePanel } from "./client/details/text-file-panel";
@@ -1014,7 +1009,7 @@ index 794e9b87..29662c5b 100644
  import { registerMarkdownFilePanel } from "./client/details/markdown-file-panel";
  import {
    LiveToolCallRenderer,
-@@ -50,9 +42,7 @@ function toJsonValue(value: unknown): JsonValue {
+@@ -51,9 +44,7 @@ function toJsonValue(value: unknown): JsonValue {
    return value as JsonValue;
  }
  
@@ -1022,10 +1017,10 @@ index 794e9b87..29662c5b 100644
 -  const { client, stop: stopLog } = startPerformanceLog(hostContext);
 -  loadMark("contribute.start");
 +export default function contribute(client: PluginClientContext) {
+   setHostI18n(client.i18n ?? null);
+   setLocaleRpcClient((contract, input) => client.rpc(contract as never, input as never));
    // The daemon's preferences, asked for before anything else: iOS and Android
-   // have no local copy, and a row's settings hook would ask only once rows
-   // mount. A record that differs from the defaults reaches the transformers
-@@ -91,17 +81,11 @@ export default function contribute(hostContext: PluginClientContext) {
+@@ -94,13 +85,10 @@ export default function contribute(hostContext: PluginClientContext) {
    };
    // Brand marks are read from the daemon by id, batched per tick, as rows draw them.
    setMarkLoader((ids) => client.rpc(markBitmapsRpc, { ids }).then((result) => result.bitmaps));
@@ -1038,13 +1033,9 @@ index 794e9b87..29662c5b 100644
 -  // options and the Tasks board's as its two halves.
 +  // Configuration lives in the host Settings area (chat display options only in Vibing).
    const removeSettings = contributeSettingsScreen(client);
--  // Older hosts do not offer an installed-plugin update indicator.
--  const indicatorHost = client as PluginClientContext & { addUpdateIndicator?: (component: typeof PluginUpdateIndicator) => () => void };
--  const removeUpdateIndicator = indicatorHost.addUpdateIndicator?.(PluginUpdateIndicator);
  
    // Live chat timeline interception: render real tool calls, reasoning, and todos with enhanced UI.
-   // Standard folds successful edits into the assistant reply's work card
-@@ -315,47 +299,29 @@ export default function contribute(hostContext: PluginClientContext) {
+@@ -315,48 +303,31 @@ export default function contribute(hostContext: PluginClientContext) {
      Component: LiveNoticeRenderer,
    });
  
@@ -1072,6 +1063,8 @@ index 794e9b87..29662c5b 100644
 -
    return () => {
 -    stopLog();
+     setHostI18n(null);
+     setLocaleRpcClient(null);
 -    stopLoadTrace();
      stopPreferenceRead();
      stopPreferenceWatch();
@@ -1082,7 +1075,6 @@ index 794e9b87..29662c5b 100644
      removeImageFilePanel?.();
 -    removeTasks();
      removeSettings();
--    removeUpdateIndicator?.();
 -    removePerfCommand();
      removeTimelineLevelControl();
      removeChatFooterWork?.();
@@ -1094,7 +1086,7 @@ index 794e9b87..29662c5b 100644
      removeToolTransformer();
      removeCompactionTransformer();
 diff --git a/index.server.ts b/index.server.ts
-index b6de726d..327a56de 100644
+index 77865358..e94bf8a9 100644
 --- a/index.server.ts
 +++ b/index.server.ts
 @@ -1,19 +1,11 @@
@@ -1117,7 +1109,7 @@ index b6de726d..327a56de 100644
  import { PREFERENCES_SETTINGS, type FileOpenApp } from "./shared/preferences-settings";
  import { homeDirectoryRpc, isHtmlPath, installedEditorsRpc, MISSING_PREFIX, revealPathRpc, type FileOpenErrorKind } from "./shared/file-rpc";
  import { embeddedFontsRpc } from "./shared/font-rpc";
-@@ -23,25 +15,16 @@ import { readUploadImage } from "./server/upload-images";
+@@ -25,25 +17,16 @@ import { readUploadImage } from "./server/upload-images";
  import { readCodexImage } from "./server/codex-image";
  import { imageRpc } from "./shared/image-rpc";
  import { fileStatRpc } from "./shared/file-stat-rpc";
@@ -1126,8 +1118,8 @@ index b6de726d..327a56de 100644
 +import { previewsAsText, textFileRpc, workspacePanelOnly } from "./shared/text-file-rpc";
 +import { previewTextFile } from "./server/text-file";
  import { faviconRpc, resolveFaviconRpc } from "./shared/favicon-rpc";
- import { mentionAvatarRpc } from "./shared/mention-avatar";
- import { readMentionAvatar } from "./server/mention-avatar";
+ import { mentionAvatarRpc, mentionProfileRpc } from "./shared/mention-avatar";
+ import { readMentionAvatar, readMentionProfile } from "./server/mention-avatar";
 -import { createFaviconLookup, createSiteIconLookup } from "./server/favicon";
  import { linkTitleRpc } from "./shared/link-title-rpc";
 -import { createLinkTitleLookup } from "./server/link-title";
@@ -1145,7 +1137,7 @@ index b6de726d..327a56de 100644
  import { registerTurnUsageServer } from "./server/turn-usage";
  import { launches } from "./server/open-path";
  import { createProjectRootsCache, findBesideCwd, findInWorkspace, type ProjectRootsProvider } from "./server/beside-path";
-@@ -214,12 +197,16 @@ async function resolveMaterializedProviderImage(target: string): Promise<string
+@@ -217,12 +200,16 @@ async function resolveMaterializedProviderImage(target: string): Promise<string
      return null;
    }
    if (!PROVIDER_IMAGE_FILENAME.test(basename(realTarget))) return null;
@@ -1168,7 +1160,7 @@ index b6de726d..327a56de 100644
    }
    try {
      const realTmp = await realpath(tmpdir());
-@@ -265,33 +252,10 @@ function revealFailure(error: unknown, errorKind?: FileOpenErrorKind, errorApp?:
+@@ -268,33 +255,10 @@ function revealFailure(error: unknown, errorKind?: FileOpenErrorKind, errorApp?:
    return { revealed: null, error: error instanceof Error ? error.message : String(error), ...(errorKind && { errorKind }), ...(errorApp && { errorApp }) };
  }
  
@@ -1205,7 +1197,7 @@ index b6de726d..327a56de 100644
    // Each turn's token usage, kept on disk for the turn details.
    registerTurnUsageServer(server);
  
-@@ -369,18 +333,10 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -372,19 +336,11 @@ export default function contribute(hostContext: PluginServerContext) {
      }
    });
  
@@ -1220,6 +1212,7 @@ index b6de726d..327a56de 100644
 -  server.handle(faviconRpc, async ({ host }) => lookupFavicon(host));
 +  server.handle(resolveFaviconRpc, async () => ({ dataUri: null, retry: false, fromSite: false }));
 +  server.handle(faviconRpc, async () => ({ dataUri: null }));
+   server.handle(mentionProfileRpc, async ({ openId }) => readMentionProfile(openId));
    server.handle(mentionAvatarRpc, async ({ openId }) => readMentionAvatar(openId));
 -  const lookupTitle = createLinkTitleLookup();
 -  server.handle(linkTitleRpc, async ({ url }) => lookupTitle(url));
@@ -1227,7 +1220,7 @@ index b6de726d..327a56de 100644
  
    server.handle(textFileRpc, async (input, context) => {
      const root = input.workspaceDirectory;
-@@ -417,42 +373,6 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -421,42 +377,6 @@ export default function contribute(hostContext: PluginServerContext) {
      return { path: target, text: result.text, bytes: result.bytes, error: null, ...(root && { inWorkspace }) };
    });
  
@@ -1270,7 +1263,7 @@ index b6de726d..327a56de 100644
    server.handle(fileStatRpc, async (input) => {
      const resolved = await resolveSelector(input.path, input.cwd);
      if ("error" in resolved) return { exists: true, isFile: false, bytes: null, error: resolved.error };
-@@ -486,7 +406,7 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -490,7 +410,7 @@ export default function contribute(hostContext: PluginServerContext) {
        if (!confined) {
          const denied = { ...empty, error: "Image is outside the workspace" };
          if (!input.agentId || !context?.paseo) return denied;
@@ -1279,7 +1272,7 @@ index b6de726d..327a56de 100644
          const agent = (await owner.refresh())?.agent;
          if (!agent || agent.cwd !== input.cwd) return denied;
          const attachment = input.imageReplyAt !== undefined && input.imageBatch?.includes(input.path)
-@@ -499,7 +419,10 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -503,7 +423,10 @@ export default function contribute(hostContext: PluginServerContext) {
            bytes = await attachment.save(input.importPath, mime, MAX_IMAGE_BYTES);
          }
          const source = upload ? "upload:" : bytes ? "attachment:" : "codex:";
@@ -1291,7 +1284,7 @@ index b6de726d..327a56de 100644
          if (!bytes) {
            const importPath = await attachment?.offer(mime, MAX_IMAGE_BYTES);
            return importPath ? { ...denied, importPath } : denied;
-@@ -551,7 +474,8 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -555,7 +478,8 @@ export default function contribute(hostContext: PluginServerContext) {
      }
    });
  
@@ -1301,7 +1294,7 @@ index b6de726d..327a56de 100644
  
    // The embedded faces, asked for only by a web reader who picks Inter.
    server.handle(embeddedFontsRpc, async () => ({ faces: [...EMBEDDED_FONTS] }));
-@@ -566,16 +490,5 @@ export default function contribute(hostContext: PluginServerContext) {
+@@ -586,16 +510,5 @@ export default function contribute(hostContext: PluginServerContext) {
      return { bitmaps };
    });
  
@@ -1553,7 +1546,7 @@ index 08e0f185..49f6662c 100644
        session = undefined;
        throw error;
 diff --git a/server/update-check.ts b/server/update-check.ts
-index 293d9b09..61b06dd8 100644
+index c0f2f0ac..81068688 100644
 --- a/server/update-check.ts
 +++ b/server/update-check.ts
 @@ -105,10 +105,6 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
@@ -1630,10 +1623,10 @@ index 9bb771e3..dd38e2c7 100644
 +  vi.unstubAllGlobals();
 +});
 diff --git a/test/unit/file-preview.test.ts b/test/unit/file-preview.test.ts
-index c36cf2d3..b3c1f591 100644
+index 4d57e89d..c20200a6 100644
 --- a/test/unit/file-preview.test.ts
 +++ b/test/unit/file-preview.test.ts
-@@ -895,6 +895,32 @@ describe("file links in the timeline", () => {
+@@ -958,6 +958,32 @@ describe("file links in the timeline", () => {
      });
    };
  
@@ -1663,10 +1656,10 @@ index c36cf2d3..b3c1f591 100644
 +    }
 +  });
 +
-   it.each(["docs/assets/avatar.png", "macos/Resources/AppIcon.icns", "macos/Resources/Model.usdz"])("opens an inline workspace path beside the chat (%s)", async (relative) => {
+   it.each(["macos/Resources/AppIcon.icns", "macos/Resources/Model.usdz", "renders/demo.mp4", "renders/demo.webm"])("opens an inline workspace path beside the chat (%s)", async (relative) => {
      const path = "/repo/" + relative;
      renderChat(relative, true, true, "See `" + relative + "`");
-@@ -1217,8 +1243,8 @@ describe("file links in the timeline", () => {
+@@ -1551,8 +1577,8 @@ describe("file links in the timeline", () => {
      state.hover = true;
      act(() => { panel = TestRenderer.create(React.createElement(React.Fragment, null, entry.render())); });
      await act(async () => {});
@@ -2134,7 +2127,7 @@ index 08828fb2..a8b84da1 100644
      // The same component: an open page keeps its state.
      expect(plugin.active[0]!.Component).toBe(component);
 diff --git a/test/unit/startup-preferences.test.ts b/test/unit/startup-preferences.test.ts
-index 6129f2f9..566e6db3 100644
+index ab9e833c..f9481f06 100644
 --- a/test/unit/startup-preferences.test.ts
 +++ b/test/unit/startup-preferences.test.ts
 @@ -7,12 +7,14 @@ import "./helpers/quiet-renderer";
@@ -2161,7 +2154,7 @@ index 6129f2f9..566e6db3 100644
  
  type Transform = (input: { item: unknown; phase: string }) => { items: unknown[] } | undefined;
  type Registration = { id: string; transform: Transform; removed: boolean };
-@@ -102,6 +103,24 @@ describe("preferences read while the plugin loads", () => {
+@@ -103,6 +104,24 @@ describe("preferences read while the plugin loads", () => {
      host.settings = { status: "loading" };
    });
  

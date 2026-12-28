@@ -68,7 +68,8 @@ describe("Chief quick actions", () => {
     expect(empty.indexOf("<ChiefQuickActions />")).toBeLessThan(empty.indexOf("emptyStateText"));
     // The web list never renders `listEmptyComponent`, so the chips are also laid over the
     // transcript; without this they only ever showed on native.
-    expect(view).toContain("isEmbeddedChiefView && listEmptyComponent");
+    expect(view).toContain("renderChiefEmptyOverlay(listEmptyComponent)");
+    expect(view).toContain("!isEmbeddedChiefView || !content");
     expect(view).toContain("chiefEmptyOverlay");
     const bridge = readFileSync(resolve(__dirname, "./composer-bridge.ts"), "utf8");
     expect(bridge).toContain("enabled && isEmbeddedChiefView && !isComposerLocked && !readOnly");

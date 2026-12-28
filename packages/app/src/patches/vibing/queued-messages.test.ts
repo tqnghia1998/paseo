@@ -200,6 +200,9 @@ describe("queued message persistence", () => {
     await dispatchComposerAgentMessage({
       client: {
         sendAgentMessage,
+        switchAgentProvider: vi.fn(),
+        switchAgentProviderAndSendLegacy: vi.fn(),
+        listAgentQueue: vi.fn(),
         uploadFile,
         isRelayed: false,
         getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),

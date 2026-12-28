@@ -867,6 +867,7 @@ const server = {
   registerSettings: () => ({ read: async () => ({ status: "ready", values: {} }) }),
   handle: (rpc, fn) => handlers.set(rpc.name ?? rpc.id ?? String(rpc), fn),
   on: () => () => {},
+    addHook: () => () => {},
 };
 contribute(server);
 const imageHandler = handlers.get("file.image");
@@ -954,6 +955,7 @@ contribute({
   registerSettings: () => ({ read: async () => ({ status: "ready", values: {} }) }),
   handle: (rpc, fn) => handlers.set(rpc.name ?? rpc.id ?? String(rpc), fn),
   on: () => () => {},
+    addHook: () => () => {},
 });
 const imageHandler = handlers.get("file.image");
 const context = {

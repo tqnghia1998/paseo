@@ -319,7 +319,6 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     surfaceSidebarSelected: tint.surfaceSidebarSelected ?? sidebarStates.selected,
     surfaceWorkspace: tint.surface0,
     destructiveForeground: tint.surface0,
-    successForeground: tint.surface0,
   });
   // Upstream's light destructive assumes a white page; darken it just enough for the surfaces (embedded build only).
   const { destructive } = resolveLightReadable({ destructive: tint.destructive }, surfaces, 4.5);
@@ -363,7 +362,6 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     destructiveForeground: roles.destructiveForeground,
     success: tint.accent,
     ...promptAccentColors(tint.accent, 0.12),
-    successForeground: roles.successForeground,
 
     background: tint.surface0,
     popover: tint.popover ?? tint.surface0,

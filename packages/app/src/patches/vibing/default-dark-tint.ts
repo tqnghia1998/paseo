@@ -66,7 +66,6 @@ export interface LightRoleColors {
   surfaceSidebarSelected: string;
   surfaceWorkspace: string;
   destructiveForeground: string;
-  successForeground: string;
 }
 
 /**
@@ -84,6 +83,5 @@ export function resolveLightRoles(
     surfaceSidebarSelected: tint.surface2,
     surfaceWorkspace: tint.surface1,
     destructiveForeground: "#ffffff",
-    successForeground: "#ffffff",
   };
 }

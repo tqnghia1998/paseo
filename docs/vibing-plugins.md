@@ -9,12 +9,12 @@ is the per-plugin reference and the upgrade procedure.
 | Plugin                                            | Source and pin                                                                                         | Version       | Ships as                   | Modified                                   |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------- | -------------------------- | ------------------------------------------ |
 | Antigravity (`antigravity-provider`)              | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, tool-free restricted sessions         |
-| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `900125b`                                    | 0.11.0        | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
+| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `4059280`                                    | 0.15.0        | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
 | Claude usage (`claude-usage-source`)              | Upstream Paseo                                                                                         | follows Paseo | Checkout only              | No                                         |
 | Codex usage (`codex-usage-source`)                | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, in place (`052e4718d`)                |
 | AIS Switch usage (`ais-switch-usage-source`)      | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
 | Space App Vibing theme (`space-app-vibing-theme`) | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
-| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `3df55d69`                     | 1.10.1        | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
+| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `b6a7fb46`                     | 1.11.0        | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
 | Generative UI (`genui`)                           | [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) `65bf5f6`                  | 0.4.1         | Community install          | Yes: `scripts/genui-vibing.patch`          |
 | Shell Yeah (`shell-yeah`)                         | [stevecastaneda/paseo-plugins](https://github.com/stevecastaneda/paseo-plugins) `shell-yeah` `10af432` | 1.5.1         | Community install          | Cleanup: `scripts/shell-yeah-vibing.patch` |
 | Reply follow-ups (`reply-followups`)              | Fork-owned                                                                                             | —             | Built in, in-process       | Fork-owned                                 |
@@ -255,6 +255,14 @@ layout behavior. Regressions:
    checks every built-in plugin loads.
 7. Update the table above. Existing homes pick up the new bundle on their next start, unless
    their copy was edited (see Updates above).
+
+## Upstream and plugin refresh 2026-12-29
+
+The fork is based on upstream `a38be870c` (Paseo 0.23.0). Bots 0.15.0 adds a shortcut for the
+latest bot chat, detached delegated agents in the subagents bar, same-chat routine runs and
+Spanish; in Paseo's composer its `/learn` is now `/bot-learn`. Better Paseo 1.11.0 adds
+language packs, including Japanese and Korean; the embedded build still omits the Tasks board
+and release notes. GenUI and the Shell Yeah directory are unchanged.
 
 ## Upstream and plugin refresh 2026-12-23
 

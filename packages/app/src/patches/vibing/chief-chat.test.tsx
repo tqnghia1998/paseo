@@ -27,6 +27,8 @@ vi.mock("@/plugins/navigation", () => ({
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeClient: () => ({ fetchAgent: fake.fetchAgent }),
   useHostRuntimeIsConnected: () => fake.connected,
+  useHostRuntimeConnectionStatus: () => (fake.connected ? "online" : "offline"),
+  useHostRuntimeStore: () => ({ getClient: () => null }),
 }));
 const sessionStore = vi.hoisted(() => ({
   current: null as null | {

@@ -15,8 +15,8 @@ import {
   resolveBuiltinPluginsRoot,
 } from "../../server/plugins/builtin/index.js";
 import { CHIEF_TOOLS } from "./chief-session.js";
-import { AgentStorage } from "../../server/agent/agent-storage.js";
-import { createTestLogger } from "../../test-utils/test-logger.js";
+import { AgentStorageTable } from "../../server/agent/agent-storage-table.js";
+import { withHomeAgentStorage } from "../../server/test-utils/agent-storage.js";
 
 // Source-overlay checks can exercise the native plugin compiler without regenerating bundles.
 const pluginsRoot = process.env.PASEO_CHIEF_TEST_PLUGINS_ROOT ?? resolveBuiltinPluginsRoot();
@@ -24,6 +24,18 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).toReversed()) await close();
 });
+
+/** Fails the database delete of one agent, so the storage's own failure handling still runs. */
+function denyRemoval(agentId: string) {
+  const original = AgentStorageTable.prototype.delete;
+  return vi.spyOn(AgentStorageTable.prototype, "delete").mockImplementation(function (
+    this: AgentStorageTable,
+    id: string,
+  ) {
+    if (id === agentId) throw new Error("fixture removal denied");
+    original.call(this, id);
+  });
+}
 
 test.each([false, true])(
   "managed Chief hands off tasks and preserves work after failed delete: %s",
@@ -247,16 +259,7 @@ test.each([false, true])(
       await expect
         .poll(() => fixture.daemon.agentManager.hasInFlightRun(receipt.chatId), { timeout: 10_000 })
         .toBe(false);
-      const files = await fs.readdir(fixture.config.agentStoragePath, { recursive: true });
-      const relative = files.find((file) => file.endsWith(`${receipt.chatId}.json`));
-      if (!relative) throw new Error("Bot record missing before deletion");
-      const target = path.join(fixture.config.agentStoragePath, relative);
-      const originalUnlink = fs.unlink.bind(fs);
-      const unlink = vi.spyOn(fs, "unlink").mockImplementation(async (file) => {
-        if (String(file) === target)
-          throw Object.assign(new Error("fixture unlink denied"), { code: "EACCES" });
-        return originalUnlink(file);
-      });
+      const remove = denyRemoval(receipt.chatId);
       const chatPost = async (operation: string, body: unknown) => {
         const response = await fetch(
           `http://127.0.0.1:${fixture.port}/api/chief/chats/${operation}`,
@@ -278,7 +281,7 @@ test.each([false, true])(
           skipped: [{ id: receipt.chatId, reason: "deleting failed" }],
         });
       } finally {
-        unlink.mockRestore();
+        remove.mockRestore();
       }
       const completed = Promise.withResolvers<void>();
       const unsubscribe = fixture.daemon.agentManager.subscribe(
@@ -299,8 +302,10 @@ test.each([false, true])(
       await fixture.daemon.agentManager.applyAgentConfig(receipt.chatId, { modelId: "opus" });
       await fixture.daemon.agentManager.flush();
       await fixture.daemon.agentManager.closeAgent(receipt.chatId);
-      const cold = new AgentStorage(fixture.config.agentStoragePath, createTestLogger());
-      expect(await cold.get(receipt.chatId)).toMatchObject({
+      const cold = await withHomeAgentStorage(fixture.config.paseoHome, (stored) =>
+        stored.get(receipt.chatId),
+      );
+      expect(cold).toMatchObject({
         config: { model: "opus" },
         persistence: { metadata: { marker: "AFTER_FAILED_DELETE" } },
       });
@@ -384,22 +389,11 @@ test.each(["none", "close", "unlink"] as const)(
       await turnEntered.promise;
       rejectClose = true;
     }
-    let recordPath: string | undefined;
-    let restoreUnlink: (() => void) | undefined;
+    let restoreRemove: (() => void) | undefined;
     if (failure === "unlink") {
-      const storagePath = fixture.config.agentStoragePath;
-      const files = await fs.readdir(storagePath, { recursive: true });
-      const relative = files.find((file) => file.endsWith(`${first.agentId}.json`));
-      if (!relative) throw new Error("Chief record file missing before deletion");
-      recordPath = path.join(storagePath, relative);
-      const originalUnlink = fs.unlink.bind(fs);
-      const unlink = vi.spyOn(fs, "unlink").mockImplementation(async (file) => {
-        if (String(file) === recordPath)
-          throw Object.assign(new Error("fixture unlink denied"), { code: "EACCES" });
-        return originalUnlink(file);
-      });
-      restoreUnlink = () => unlink.mockRestore();
-      cleanup.push(async () => restoreUnlink?.());
+      const remove = denyRemoval(first.agentId);
+      restoreRemove = () => remove.mockRestore();
+      cleanup.push(async () => restoreRemove?.());
     }
     const replacement = await post("restart");
     expect(replacement.agentId).not.toBe(first.agentId);
@@ -438,18 +432,16 @@ test.each(["none", "close", "unlink"] as const)(
       expect(await fixture.daemon.agentStorage.get(first.agentId)).not.toBeNull();
       const privateState = path.join(fixture.paseoHome, "chief", "session.json");
       expect(JSON.parse(await fs.readFile(privateState, "utf8")).retired).toContain(first.agentId);
-      expect(JSON.parse(await fs.readFile(recordPath!, "utf8")).id).toBe(first.agentId);
-      const cold = new AgentStorage(fixture.config.agentStoragePath, createTestLogger());
-      expect(await cold.get(first.agentId)).not.toBeNull();
-      restoreUnlink!();
+      const readCold = () =>
+        withHomeAgentStorage(fixture.config.paseoHome, (stored) => stored.get(first.agentId));
+      expect(await readCold()).not.toBeNull();
+      restoreRemove!();
       expect(await post("connect")).toEqual(replacement);
       expect(await fixture.daemon.agentStorage.get(first.agentId)).toBeNull();
       expect(JSON.parse(await fs.readFile(privateState, "utf8")).retired).not.toContain(
         first.agentId,
       );
-      await expect(fs.stat(recordPath!)).rejects.toMatchObject({ code: "ENOENT" });
-      const afterRetry = new AgentStorage(fixture.config.agentStoragePath, createTestLogger());
-      expect(await afterRetry.get(first.agentId)).toBeNull();
+      expect(await readCold()).toBeNull();
     }
     await expect(
       fixture.daemon.agentManager.runAgent(first.agentId, "Do not run this retired Chief", {

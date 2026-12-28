@@ -590,8 +590,8 @@ describe("collapseTurns", () => {
 
       const result = collapse(items);
 
-      expect(ids(result.tail)).toEqual(["prompt", "turn-summary:prompt", card.id, "answer"]);
-      expect(result.hostIdByHiddenRowId.has(card.id)).toBe(false);
+      expect(ids(result.tail)).toEqual(["prompt", "turn-summary:answer", card.id, "answer"]);
+      expect(result.replacementRowIdByHiddenRowId.has(card.id)).toBe(false);
     },
   );
 });

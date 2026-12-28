@@ -114,7 +114,9 @@ it("scopes plugin queries and installs to this frame even after a gallery reload
   expect(reloaded.scopePluginHosts(hosts)).toEqual([{ serverId: "local" }]);
   expect(reloaded.scopePluginHosts([{ serverId: "other" }])).toEqual([]);
   expect(reloaded.isEmbeddedRouteAllowed("/plugins/hosts/other/example")).toBe(false);
-  expect(reloaded.embeddedWorkspaceRoute()).toBe("/h/local/plugin/paseo-bots/sidebar/bots?view=bots");
+  expect(reloaded.embeddedWorkspaceRoute()).toBe(
+    "/h/local/plugin/paseo-bots/sidebar/bots?view=bots",
+  );
 });
 
 it("keeps every configured plugin host and route available standalone", async () => {

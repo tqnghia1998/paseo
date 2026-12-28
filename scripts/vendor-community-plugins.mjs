@@ -12,7 +12,7 @@ const plugins = [
   {
     id: "paseo-bots",
     repository: "oliexe/paseo-bots",
-    revision: "900125b73d566c7ce0c56d1df748b206fdb2d3c3",
+    revision: "4059280fcb431c921ac2a3536c7fac5c880f8c9d",
     patch: "paseo-bots-vibing.patch",
     bundleDependencies: true,
     shrinkwrap: true,
@@ -27,7 +27,7 @@ const plugins = [
   {
     id: "better-paseo",
     repository: "RoundRedDot/better-paseo",
-    revision: "3df55d6945aadc08146c0481cf17399538f63ffe",
+    revision: "b6a7fb46a4f2266df99fa0a84afc52cf0ff73de9",
     patch: "better-paseo-vibing.patch",
     bundleDependencies: true,
   },

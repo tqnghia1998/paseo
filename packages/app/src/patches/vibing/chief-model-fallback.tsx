@@ -2,10 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { AgentModelDefinition, ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import { useShallow } from "zustand/react/shallow";
-import {
-  resolveAgentModelSelection,
-  resolveProviderSnapshotEntry,
-} from "@/composer/agent-controls/utils";
+import { resolveAgentModelSelection } from "@/composer/agent-controls/utils";
 import { queryClient } from "@/data/query-client";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
@@ -119,7 +116,7 @@ function ChiefModelAutoReselectContent({
     enabled: active && Boolean(agent),
   });
   const entry = useMemo(
-    () => resolveProviderSnapshotEntry(entries, agent?.provider),
+    () => entries?.find((candidate) => candidate.provider === agent?.provider) ?? null,
     [agent?.provider, entries],
   );
   const target = useMemo(

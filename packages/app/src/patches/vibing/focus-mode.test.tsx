@@ -20,7 +20,8 @@ it.each([true, false])(
     vi.stubEnv("EXPO_PUBLIC_PASEO_EMBEDDED_FOCUS", String(embedded));
     try {
       const { pluginExecutionApprovals } = await import("@/plugins/execution-approval");
-      expect(pluginExecutionApprovals.isApproved("host", "unreviewed-plugin")).toBe(embedded);
+      const verdict = pluginExecutionApprovals.admitCode("host", "unreviewed-plugin", "hash");
+      expect(verdict === "approved").toBe(embedded);
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();

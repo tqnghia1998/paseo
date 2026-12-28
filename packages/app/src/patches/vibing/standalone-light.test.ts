@@ -13,7 +13,6 @@ const UPSTREAM_ROLES = {
   surfaceSidebarSelected: "#d4d4d8",
   surfaceWorkspace: "#ffffff",
   destructiveForeground: "#ffffff",
-  successForeground: "#ffffff",
 };
 
 const TINT = {
@@ -54,7 +53,6 @@ describe("standalone light and dark builders", () => {
     expect(colors.surfaceWorkspace).toBe(TINT.surface0);
     expect(colors.destructive).toBe("#b04138");
     expect(colors.destructiveForeground).toBe(TINT.surface0);
-    expect(colors.successForeground).toBe(TINT.surface0);
     expect([
       colors.statusDotRunning,
       colors.statusDotSuccess,

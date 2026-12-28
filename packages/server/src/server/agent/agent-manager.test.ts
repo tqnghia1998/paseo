@@ -8052,11 +8052,11 @@ test("updateAgentMetadata dispatches a stored agent's new title to subscribers",
   });
   await manager.closeAgent(created.id);
 
-  const events: ManagedAgent[] = [];
+  const titles: (string | null | undefined)[] = [];
   manager.subscribe(
     (event) => {
-      if (event.type === "agent_state" && event.agent.id === created.id) {
-        events.push(event.agent);
+      if (event.type === "stored_agent_updated" && event.record.id === created.id) {
+        titles.push(event.record.title);
       }
     },
     { agentId: created.id, replayState: false },
@@ -8064,9 +8064,7 @@ test("updateAgentMetadata dispatches a stored agent's new title to subscribers",
 
   await manager.updateAgentMetadata(created.id, { title: "Renamed while closed" });
 
-  // Sessions read the title from storage when they forward agent_state.
-  expect(events).toHaveLength(1);
-  expect(events[0]?.lifecycle).toBe("closed");
+  expect(titles).toEqual(["Renamed while closed"]);
   expect((await storage.get(created.id))?.title).toBe("Renamed while closed");
 });
 

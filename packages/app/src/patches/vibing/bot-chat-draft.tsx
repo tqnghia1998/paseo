@@ -3,6 +3,7 @@ import { Text, View, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { CHAT_COLUMN_RAIL_DATASET, ChatColumnRailSurface } from "@/chat-rail";
 import { Composer } from "@/composer";
+import type { DictationTarget } from "@/dictation";
 import { ComposerDock } from "@/composer/dock";
 import { useComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
@@ -57,8 +58,14 @@ function BotChatDraft(
   const attachmentScopeKeys = useMemo(() => [draftAttachmentScopeKey], [draftAttachmentScopeKey]);
   const createdAgentId = useRef<string | undefined>(undefined);
   const resolveAgentId = useCallback(() => createdAgentId.current, []);
+  const draftKey = `draft:${serverId}:${draftId}`;
+  // A bot draft has no tab of its own to bring back, so dictation has nowhere to reopen.
+  const dictationTarget = useMemo<DictationTarget>(
+    () => ({ key: draftKey, sendsTo: draftKey, open: null }),
+    [draftKey],
+  );
   const input = useAgentInputDraft({
-    draftKey: `draft:${serverId}:${draftId}`,
+    draftKey,
     composer: {
       initialServerId: serverId,
       initialValues: {
@@ -153,6 +160,7 @@ function BotChatDraft(
               resolveLiveDesignAgentId={resolveAgentId}
               serverId={serverId}
               isPaneFocused={props.active}
+              dictationTarget={dictationTarget}
               autoFocus={shouldAutoFocusWorkspaceDraftComposer({
                 isPaneFocused: props.active,
                 isSubmitting: submitting,

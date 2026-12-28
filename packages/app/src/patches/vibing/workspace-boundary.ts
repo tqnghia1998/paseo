@@ -100,7 +100,9 @@ export function isEmbeddedHostSectionAllowed(section: string): boolean {
 }
 
 // The gallery uses the entire host list for installs and updates, not just its active filter.
-export function scopePluginHosts<T extends { serverId: string }>(hosts: readonly T[]): readonly T[] {
+export function scopePluginHosts<T extends { serverId: string }>(
+  hosts: readonly T[],
+): readonly T[] {
   if (!isEmbeddedFocusMode) return hosts;
   return hosts.filter((host) => host.serverId === workspace?.serverId);
 }
