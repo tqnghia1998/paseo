@@ -45,6 +45,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
     provider: "claude",
   }));
   const setPromptConfig = vi.fn();
+  const setProviderConfig = vi.fn();
   const finishRestart = vi.fn(async (_id: string) => {});
   const applyPromptConfig = vi.fn(async () => ({
     applied: "live" as const,
@@ -60,6 +61,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
     agentId,
     agentToken: () => "fixture-agent-token",
     setPromptConfig,
+    setProviderConfig,
     applyPromptConfig,
     flushPendingPromptReload,
     hasPendingPromptReload,
@@ -119,6 +121,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
     notifyChief,
     agentId,
     setPromptConfig,
+    setProviderConfig,
     applyPromptConfig,
     flushPendingPromptReload,
     hasPendingPromptReload,
@@ -169,13 +172,16 @@ test("restart is host-only, needs a connected Chief and answers with the fresh d
   expect(restart).toHaveBeenCalledTimes(1);
 });
 
-test("restart reports a missing Claude provider distinctly and other failures generically", async () => {
-  const { host, restart } = await fixture();
+test("restart reports an unavailable provider without clearing tools and other failures generically", async () => {
+  const { host, restart, tools } = await fixture();
+  const reset = vi.spyOn(tools, "reset");
   restart.mockRejectedValueOnce(new ChiefProviderUnavailableError());
-  expect(await (await host("/restart", {})).json()).toEqual({
+  const unavailable = await host("/restart", { provider: "antigravity", deferCleanup: true });
+  expect(await unavailable.json()).toEqual({
     status: "unavailable",
     reason: "provider-unavailable",
   });
+  expect(reset).not.toHaveBeenCalled();
   restart.mockRejectedValueOnce(new Error("boom"));
   const failed = await host("/restart", {});
   expect(failed.status).toBe(503);
@@ -523,4 +529,18 @@ test("host-only prompt routes validate and update Chief prompt config", async ()
   const connectRes = await host("/connect", { apps, prompt: validConfig });
   expect(connectRes.status).toBe(200);
   expect(setPromptConfig).toHaveBeenCalledWith(validConfig);
+});
+
+test("host-only provider updates go through connect and restart", async () => {
+  const { host, restart, setProviderConfig } = await fixture();
+  expect((await host("/connect", { apps, provider: "antigravity" })).status).toBe(200);
+  expect(setProviderConfig).toHaveBeenCalledWith("antigravity");
+  expect((await host("/connect", { apps, provider: "Bad Provider!" })).status).toBe(400);
+  expect(setProviderConfig).toHaveBeenCalledTimes(1);
+  expect((await host("/restart", { provider: "claude", deferCleanup: true })).status).toBe(200);
+  expect(restart).toHaveBeenCalledExactlyOnceWith({ deferCleanup: true, provider: "claude" });
+  expect(setProviderConfig).toHaveBeenCalledTimes(1);
+  expect((await host("/restart", { provider: "" })).status).toBe(400);
+  expect((await host("/connect", { apps, provider: null })).status).toBe(200);
+  expect(setProviderConfig).toHaveBeenLastCalledWith(null);
 });

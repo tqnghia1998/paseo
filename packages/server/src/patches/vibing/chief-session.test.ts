@@ -520,6 +520,104 @@ test("a Chief saved on another provider starts over on the source-owned one", as
   expect(records.has(first.agentId)).toBe(false);
 });
 
+test.each([
+  ["codex", "full-access"],
+  ["claude", "bypassPermissions"],
+  ["antigravity", "full-access"],
+  ["opencode", undefined],
+  ["pi", undefined],
+])("a fresh Chief uses the supported initial mode for %s", async (provider, modeId) => {
+  const { service, manager } = await fixture();
+  service.setProviderConfig(provider);
+  await service.connect(URL_A);
+  const [config] = manager.createAgent.mock.calls[0]!;
+  expect(config.modeId).toBe(modeId);
+  if (modeId === undefined) expect(config).not.toHaveProperty("modeId");
+});
+
+test("a host-selected provider runs Chief on that provider with its default model", async () => {
+  const models: AgentModelDefinition[] = [
+    {
+      provider: "antigravity",
+      id: "gemini-3.5-pro",
+      label: "Gemini 3.5 Pro",
+      isDefault: true,
+      thinkingOptions: [{ id: "high", label: "High", isDefault: true }],
+    },
+  ];
+  const { service, records, manager } = await fixture({ listModels: async () => models });
+  service.setProviderConfig("antigravity");
+  const session = await service.connect(URL_A);
+  expect(session.provider).toBe("antigravity");
+  expect(manager.getProviderAvailability).toHaveBeenCalledWith("antigravity");
+  expect(manager.createAgent).toHaveBeenCalledTimes(1);
+  expect(manager.createAgent.mock.calls[0]![0]).toMatchObject({
+    provider: "antigravity",
+    model: "gemini-3.5-pro",
+    thinkingOptionId: "high",
+  });
+  expect(records.get(session.agentId)!.provider).toBe("antigravity");
+  // Sealing keeps the host-selected provider and lets the conversation choose its own model.
+  expect(
+    service.seal(session.agentId, {
+      ...records.get(session.agentId)!.config,
+      model: "other-model",
+    }),
+  ).toMatchObject({ provider: "antigravity", model: "other-model" });
+});
+
+test("switching Chief's provider retires the old conversation and starts one on the new provider", async () => {
+  const { service, records } = await fixture();
+  const first = await service.connect(URL_A);
+  expect(first.provider).toBe("codex");
+  service.setProviderConfig("antigravity");
+  const next = await service.restart();
+  expect(next.agentId).not.toBe(first.agentId);
+  expect(next.provider).toBe("antigravity");
+  expect(records.has(first.agentId)).toBe(false);
+  expect(records.get(next.agentId)!.config.provider).toBe("antigravity");
+  // Other conversation controls do not survive as Codex selections on the new provider.
+  expect(records.get(next.agentId)!.config.model).toBeUndefined();
+  expect(records.get(next.agentId)!.config.thinkingOptionId).toBeUndefined();
+});
+
+test("an unavailable host-selected provider fails before retiring the existing Chief", async () => {
+  const { service, records, manager } = await fixture();
+  const first = await service.connect(URL_A);
+  service.setProviderConfig("antigravity");
+  manager.getProviderAvailability.mockResolvedValueOnce({
+    provider: "antigravity",
+    available: false,
+    error: "missing",
+  });
+  await expect(service.connect(URL_A)).rejects.toBeInstanceOf(ChiefProviderUnavailableError);
+  expect(records.has(first.agentId)).toBe(true);
+  expect(service.agentId()).toBe(first.agentId);
+});
+
+test("an unavailable staged provider switch leaves the original Chief connected and recoverable", async () => {
+  const { service, records, manager, dependencies } = await fixture();
+  const first = await service.connect(URL_A);
+  const original = records.get(first.agentId)!;
+  manager.getProviderAvailability.mockResolvedValueOnce({
+    provider: "antigravity",
+    available: false,
+    error: "missing",
+  });
+
+  const options = { deferCleanup: true, provider: "antigravity" };
+  await expect(service.restart(options)).rejects.toBeInstanceOf(ChiefProviderUnavailableError);
+  expect(manager.getProviderAvailability).toHaveBeenLastCalledWith("antigravity");
+  expect(service.isConnected()).toBe(true);
+  expect(service.agentId()).toBe(first.agentId);
+  expect(service.seal(first.agentId, original.config)?.provider).toBe("codex");
+
+  service.setProviderConfig("codex");
+  expect(await service.connect(URL_A)).toEqual(first);
+  expect(records.get(first.agentId)).toBe(original);
+  expect(dependencies.deleteAgent).not.toHaveBeenCalled();
+});
+
 test("deleted history is never silently recreated", async () => {
   const { service, records, manager } = await fixture();
   const first = await service.connect(URL_A);

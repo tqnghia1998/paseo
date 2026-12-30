@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import {
   ChiefPromptConfigSchema,
+  ChiefProviderSchema,
   ChiefProviderUnavailableError,
   type ChiefPromptConfig,
   type createChiefSession,
@@ -103,20 +104,34 @@ export function registerChiefRoutes(input: {
     }
     const rawBody = req.body;
     let promptUpdate: ChiefPromptConfig | null | undefined;
+    let providerUpdate: string | null | undefined;
     try {
       if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
         throw new Error("Invalid Chief connect body");
       }
       const record = rawBody as Record<string, unknown>;
-      const unknownKeys = Object.keys(record).filter((key) => key !== "apps" && key !== "prompt");
+      const unknownKeys = Object.keys(record).filter(
+        (key) => key !== "apps" && key !== "prompt" && key !== "provider",
+      );
       if (unknownKeys.length > 0) throw new Error("Unexpected Chief connect keys");
       if (record.prompt !== undefined) {
         promptUpdate = ChiefPromptConfigSchema.nullable().parse(record.prompt);
+      }
+      if (record.provider !== undefined) {
+        const parsedProvider = ChiefProviderSchema.nullable().safeParse(record.provider);
+        if (!parsedProvider.success) {
+          res.status(400).json({ error: "Invalid Chief provider configuration" });
+          return;
+        }
+        providerUpdate = parsedProvider.data;
       }
       tools.updateInventory({ apps: record.apps });
     } catch {
       res.status(400).json({ error: "Invalid Chief inventory" });
       return;
+    }
+    if (providerUpdate !== undefined) {
+      session.setProviderConfig?.(providerUpdate);
     }
     if (promptUpdate !== undefined) {
       session.setPromptConfig?.(promptUpdate);
@@ -151,13 +166,14 @@ export function registerChiefRoutes(input: {
       typeof rawBody !== "object" ||
       Array.isArray(rawBody) ||
       Object.keys(rawBody as Record<string, unknown>).some(
-        (key) => key !== "prompt" && key !== "deferCleanup",
+        (key) => key !== "prompt" && key !== "deferCleanup" && key !== "provider",
       ) ||
       ("deferCleanup" in rawBody && rawBody.deferCleanup !== true)
     ) {
       res.status(400).json({ error: "Invalid Chief restart body" });
       return;
     }
+    let prompt: ChiefPromptConfig | null | undefined;
     const rawPrompt = (rawBody as Record<string, unknown>).prompt;
     if (rawPrompt !== undefined) {
       const parsed = ChiefPromptConfigSchema.nullable().safeParse(rawPrompt);
@@ -165,12 +181,28 @@ export function registerChiefRoutes(input: {
         res.status(400).json({ error: "Invalid Chief prompt configuration" });
         return;
       }
-      session.setPromptConfig?.(parsed.data);
+      prompt = parsed.data;
     }
-    tools.reset();
+    let provider: string | null | undefined;
+    const rawProvider = (rawBody as Record<string, unknown>).provider;
+    if (rawProvider !== undefined) {
+      const parsedProvider = ChiefProviderSchema.nullable().safeParse(rawProvider);
+      if (!parsedProvider.success) {
+        res.status(400).json({ error: "Invalid Chief provider configuration" });
+        return;
+      }
+      provider = parsedProvider.data;
+    }
     void session
-      .restart({ deferCleanup: "deferCleanup" in rawBody })
-      .then((descriptor) => res.json(descriptor))
+      .restart({
+        deferCleanup: "deferCleanup" in rawBody,
+        ...(provider !== undefined ? { provider } : {}),
+        ...(prompt !== undefined ? { prompt } : {}),
+      })
+      .then((descriptor) => {
+        tools.reset();
+        return res.json(descriptor);
+      })
       .catch((error) => {
         if (error instanceof ChiefProviderUnavailableError) {
           res.json({ status: "unavailable", reason: "provider-unavailable" });

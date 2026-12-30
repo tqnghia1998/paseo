@@ -39,11 +39,23 @@ const StateSchema = z
   .strict();
 type State = z.infer<typeof StateSchema>;
 
-/** Chief's source-owned runtime defaults: Codex GPT-6.2 Sol, high reasoning, Full Access. */
-const CHIEF_PROVIDER = "codex";
+/** Chief's default runtime configuration: Codex GPT-6.2 Sol, high reasoning, Full Access. */
+const CHIEF_DEFAULT_PROVIDER = "codex";
 const CHIEF_MODEL = "gpt-6.2-sol";
 const CHIEF_THINKING = "high";
-const CHIEF_MODE = "full-access";
+const CHIEF_INITIAL_MODES = new Map([
+  ["codex", "full-access"],
+  ["claude", "bypassPermissions"],
+  ["antigravity", "full-access"],
+]);
+
+/** Host-selected provider ID (lowercase IDs such as codex, claude, antigravity). */
+export const ChiefProviderSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9_-]*$/);
 
 function resolveThinkingForModel(
   model: AgentModelDefinition,
@@ -252,6 +264,7 @@ export function createChiefSession(deps: Dependencies) {
   let botPrompt: string | null = null;
   let activeConnectModels: AgentModelDefinition[] | null = null;
   let promptConfig: ChiefPromptConfig | null = null;
+  let providerConfig: string | null = null;
   let pendingPromptReload = false;
   let reloadingPrompt: Promise<void> | null = null;
 
@@ -287,19 +300,28 @@ export function createChiefSession(deps: Dependencies) {
     }
   }
 
-  /** Source defaults for a fresh Chief conversation, independent of Bot settings. */
+  function currentProvider(): string {
+    return providerConfig ?? CHIEF_DEFAULT_PROVIDER;
+  }
+
+  /** Host-owned runtime configuration for a fresh Chief conversation, independent of Bot settings. */
   function config(url = currentUrl): AgentSessionConfig {
     if (!state || !url) throw new Error("Chief session is not initialized");
     if (botPrompt === null) throw new Error("Chief Bot infrastructure unavailable");
-    const resolved = resolveChiefModelSelection(CHIEF_MODEL, CHIEF_THINKING, activeConnectModels);
+    const provider = currentProvider();
+    const modeId = CHIEF_INITIAL_MODES.get(provider);
+    const resolved = resolveChiefModelSelection(
+      provider === CHIEF_DEFAULT_PROVIDER ? CHIEF_MODEL : undefined,
+      provider === CHIEF_DEFAULT_PROVIDER ? CHIEF_THINKING : undefined,
+      activeConnectModels,
+    );
     return {
-      provider: CHIEF_PROVIDER,
+      provider,
       ...(resolved.model !== undefined ? { model: resolved.model } : {}),
       ...(resolved.thinkingOptionId !== undefined
         ? { thinkingOptionId: resolved.thinkingOptionId }
         : {}),
-      // Codex's "Full Access": Chief is a plain agent, not a sealed one.
-      modeId: CHIEF_MODE,
+      ...(modeId !== undefined ? { modeId } : {}),
       cwd,
       mcpServers: { chief: hostServer(url) },
       toolPolicy: chiefToolPolicy(CHIEF_TOOLS),
@@ -328,6 +350,11 @@ export function createChiefSession(deps: Dependencies) {
       pendingPromptReload = false;
       return "offline";
     }
+    // A conversation on another provider is replaced by connect/restart, never resealed.
+    if (live.provider !== currentProvider()) {
+      pendingPromptReload = false;
+      return "offline";
+    }
     const next = seal(live.id, live.config);
     if (!next || isDeepStrictEqual(stripInternalPaseoMcpServer(live.config), next)) {
       pendingPromptReload = false;
@@ -344,7 +371,7 @@ export function createChiefSession(deps: Dependencies) {
           return;
         }
         const currentLive = deps.agentManager.getAgent(agentId);
-        if (!currentLive) {
+        if (!currentLive || currentLive.provider !== currentProvider()) {
           pendingPromptReload = false;
           return;
         }
@@ -364,7 +391,7 @@ export function createChiefSession(deps: Dependencies) {
         await deps.agentManager.reloadAgentSession(currentLive.id, desired);
         // Loop once more in case another prompt edit arrived while reloading.
         const after = deps.agentManager.getAgent(agentId);
-        if (!after) return;
+        if (!after || after.provider !== currentProvider()) return;
         const latest = seal(after.id, after.config);
         if (!latest || isDeepStrictEqual(stripInternalPaseoMcpServer(after.config), latest)) {
           pendingPromptReload = false;
@@ -558,7 +585,7 @@ export function createChiefSession(deps: Dependencies) {
     const elsewhere =
       (record && path.resolve(record.cwd) !== cwd) ||
       (workspace && path.resolve(workspace.cwd) !== cwd) ||
-      (record && record.provider !== CHIEF_PROVIDER);
+      (record && record.provider !== currentProvider());
     if (!elsewhere) return;
     await ensureRetirementCapacity();
     state = {
@@ -571,7 +598,11 @@ export function createChiefSession(deps: Dependencies) {
     await save();
   }
 
-  async function connect(mcpUrl: string, deferCleanup: boolean): Promise<ChiefDescriptor> {
+  async function connect(
+    mcpUrl: string,
+    deferCleanup: boolean,
+    preflightProvider?: string,
+  ): Promise<ChiefDescriptor> {
     if (disabled) throw new Error("Chief unavailable");
     if (stopped) throw new Error("Chief runtime stopped");
     if (!canonicalEndpoint(mcpUrl)) {
@@ -583,6 +614,9 @@ export function createChiefSession(deps: Dependencies) {
     await ensureIdentity(mcpUrl);
     if (!state) throw new Error("Chief session is not initialized");
     if (state.state === "removed") throw new Error("Chief history was removed");
+    // Check availability before migration retires a conversation on another provider.
+    const provider = currentProvider();
+    if (provider !== preflightProvider) await requireProvider(provider);
     // Bind the broker only after migration chose the final host-owned identity.
     await migrateToWorkingFolder();
     const identity = state;
@@ -594,11 +628,10 @@ export function createChiefSession(deps: Dependencies) {
       throw new Error("Chief history was removed");
     }
     await ensureWorkspace();
-    await requireProvider(CHIEF_PROVIDER);
     let connectModels: AgentModelDefinition[] | null = null;
     if (deps.listModels) {
       try {
-        connectModels = await deps.listModels(CHIEF_PROVIDER, cwd);
+        connectModels = await deps.listModels(currentProvider(), cwd);
       } catch {
         connectModels = null;
       }
@@ -658,10 +691,10 @@ export function createChiefSession(deps: Dependencies) {
     };
   }
 
-  function connectOnce(url: string, deferCleanup = false) {
+  function connectOnce(url: string, deferCleanup = false, preflightProvider?: string) {
     if (connecting) return connecting;
     connected = false;
-    connecting = connect(url, deferCleanup)
+    connecting = connect(url, deferCleanup, preflightProvider)
       .then((descriptor) => {
         if (stopped) throw new Error("Chief runtime stopped");
         connected = true;
@@ -743,10 +776,18 @@ export function createChiefSession(deps: Dependencies) {
     },
     /**
      * Starts a fresh conversation ("/clear", "/new"): a new agent identity under the same
-     * workspace and capability. The old agent is retired first, so a failure at any point
-     * leaves Chief reconnectable and the old agent permanently out of reach, then deleted.
+     * workspace and capability. An unavailable provider leaves the current conversation intact.
+     * After preflight, the old identity is retired before the replacement is created.
      */
-    restart({ deferCleanup = false } = {}) {
+    restart({
+      deferCleanup = false,
+      provider,
+      prompt,
+    }: {
+      deferCleanup?: boolean;
+      provider?: string | null;
+      prompt?: ChiefPromptConfig | null;
+    } = {}) {
       if (restarting) return restarting;
       restarting = (async () => {
         const url = currentUrl;
@@ -754,7 +795,13 @@ export function createChiefSession(deps: Dependencies) {
           throw new Error("Chief is not connected");
         if (connecting) await connecting.catch(() => undefined);
         if (finishingRestart) await finishingRestart.catch(() => undefined);
+        const nextProviderConfig = provider === undefined ? providerConfig : provider;
+        const nextProvider = nextProviderConfig ?? CHIEF_DEFAULT_PROVIDER;
+        await requireProvider(nextProvider);
         await ensureRetirementCapacity();
+        if (stopped) throw new Error("Chief runtime stopped");
+        providerConfig = nextProviderConfig;
+        if (prompt !== undefined) promptConfig = prompt;
         connected = false;
         pendingPromptReload = false;
         state = {
@@ -764,7 +811,7 @@ export function createChiefSession(deps: Dependencies) {
           retired: [...state.retired, state.agentId],
         };
         await save();
-        return connectOnce(url, deferCleanup);
+        return connectOnce(url, deferCleanup, nextProvider);
       })().finally(() => {
         restarting = null;
       });
@@ -776,6 +823,11 @@ export function createChiefSession(deps: Dependencies) {
         finishingRestart = null;
       });
       await finishingRestart;
+    },
+    setProviderConfig(nextProvider: string | null) {
+      if (nextProvider === providerConfig) return;
+      providerConfig = nextProvider;
+      pendingPromptReload = false;
     },
     setPromptConfig(nextPrompt: ChiefPromptConfig | null) {
       promptConfig = nextPrompt;

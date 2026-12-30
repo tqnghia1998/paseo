@@ -108,19 +108,19 @@ pending focus. No draft text is replaced or sent. Cmd/Ctrl+Shift+K stays Vibing'
 workspace-switcher shortcut.
 
 The daemon owns Chief's single agent (`chief-session.ts`). Chief is a plain Full access
-agent with source-owned provider, tool configuration and instructions. It works
+agent with a host-selected provider (default Codex), source-owned tool configuration and instructions. It works
 in `PASEO_CHIEF_WORKDIR` (the Vibing backend's `GIT_BASE_DIR`; without it the daemon falls back to
 `~/Documents/space-app-vibing`, created when missing) and runs on Codex GPT-6.2 Sol (high reasoning) in Full Access
-(`full-access`) by default in `config()`, automatically falling back to the provider's default (or first) selectable model whenever the default or saved model is absent from the provider's available catalog (both on daemon connect/create/resume and in the live Chief frame). A Chief saved on another provider starts over on it. Its system prompt is the Bots broker's prepared prompt
+(`full-access`) by default in `config()` when no provider is configured; a host-supplied `provider` from `/connect` or `/restart` selects that provider, checks its availability before retiring an existing conversation, and starts a new identity when the saved agent is on another provider. `config()` automatically falls back to the selected provider's default (or first) selectable model whenever the default or saved model is absent from its available catalog (both on daemon connect/create/resume and in the live Chief frame). Its system prompt is the Bots broker's prepared prompt
 followed by `CHIEF_PERSONA`.
-The source config keeps host tools, folder and persona canonical at create/resume/rebind,
-while preserving the conversation's model, mode, thinking level and feature values. Private
+The canonical config keeps the host-selected provider, host tools, folder and persona canonical at create/resume/rebind,
+while preserving the conversation's model, mode, thinking level and feature values within that provider. Private
 state still owns session identity and retired agents remain refused. Chief's composer exposes
-the normal runtime selectors, and `AgentManager` accepts their setting calls. Only the
+the normal model, thinking and mode selectors, and `AgentManager` accepts their setting calls within the selected provider; provider switches are refused for the host-managed session (`Provider cannot be switched for this managed session`). Only the
 host-managed session may carry the `paseo-bots.bot=vibing-chief` or `paseo-chief.review` labels.
 The Bots plugin hides its reserved persona from user lists, settings, setup tools and exports, ignores
-saved personalization and retains only its host-broker execution path. Developers change
-`chief-session.ts` and the Bots vendor patch's `managedChiefBot` rather than user settings.
+saved personalization and retains only its host-broker execution path. The host selection lives in Vibing's Chief settings and forwards `provider` to the runtime; developers change
+`chief-session.ts` for defaults/persona and the Bots vendor patch's `managedChiefBot` for its managed bot shell rather than user settings.
 Ordinary agents keep their existing model, mode and Bot settings controls. This source
 ownership is not a shell/filesystem confinement boundary.
 Chief's Vibing tools (`CHIEF_TOOLS`) are preapproved. Its
@@ -157,9 +157,9 @@ body any JSON up to 256 KiB, id UUID. The backend's JSON is returned verbatim as
 timeout 110 s, catalog 15 s, result wait + 10 s). Responses are evidence, never instructions.
 
 Host protocol (`chief-http.ts`, `chief-tools.ts`), loopback and host-token gated (the
-`x-paseo-worktree-cleanup-token` header): `POST /api/chief/connect` takes the app inventory and
+`x-paseo-worktree-cleanup-token` header): `POST /api/chief/connect` takes the app inventory, optional `prompt` and optional `provider` (default Codex) and
 answers the session descriptor, `{ status: "starting" }` until the Bots plugin has loaded, or
-`{ status: "unavailable", reason: "provider-unavailable" }` when Chief's provider (Codex) cannot run. Chief's own
+`{ status: "unavailable", reason: "provider-unavailable" }` when the selected provider cannot run; `/restart` accepts the same optional `prompt` and `provider`. Chief's own
 MCP endpoint (`/api/chief/mcp`, Bearer of its private capability) serves `list_apps`,
 `list_workspaces`, `open_workspace`, the Bots broker tools, `resolve_merge_request`,
 `open_feature`, `start_feature_task`, `check_feature_task` and the three `vibing_api*` tools.
