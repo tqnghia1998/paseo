@@ -1,9 +1,13 @@
+import {
+  MAX_AGENT_QUERY_LIMIT,
+  type AgentQueryPosition,
+} from "../../server/agent/agent-storage-table.js";
 import type { AgentManager } from "../../server/agent/agent-manager.js";
 import type { AgentStorage } from "../../server/agent/agent-storage.js";
 import type { PersistedWorkspaceRecord } from "../../server/workspace-registry.js";
 
 interface WorkspaceActivityInput {
-  agentStorage: Pick<AgentStorage, "listAll">;
+  agentStorage: Pick<AgentStorage, "listActive" | "queryRows">;
   agentManager: Pick<AgentManager, "listAgents">;
 }
 export async function getRecentWorkspaceAgentActivity(
@@ -22,8 +26,22 @@ export async function getRecentWorkspaceAgentActivity(
       activity.set(workspaceId, new Date(time));
     }
   };
-  for (const record of await agentStorage.listAll()) {
+  for (const record of await agentStorage.listActive()) {
     consider(record.workspaceId, record.lastActivityAt ?? record.updatedAt);
+  }
+  let after: AgentQueryPosition | undefined;
+  for (;;) {
+    const batch = await agentStorage.queryRows({
+      filter: { archived: "include" },
+      order: { kind: "sort", specs: [{ key: "updated_at", direction: "desc" }] },
+      after,
+      limit: MAX_AGENT_QUERY_LIMIT,
+    });
+    for (const row of batch.rows) {
+      consider(row.workspaceId, row.lastActivityAt ?? row.updatedAt);
+    }
+    if (!batch.endPosition) break;
+    after = batch.endPosition;
   }
   for (const agent of agentManager.listAgents()) {
     consider(agent.workspaceId, agent.updatedAt);

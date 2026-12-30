@@ -9,14 +9,14 @@ is the per-plugin reference and the upgrade procedure.
 | Plugin                                            | Source and pin                                                                                         | Version       | Ships as                   | Modified                                   |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------- | -------------------------- | ------------------------------------------ |
 | Antigravity (`antigravity-provider`)              | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, tool-free restricted sessions         |
-| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `4059280`                                    | 0.15.0        | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
+| Bots (`paseo-bots`)                               | [oliexe/paseo-bots](https://github.com/oliexe/paseo-bots) `cb48d0c`                                    | 0.15.1        | Built in, isolated process | Heavily: `scripts/paseo-bots-vibing.patch` |
 | Claude usage (`claude-usage-source`)              | Upstream Paseo                                                                                         | follows Paseo | Checkout only              | No                                         |
 | Codex usage (`codex-usage-source`)                | Upstream Paseo                                                                                         | follows Paseo | Built in                   | Yes, in place (`052e4718d`)                |
 | AIS Switch usage (`ais-switch-usage-source`)      | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
 | Space App Vibing theme (`space-app-vibing-theme`) | Fork-owned                                                                                             | —             | Built in                   | Fork-owned                                 |
-| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `b6a7fb46`                     | 1.11.0        | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
+| Better Paseo (`better-paseo`)                     | [RoundRedDot/better-paseo](https://github.com/RoundRedDot/better-paseo) `649cc9a6`                     | 1.11.0        | Community install          | Yes: `scripts/better-paseo-vibing.patch`   |
 | Generative UI (`genui`)                           | [anh-chu/paseo-plugin-genui](https://github.com/anh-chu/paseo-plugin-genui) `65bf5f6`                  | 0.4.1         | Community install          | Yes: `scripts/genui-vibing.patch`          |
-| Shell Yeah (`shell-yeah`)                         | [stevecastaneda/paseo-plugins](https://github.com/stevecastaneda/paseo-plugins) `shell-yeah` `10af432` | 1.5.1         | Community install          | Cleanup: `scripts/shell-yeah-vibing.patch` |
+| Shell Yeah (`shell-yeah`)                         | [stevecastaneda/paseo-plugins](https://github.com/stevecastaneda/paseo-plugins) `shell-yeah` `b8b2fb4` | 1.5.2         | Community install          | Cleanup: `scripts/shell-yeah-vibing.patch` |
 | Reply follow-ups (`reply-followups`)              | Fork-owned                                                                                             | —             | Built in, in-process       | Fork-owned                                 |
 
 - **Built in:** listed in `builtinPlugins` (`packages/server/src/server/plugins/builtin/index.ts`);
@@ -255,6 +255,17 @@ layout behavior. Regressions:
    checks every built-in plugin loads.
 7. Update the table above. Existing homes pick up the new bundle on their next start, unless
    their copy was edited (see Updates above).
+
+## Upstream and plugin refresh 2026-12-30
+
+The fork is based on upstream `aa5a47cbf` (Paseo 0.23.2), migrating fork agent storage scans
+(`chief-session`, `workspace-open`, `worktree-runtime`) onto bounded `queryRows` pagination.
+Bots 0.15.1 (`cb48d0c`) refreshes its shipped dependency shrinkwrap for audit advisories.
+Better Paseo `649cc9a6` (1.11.0) adds Traditional Chinese (`zh-TW`), adapts to Paseo 0.23
+(removing pre-0.20 compatibility shims), keeps Antigravity `ask_question` and quota replies
+visible, and enriches Feishu mentions while retaining Vibing's embedded file routing and
+omitting Tasks and PDF panels. Shell Yeah 1.5.2 (`b8b2fb4`) saves unwatched command results on
+Paseo 0.23 while keeping Vibing's server shutdown cleanup. GenUI remains unchanged at `65bf5f6`.
 
 ## Upstream and plugin refresh 2026-12-29
 

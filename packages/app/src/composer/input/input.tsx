@@ -1062,6 +1062,10 @@ interface QueueMessageContext {
   exitFullscreen: () => void;
 }
 
+function hasComposerHardwareKeyboard(hasHardwareKeyboard: boolean): boolean {
+  return hasHardwareKeyboard || isEmbeddedLiveDesignMessaging;
+}
+
 function queueMessageImpl(ctx: QueueMessageContext): void {
   if (!ctx.onQueue) return;
   const trimmed = ctx.value.trim();
@@ -1848,7 +1852,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
     const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
       supportsConfigurableComposerSendKeys,
-      hasHardwareKeyboard: hasHardwareKeyboard || isEmbeddedLiveDesignMessaging,
+      hasHardwareKeyboard: hasComposerHardwareKeyboard(hasHardwareKeyboard),
       isElectron: getIsElectron(),
     });
     const composerSubmitBehavior = resolveComposerSubmitBehavior(

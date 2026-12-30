@@ -1,7 +1,7 @@
 # shell-yeah
 
-Bundled from [stevecastaneda/paseo-plugins/shell-yeah](https://github.com/stevecastaneda/paseo-plugins/tree/10af43274d54ed710113b48ac1041260ca665ae0/shell-yeah) at
-`10af43274d54ed710113b48ac1041260ca665ae0` (version 1.5.1, MIT).
+Bundled from [stevecastaneda/paseo-plugins/shell-yeah](https://github.com/stevecastaneda/paseo-plugins/tree/b8b2fb40fc928e03e8554effd120e9cab4d1eb06/shell-yeah) at
+`b8b2fb40fc928e03e8554effd120e9cab4d1eb06` (version 1.5.2, MIT).
 
 Regenerate with `node scripts/vendor-community-plugins.mjs shell-yeah` in the Paseo fork.
 Generated code uses the host SDK, React, React Native, React Query and Zod.

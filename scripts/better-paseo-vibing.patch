@@ -1,5 +1,5 @@
 diff --git a/client/components/markdown/render/local-link.tsx b/client/components/markdown/render/local-link.tsx
-index a3f2a6ce..729a6b7d 100644
+index 1c5138b7..7b41f8ee 100644
 --- a/client/components/markdown/render/local-link.tsx
 +++ b/client/components/markdown/render/local-link.tsx
 @@ -3,7 +3,7 @@ import { Platform, type TextStyle } from "react-native";
@@ -11,7 +11,7 @@ index a3f2a6ce..729a6b7d 100644
  import { ProseSpan } from "../../../ui/prose-text";
  import { resolveLocalLink } from "./local-path";
  import { PathContext } from "../../../ui/path-text";
-@@ -68,6 +68,7 @@ export function LocalLink({
+@@ -65,6 +65,7 @@ export function LocalLink({
        onPress={() => {
          const copyLabel = () => void copy(label, { feedback: "toast" });
          const openInBrowser = () => {
@@ -55,7 +55,7 @@ index f02e9880..1477db65 100644
   * The filesystem path a link points at, or null for a web or mail address.
   *
 diff --git a/client/components/use-link-card.ts b/client/components/use-link-card.ts
-index f96d0792..8586ddc5 100644
+index 823c7297..8a026b15 100644
 --- a/client/components/use-link-card.ts
 +++ b/client/components/use-link-card.ts
 @@ -6,6 +6,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
@@ -66,7 +66,7 @@ index f96d0792..8586ddc5 100644
  import { linkTitleRpc } from "../../shared/link-title-rpc";
  import { useEnhancerPreferences } from "../preferences";
  import { resolveLanguage } from "../i18n/settings-strings";
-@@ -46,6 +47,8 @@ export function useLinkServices(tokens: ExtendedThemeTokens): LinkServices {
+@@ -47,6 +48,8 @@ export function useLinkServices(tokens: ExtendedThemeTokens): LinkServices {
    const { reveal, local } = useRevealPath(toast);
    const client = usePaseo();
    const openBrowserBeside = useContext(ChatBrowserContext);
@@ -75,7 +75,7 @@ index f96d0792..8586ddc5 100644
    // A daemon client can serve multiple tabs. Keep each card bound to its source.
    const pane = paneIdFor(openBrowserBeside ?? client ?? NO_PANE);
    const zh = resolveLanguage(language) === "zh";
-@@ -54,7 +57,7 @@ export function useLinkServices(tokens: ExtendedThemeTokens): LinkServices {
+@@ -55,7 +58,7 @@ export function useLinkServices(tokens: ExtendedThemeTokens): LinkServices {
      opener: local ? {
        icon: FILE_OPEN_ICONS[fileOpenApp],
        tip: fileOpenTip(fileOpenApp, zh),
@@ -84,7 +84,7 @@ index f96d0792..8586ddc5 100644
      } : undefined,
      async openFolder(path, directory) {
        try {
-@@ -72,7 +75,7 @@ export function useLinkServices(tokens: ExtendedThemeTokens): LinkServices {
+@@ -73,7 +76,7 @@ export function useLinkServices(tokens: ExtendedThemeTokens): LinkServices {
      lookup: linkTitles
        ? (url) => ask({ url }).then((result) => ({ title: result?.title ?? null, retry: result?.retry ?? false, maxAgeMs: result?.maxAgeMs }))
        : null,
@@ -94,7 +94,7 @@ index f96d0792..8586ddc5 100644
    // own: a settings change never releases the pane, so an open card stays.
    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per pane; the effect below keeps it current
 diff --git a/client/details/file-preview.tsx b/client/details/file-preview.tsx
-index c7d20b5d..35d88d25 100644
+index 85a51087..0904622c 100644
 --- a/client/details/file-preview.tsx
 +++ b/client/details/file-preview.tsx
 @@ -9,7 +9,7 @@ import { isImagePath, type ImageFile } from "../image-file";
@@ -106,15 +106,15 @@ index c7d20b5d..35d88d25 100644
  import { BlockPlacementContext, DetailsShellContext, type BlockEntry, type Detent, type DetailsShellValue, type DetailsZoom } from "./contracts";
  import { SIDEBAR_SURFACE_SELECTOR, type StageRect } from "./layout-model";
  import { FloatingPanel } from "./shell/floating-panel";
-@@ -567,6 +567,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+@@ -555,6 +555,7 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    // Only pass an explicit workspace directory (never fall back to a bare cwd root,
    // which could be a multi-repo parent folder like ~/workspace).
    const searchWorkspaceDirectory = paths.workspace?.directory;
 +  const embeddedRoot = searchWorkspaceDirectory ?? cwd;
-   const canDocumentPdf = hostDocumentFrame() !== null && Platform.OS === "web";
-   // Only route workspace PDFs into `paseo/file` when the host supports DocumentFrame + useFileUrl
-   // (or our PDF file panel actually registered) and we're not on Android (where native DocumentFrame rejects PDFs).
-@@ -579,12 +580,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
+   const canDocumentPdf = Platform.OS === "web";
+   const canLayoutPdf = Boolean(workspace && !touchOnly && Platform.OS !== "android");
+   const allowWorkspacePanel = Boolean(workspace?.directory && !touchOnly);
+@@ -564,12 +565,14 @@ export function useFilePreview(context: FilePreviewContext, knownPath?: string):
    return (target, onMissing, onUnreadable, options) => {
      if (sidebar && /\.xcresult[\\/]?$/i.test(target)) {
        const path = resolveLocalLink(target.replace(/[\\/]$/, ""), cwd);
@@ -130,7 +130,7 @@ index c7d20b5d..35d88d25 100644
      const anchor = options?.anchor;
      const location = { anchor, lineStart: lines?.lineStart };
 diff --git a/client/details/markdown-file-panel.tsx b/client/details/markdown-file-panel.tsx
-index e75d94cd..14600a7a 100644
+index db1edbec..6281742c 100644
 --- a/client/details/markdown-file-panel.tsx
 +++ b/client/details/markdown-file-panel.tsx
 @@ -1,5 +1,7 @@
@@ -141,8 +141,8 @@ index e75d94cd..14600a7a 100644
  import { MarkdownView } from "../components/markdown/markdown-view";
  import { fileLocation } from "../components/markdown/render/local-path";
  import { selectionColorProps } from "../components/text-selection";
-@@ -27,8 +29,10 @@ function MarkdownContent({ lineStart, path, workspaceId, tokens, zh, text }: Doc
-   const layout = useFileLayout(workspaceId);
+@@ -28,8 +30,10 @@ function MarkdownContent({ lineStart, path, workspaceId, tokens, zh, text }: Doc
+   const layout = useWorkspaceLayout(workspaceId);
    const read = useRpc(textFileRpc);
    const toast = useToast();
 +  const directory = useWorkspace(workspaceId, (workspace) => workspace.directory);
@@ -151,22 +151,22 @@ index e75d94cd..14600a7a 100644
 +    workspace: directory ? { id: workspaceId, directory } : undefined,
      roots: [],
      mode: "relative",
-     openSection: layout ? (target, anchor) => {
-@@ -40,10 +44,11 @@ function MarkdownContent({ lineStart, path, workspaceId, tokens, zh, text }: Doc
+     openSection: (target, anchor) => {
+@@ -41,10 +45,11 @@ function MarkdownContent({ lineStart, path, workspaceId, tokens, zh, text }: Doc
        }).catch((error: unknown) => toast.error(String(error)));
-     } : undefined,
-     reveal: layout ? (target) => {
+     },
+     reveal: (target) => {
 +      if (directory && tryOpenInEmbeddedHost(directory, target)) return;
        const { path, lines } = fileLocation(target);
        layout.open({ panelId: "paseo/file", params: { path, ...lines } });
-     } : undefined,
+     },
 -  }), [path, layout, read, toast, zh]);
 +  }), [path, layout, read, toast, zh, workspaceId, directory]);
    const { foreground, foregroundMuted, border } = tokens.hostTheme.colors;
    return <View style={{ flex: 1, minHeight: 0 }}>
      <View style={{ flexDirection: "row", justifyContent: "flex-end", borderBottomWidth: 1, borderColor: border }}>
 diff --git a/client/details/shell/details-shell.tsx b/client/details/shell/details-shell.tsx
-index a1b66b57..33481da1 100644
+index 7194c8f2..bc68bc7f 100644
 --- a/client/details/shell/details-shell.tsx
 +++ b/client/details/shell/details-shell.tsx
 @@ -134,12 +134,12 @@ function OpenShell({ agentId, tokens, entry, openId, detent, fullscreen, storeFo
@@ -292,10 +292,10 @@ index 4058005d..08d8924d 100644
        if (result.errorKind === "missing" && onMissing) return onMissing();
        if (result.error && !copyOpenerFallback(result, cwd, path, toast)) toast.error(fileOpenError(result));
 diff --git a/client/live-renderers.tsx b/client/live-renderers.tsx
-index 3a0f74d2..2cec2dbc 100644
+index 3c2039e2..43b4e02e 100644
 --- a/client/live-renderers.tsx
 +++ b/client/live-renderers.tsx
-@@ -247,16 +247,16 @@ function LiveToolCallRendererBody(props: PluginTimelineItemProps<LiveToolCallPay
+@@ -259,16 +259,16 @@ function LiveToolCallRendererBody(props: PluginTimelineItemProps<LiveToolCallPay
  
    // The daemon side owns the shell, so revealing a file is one RPC. Paths
    // arrive absolute (PathText resolves them); errors are shown in a toast.
@@ -315,7 +315,7 @@ index 3a0f74d2..2cec2dbc 100644
  
    // The dock has no access to the job manager, so the timeline is its only
    // source: every job snapshot that passes through a card is republished, and
-@@ -710,14 +710,8 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
+@@ -738,14 +738,8 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
    const preferences = useEnhancerPreferences();
    const tokens = useThemeTokens(theme, preferences, layout.platform);
    useSelectionActions(tokens, preferences.selectionActions);
@@ -330,7 +330,7 @@ index 3a0f74d2..2cec2dbc 100644
    const probe = probeCard("assistant", textItemKey("assistant", item.data.text), false);
    const hostSlotKey = useRef(`assistant:${agentId}:${timestamp.getTime()}:${item.data.blockIndex ?? "block"}`).current;
    const wholeShown = useWholeReplyTranslationVisible(replyTranslationKey(agentId, timestamp.getTime()));
-@@ -735,6 +729,7 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
+@@ -763,6 +757,7 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
      return next;
    }, [splitImagePaths, shown, directives]);
    const replyPaths = useReplyPaths(imagePaths, timestamp.getTime());
@@ -338,7 +338,7 @@ index 3a0f74d2..2cec2dbc 100644
    if (wholeShown) return null;
    return <View {...surfaceProps(itemRootFont(preferences.uiFont), pluginRoot)} {...probe.viewProps}
      style={assistantBlockStyles.continuation}>
-@@ -752,6 +747,16 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
+@@ -780,6 +775,16 @@ function AssistantBlockRenderer({ item, theme, layout, agentId, timestamp, inlin
    </View>;
  }
  
@@ -355,7 +355,7 @@ index 3a0f74d2..2cec2dbc 100644
  function useReplyPaths(imageBatch: readonly string[], imageReplyAt: number) {
    const paths = useContext(PathContext);
    return useMemo(() => imageBatch.length ? { ...paths, imageBatch, imageReplyAt } : paths, [paths, imageBatch, imageReplyAt]);
-@@ -829,17 +834,7 @@ function LiveAssistantMessageRenderer({
+@@ -857,17 +862,7 @@ function LiveAssistantMessageRenderer({
      return next;
    }, [splitImagePaths, imageSource, directives]);
    const replyPaths = useReplyPaths(imagePaths, timestamp.getTime());
@@ -970,7 +970,7 @@ index 68ae6879..e9f3f692 100644
    if (leavesToolToOtherPlugins(input.item, preferences.passThroughTools)) return undefined;
    if (!showToolAtLevel(input.item, preferences.timelineLevel, standardFoldActive(preferences))) return { items: [] };
 diff --git a/index.client.tsx b/index.client.tsx
-index 1389306a..54f871e4 100644
+index f23b35b1..e9aecdf2 100644
 --- a/index.client.tsx
 +++ b/index.client.tsx
 @@ -1,23 +1,18 @@
@@ -1009,17 +1009,19 @@ index 1389306a..54f871e4 100644
  import { registerMarkdownFilePanel } from "./client/details/markdown-file-panel";
  import {
    LiveToolCallRenderer,
-@@ -51,9 +44,7 @@ function toJsonValue(value: unknown): JsonValue {
+@@ -51,10 +44,8 @@ function toJsonValue(value: unknown): JsonValue {
    return value as JsonValue;
  }
  
 -export default function contribute(hostContext: PluginClientContext) {
 -  const { client, stop: stopLog } = startPerformanceLog(hostContext);
 -  loadMark("contribute.start");
+-  setHostI18n(client.i18n);
 +export default function contribute(client: PluginClientContext) {
-   setHostI18n(client.i18n ?? null);
++  setHostI18n(client.i18n ?? null);
    setLocaleRpcClient((contract, input) => client.rpc(contract as never, input as never));
    // The daemon's preferences, asked for before anything else: iOS and Android
+   // have no local copy, and a row's settings hook would ask only once rows
 @@ -94,13 +85,10 @@ export default function contribute(hostContext: PluginClientContext) {
    };
    // Brand marks are read from the daemon by id, batched per tick, as rows draw them.
@@ -1068,11 +1070,11 @@ index 1389306a..54f871e4 100644
 -    stopLoadTrace();
      stopPreferenceRead();
      stopPreferenceWatch();
--    removePdfFilePanel?.();
-     removeHtmlFilePanel?.();
-     removeMarkdownFilePanel?.();
-     removeTextFilePanel?.();
-     removeImageFilePanel?.();
+-    removePdfFilePanel();
+     removeHtmlFilePanel();
+     removeMarkdownFilePanel();
+     removeTextFilePanel();
+     removeImageFilePanel();
 -    removeTasks();
      removeSettings();
 -    removePerfCommand();
@@ -1546,11 +1548,11 @@ index 08e0f185..49f6662c 100644
        session = undefined;
        throw error;
 diff --git a/server/update-check.ts b/server/update-check.ts
-index c0f2f0ac..81068688 100644
+index e775b150..4e164e5b 100644
 --- a/server/update-check.ts
 +++ b/server/update-check.ts
-@@ -105,10 +105,6 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
-     const client = await deps.connect("cid_better_paseo_update_check");
+@@ -115,10 +115,6 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
+     const client = await connect("cid_better_paseo_update_check");
      if (!client) throw new Error("Could not connect to the host.");
      try {
 -      stage = "registry";
@@ -1560,7 +1562,7 @@ index c0f2f0ac..81068688 100644
        stage = "installation";
        const daemon = client as typeof client & { listPlugins(): Promise<Array<{ id: string; installation?: unknown }>> };
        const plugin = (await daemon.listPlugins()).find((entry) => entry.id === "better-paseo");
-@@ -125,6 +121,10 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
+@@ -135,6 +131,10 @@ export function createUpdateCheck(deps = { fetchVersion: fetch, connect: connect
          state = { state: "unsupported" };
          return;
        }
@@ -1623,10 +1625,10 @@ index 9bb771e3..dd38e2c7 100644
 +  vi.unstubAllGlobals();
 +});
 diff --git a/test/unit/file-preview.test.ts b/test/unit/file-preview.test.ts
-index 4d57e89d..c20200a6 100644
+index 1b301235..4ebdf756 100644
 --- a/test/unit/file-preview.test.ts
 +++ b/test/unit/file-preview.test.ts
-@@ -958,6 +958,32 @@ describe("file links in the timeline", () => {
+@@ -940,6 +940,32 @@ describe("file links in the timeline", () => {
      });
    };
  
@@ -1658,8 +1660,8 @@ index 4d57e89d..c20200a6 100644
 +
    it.each(["macos/Resources/AppIcon.icns", "macos/Resources/Model.usdz", "renders/demo.mp4", "renders/demo.webm"])("opens an inline workspace path beside the chat (%s)", async (relative) => {
      const path = "/repo/" + relative;
-     renderChat(relative, true, true, "See `" + relative + "`");
-@@ -1551,8 +1577,8 @@ describe("file links in the timeline", () => {
+     renderChat(relative, true, "See `" + relative + "`");
+@@ -1505,8 +1531,8 @@ describe("file links in the timeline", () => {
      state.hover = true;
      act(() => { panel = TestRenderer.create(React.createElement(React.Fragment, null, entry.render())); });
      await act(async () => {});
@@ -2047,7 +2049,7 @@ index 20582550..17fc73e0 100644
 +  act(() => renderer.unmount());
  });
 diff --git a/test/unit/markdown-file-panel.test.ts b/test/unit/markdown-file-panel.test.ts
-index cdcb0ce8..44f52f1a 100644
+index ff4dba81..cd953a6e 100644
 --- a/test/unit/markdown-file-panel.test.ts
 +++ b/test/unit/markdown-file-panel.test.ts
 @@ -15,7 +15,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
@@ -2059,7 +2061,7 @@ index cdcb0ce8..44f52f1a 100644
    useRpc: (rpc: { name: string }) => rpc.name === "file.text" ? readSection : async () => ({}),
    usePaseo: () => ({}),
    useSettings: () => ({ status: "loading" }),
-@@ -64,6 +64,18 @@ it.each(["web", "ios", "android"])("renders workspace documents on %s", async (o
+@@ -63,6 +63,18 @@ it.each(["web", "ios", "android"])("renders workspace documents on %s", async (o
      const link = renderer.root.findByProps({ accessibilityLabel: "/repo/docs/next.md" });
      act(() => link.props.onPress());
      expect(open).toHaveBeenCalledWith({ panelId: "paseo/file", params: { path: "/repo/docs/next.md" } });
@@ -2127,7 +2129,7 @@ index 08828fb2..a8b84da1 100644
      // The same component: an open page keeps its state.
      expect(plugin.active[0]!.Component).toBe(component);
 diff --git a/test/unit/startup-preferences.test.ts b/test/unit/startup-preferences.test.ts
-index ab9e833c..f9481f06 100644
+index 1baf66f1..bc33af30 100644
 --- a/test/unit/startup-preferences.test.ts
 +++ b/test/unit/startup-preferences.test.ts
 @@ -7,12 +7,14 @@ import "./helpers/quiet-renderer";
@@ -2154,7 +2156,7 @@ index ab9e833c..f9481f06 100644
  
  type Transform = (input: { item: unknown; phase: string }) => { items: unknown[] } | undefined;
  type Registration = { id: string; transform: Transform; removed: boolean };
-@@ -103,6 +104,24 @@ describe("preferences read while the plugin loads", () => {
+@@ -104,6 +105,24 @@ describe("preferences read while the plugin loads", () => {
      host.settings = { status: "loading" };
    });
  

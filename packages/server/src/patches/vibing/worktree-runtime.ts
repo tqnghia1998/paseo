@@ -3,14 +3,47 @@ import path from "node:path";
 import { isRealpathInsideRoot } from "../../utils/path.js";
 import type express from "express";
 import type { Logger } from "pino";
+import {
+  MAX_AGENT_QUERY_LIMIT,
+  type AgentQueryPosition,
+} from "../../server/agent/agent-storage-table.js";
 import type { AgentManager } from "../../server/agent/agent-manager.js";
 import type { AgentStorage } from "../../server/agent/agent-storage.js";
 import type { WorkspaceRegistry } from "../../server/workspace-registry.js";
 import { getWorktreeActivity } from "./worktree-activity.js";
 
+type StoredAgentScan = Pick<AgentStorage, "listActive" | "queryRows" | "listWithoutWorkspaceId">;
+
+async function listStoredAgentCwds(
+  agentStorage: StoredAgentScan,
+): Promise<Array<{ id: string; cwd: string }>> {
+  const byId = new Map<string, string>();
+  for (const record of await agentStorage.listActive()) {
+    byId.set(record.id, record.cwd);
+  }
+  for (const record of await agentStorage.listWithoutWorkspaceId()) {
+    byId.set(record.id, record.cwd);
+  }
+  let after: AgentQueryPosition | undefined;
+  for (;;) {
+    const batch = await agentStorage.queryRows({
+      filter: { archived: "include" },
+      order: { kind: "sort", specs: [{ key: "created_at", direction: "asc" }] },
+      after,
+      limit: MAX_AGENT_QUERY_LIMIT,
+    });
+    for (const row of batch.rows) {
+      byId.set(row.id, row.cwd);
+    }
+    if (!batch.endPosition) break;
+    after = batch.endPosition;
+  }
+  return Array.from(byId, ([id, cwd]) => ({ id, cwd }));
+}
+
 interface WorktreeServices {
   agentManager: Pick<AgentManager, "listAgents" | "closeAgent" | "flush" | "deleteAgentState">;
-  agentStorage: Pick<AgentStorage, "listAll" | "beginDelete" | "remove">;
+  agentStorage: StoredAgentScan & Pick<AgentStorage, "beginDelete" | "remove">;
   workspaceRegistry: Pick<WorkspaceRegistry, "listAll">;
   archiveWorkspace: (workspaceId: string, requestId: string) => Promise<unknown>;
 }
@@ -25,10 +58,10 @@ async function isMissingPath(target: string): Promise<boolean> {
 }
 
 export async function pruneMissingWorktreeAgents(
-  agentStorage: Pick<AgentStorage, "listAll" | "remove">,
+  agentStorage: StoredAgentScan & Pick<AgentStorage, "remove">,
   managedRoot?: string,
 ): Promise<number> {
-  const agents = (await agentStorage.listAll()).filter(
+  const agents = (await listStoredAgentCwds(agentStorage)).filter(
     (agent) => !managedRoot || isRealpathInsideRoot(managedRoot, agent.cwd),
   );
   const missing = await Promise.all(agents.map((agent) => isMissingPath(agent.cwd)));
@@ -75,7 +108,7 @@ export function createWorktreeCleanup(services: WorktreeServices) {
         .listAgents()
         .filter((agent) => isInDeletedWorktree(agent.cwd))
         .map((agent) => agent.id),
-      ...(await agentStorage.listAll())
+      ...(await listStoredAgentCwds(agentStorage))
         .filter((agent) => isInDeletedWorktree(agent.cwd))
         .map((agent) => agent.id),
     ]);

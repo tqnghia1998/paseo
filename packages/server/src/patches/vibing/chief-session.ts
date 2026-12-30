@@ -16,6 +16,10 @@ import {
   type AgentModelDefinition,
   type AgentSessionConfig,
 } from "../../server/agent/agent-sdk-types.js";
+import {
+  MAX_AGENT_QUERY_LIMIT,
+  type AgentQueryPosition,
+} from "../../server/agent/agent-storage-table.js";
 import type { AgentStorage } from "../../server/agent/agent-storage.js";
 import type { WorkspaceRegistry } from "../../server/workspace-registry.js";
 import { CHIEF_BOT_ID, CHIEF_BOT_TOOLS } from "./chief-bot.js";
@@ -225,7 +229,7 @@ interface Dependencies {
   > & {
     hasInFlightRun?: AgentManager["hasInFlightRun"];
   };
-  agentStorage: Pick<AgentStorage, "get" | "listAll">;
+  agentStorage: Pick<AgentStorage, "get" | "listActive" | "queryRows">;
   workspaceRegistry: Pick<WorkspaceRegistry, "get">;
   createWorkspace(
     cwd: string,
@@ -718,14 +722,36 @@ export function createChiefSession(deps: Dependencies) {
       } catch (error) {
         // The working folder is shared with ordinary agents. Persisted host markers
         // identify only records to keep stopped; they never grant a new Chief identity.
-        const candidates = (await deps.agentStorage.listAll()).filter(
-          (record) =>
+        const candidateIds = new Set<string>();
+        for (const record of await deps.agentStorage.listActive()) {
+          if (
             record.labels?.["paseo-chief.policy"] === "chief-v1" ||
-            record.labels?.["paseo-bots.bot"] === CHIEF_BOT_ID,
-        );
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT" || candidates.length > 0) {
+            record.labels?.["paseo-bots.bot"] === CHIEF_BOT_ID
+          ) {
+            candidateIds.add(record.id);
+          }
+        }
+        const labelFilters: Array<Record<string, string>> = [
+          { "paseo-chief.policy": "chief-v1" },
+          { "paseo-bots.bot": CHIEF_BOT_ID },
+        ];
+        for (const labels of labelFilters) {
+          let after: AgentQueryPosition | undefined;
+          for (;;) {
+            const batch = await deps.agentStorage.queryRows({
+              filter: { archived: "include", labels },
+              order: { kind: "sort", specs: [{ key: "created_at", direction: "asc" }] },
+              after,
+              limit: MAX_AGENT_QUERY_LIMIT,
+            });
+            for (const row of batch.rows) candidateIds.add(row.id);
+            if (!batch.endPosition) break;
+            after = batch.endPosition;
+          }
+        }
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT" || candidateIds.size > 0) {
           disabled = true;
-          for (const record of candidates) quarantined.add(record.id);
+          for (const id of candidateIds) quarantined.add(id);
         }
       }
     },

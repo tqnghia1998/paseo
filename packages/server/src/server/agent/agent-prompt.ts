@@ -606,6 +606,28 @@ export async function sendPromptToAgent(
   );
 }
 
+async function ensurePreparedAgentLoaded(
+  params: Omit<SendPromptToAgentParams, "source" | "messageId">,
+  archivedAtToRestore: string | null,
+): Promise<void> {
+  try {
+    await ensureAgentLoaded(params.agentId, {
+      agentManager: params.agentManager,
+      agentStorage: params.agentStorage,
+      purpose: "interactive",
+      caller: params.caller,
+      logger: params.logger,
+    });
+  } catch (error) {
+    // A send that could not load the agent leaves it where it was: still archived.
+    // Concurrent sends share this load, so none of them holds a live session.
+    if (archivedAtToRestore && params.rearchiveOnLoadFailure?.() !== false) {
+      await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
+    }
+    throw error;
+  }
+}
+
 /** Dispatch daemon-prepared context without reclassifying it as human input. */
 export async function sendPreparedPromptToAgent(
   params: Omit<SendPromptToAgentParams, "source" | "messageId">,
@@ -624,22 +646,7 @@ export async function sendPreparedPromptToAgent(
     }
   }
 
-  try {
-    await ensureAgentLoaded(params.agentId, {
-      agentManager: params.agentManager,
-      agentStorage: params.agentStorage,
-      purpose: "interactive",
-      caller: params.caller,
-      logger: params.logger,
-    });
-  } catch (error) {
-    // A send that could not load the agent leaves it where it was: still archived.
-    // Concurrent sends share this load, so none of them holds a live session.
-    if (archivedAtToRestore && params.rearchiveOnLoadFailure?.() !== false) {
-      await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
-    }
-    throw error;
-  }
+  await ensurePreparedAgentLoaded(params, archivedAtToRestore);
 
   if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId)) {
     throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);

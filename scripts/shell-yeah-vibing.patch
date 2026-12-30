@@ -1,8 +1,8 @@
 diff --git a/shell-yeah/server/runs.test.ts b/shell-yeah/server/runs.test.ts
-index 23d6fc4..4d2ce8d 100644
+index 943bb0a..bc42fb6 100644
 --- a/shell-yeah/server/runs.test.ts
 +++ b/shell-yeah/server/runs.test.ts
-@@ -295,6 +295,86 @@ posixTest("only so many commands run at once", async () => {
+@@ -294,6 +294,86 @@ posixTest("only so many commands run at once", async () => {
    await h.registry.shutdown();
  });
  
@@ -89,7 +89,7 @@ index 23d6fc4..4d2ce8d 100644
  posixTest("tail: unknown for an unseen run, unchanged after the wait, wakes on a burst and on the end", { timeout: 15_000 }, async () => {
    // Builtin echoes, so the burst's three writes don't wait on starting a program, which a busy CI
    // runner can stretch past the coalescing window. A wider window than the default covers the rest.
-@@ -634,3 +714,52 @@ posixTest("after a rerun, a late proposal for the card's first run never overwri
+@@ -701,3 +781,52 @@ posixTest("after a rerun, a late proposal for the card's first run never overwri
    assert.deepEqual([h.card(id).runId, h.card(id).phase.kind], [second, "ok"]);
    await h.registry.shutdown();
  });
@@ -143,10 +143,10 @@ index 23d6fc4..4d2ce8d 100644
 +  }
 +});
 diff --git a/shell-yeah/server/runs.ts b/shell-yeah/server/runs.ts
-index ad8874c..daf87e3 100644
+index b1ae47d..b0bc266 100644
 --- a/shell-yeah/server/runs.ts
 +++ b/shell-yeah/server/runs.ts
-@@ -95,6 +95,8 @@ export function createRunRegistry(deps: RunsDeps): RunRegistry {
+@@ -96,6 +96,8 @@ export function createRunRegistry(deps: RunsDeps) {
    const latestRunByCard = new Map<string, string>();
    const timers = new Set<NodeJS.Timeout>();
    let closed = false;
@@ -155,7 +155,7 @@ index ad8874c..daf87e3 100644
  
    function after(ms: number, fn: () => void): NodeJS.Timeout {
      const timer = setTimeout(() => {
-@@ -338,61 +340,96 @@ export function createRunRegistry(deps: RunsDeps): RunRegistry {
+@@ -333,63 +335,98 @@ export function createRunRegistry(deps: RunsDeps) {
      };
    }
  
@@ -170,7 +170,7 @@ index ad8874c..daf87e3 100644
 +    return [...past, ...(last ? [last] : [])].slice(-limits.pastRuns);
 +  }
 +
-+  async function startRun(input: StartInput, id: string): Promise<{ runId: string }> {
++  async function startRun(input: StartInput, id: string, publish: Publish): Promise<{ runId: string }> {
 +    if (runs.has(id)) return { runId: id };
 +    const { rerunOf } = input;
 +    const cardId = rerunOf ? cardIdOf(rerunOf) : id;
@@ -197,6 +197,7 @@ index ad8874c..daf87e3 100644
 +    const past = historyForRerun(rerunOf, previous);
 +    const launchedAt = deps.now();
 +    const run: Run = {
++      publish,
 +      id,
 +      agentId: input.agentId,
 +      origin: input.origin,
@@ -231,12 +232,13 @@ index ad8874c..daf87e3 100644
 +      throw error;
 +    }
 +    assertOpen();
++    run.publish = deps.background ?? publish;
 +    if (run.phase.kind === "running") launch(run, spawner);
 +    evict();
 +    return { runId: id };
 +  }
 +
-   return {
+   const forCaller = (publish: Publish): RunRegistry => ({
      async start(input) {
 +      assertOpen();
        const id = input.runId ?? newRunId();
@@ -257,6 +259,7 @@ index ad8874c..daf87e3 100644
 -      const past = rerunOf ? [...(previous?.past ?? rerunOf.past ?? []), ...(last ? [last] : [])].slice(-limits.pastRuns) : [];
 -      const launchedAt = deps.now();
 -      const run: Run = {
+-        publish,
 -        id,
 -        agentId: input.agentId,
 -        origin: input.origin,
@@ -280,7 +283,7 @@ index ad8874c..daf87e3 100644
 -        escalation: [],
 +      const pending = startingRuns.get(id);
 +      if (pending) return pending;
-+      const started = startRun(input, id);
++      const started = startRun(input, id, publish);
 +      startingRuns.set(id, started);
 +      const release = () => {
 +        startingRuns.delete(id);
@@ -295,6 +298,7 @@ index ad8874c..daf87e3 100644
 -        releaseCard();
 -        throw error;
 -      }
+-      run.publish = deps.background ?? publish;
 -      if (run.phase.kind === "running") launch(run, spawner);
 -      evict();
 -      return { runId: id };
@@ -302,4 +306,4 @@ index ad8874c..daf87e3 100644
 +      return started;
      },
  
-     stop(runId, force) {
+     markSent(runId) {

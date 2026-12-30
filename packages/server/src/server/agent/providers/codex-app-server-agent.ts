@@ -1233,16 +1233,43 @@ async function isCodexThreadActive(
   return threads.has(threadId);
 }
 
+interface CodexThreadWindowOptions {
+  limit: number;
+  archived?: boolean;
+  cwd?: string;
+  modelProviders?: string[];
+  lookup?: { threadId: string; pageSize: number; maxPages: number };
+}
+
+function buildCodexThreadListParams(
+  window: CodexThreadWindowOptions,
+  remainingLimit: number,
+  cursor: string | undefined,
+): Record<string, unknown> {
+  const { lookup } = window;
+  const params: Record<string, unknown> = {
+    limit: lookup ? lookup.pageSize : remainingLimit,
+    // Rank the window by last use. Codex pages by creation time by default,
+    // which drops an old conversation that is still being worked in.
+    // Older Codex builds ignore the unknown key and keep that order.
+    sortKey: "updated_at",
+  };
+  if (lookup) {
+    params.archived = false;
+    params.includedThreadIds = [lookup.threadId];
+  } else if (window.archived !== undefined) {
+    params.archived = window.archived;
+  }
+  if (window.cwd) params.cwd = window.cwd;
+  if (window.modelProviders) params.modelProviders = window.modelProviders;
+  if (cursor) params.cursor = cursor;
+  return params;
+}
+
 async function readCodexThreadWindow(
   client: Pick<CodexAppServerClientLike, "request">,
   logger: Logger,
-  window: {
-    limit: number;
-    archived?: boolean;
-    cwd?: string;
-    modelProviders?: string[];
-    lookup?: { threadId: string; pageSize: number; maxPages: number };
-  },
+  window: CodexThreadWindowOptions,
 ): Promise<Map<unknown, Record<string, unknown>>> {
   // A thread updated while the scan is paging moves under `updated_at` order
   // and can come back on a later page, so identify each one and keep it once.
@@ -1255,21 +1282,10 @@ async function readCodexThreadWindow(
   let cursor: string | undefined;
   while (threads.size < window.limit) {
     const response = toObjectRecord(
-      await client.request("thread/list", {
-        limit: lookup ? lookup.pageSize : window.limit - threads.size,
-        ...(lookup
-          ? { archived: false, includedThreadIds: [lookup.threadId] }
-          : window.archived !== undefined
-            ? { archived: window.archived }
-            : {}),
-        // Rank the window by last use. Codex pages by creation time by default,
-        // which drops an old conversation that is still being worked in.
-        // Older Codex builds ignore the unknown key and keep that order.
-        sortKey: "updated_at",
-        ...(window.cwd ? { cwd: window.cwd } : {}),
-        ...(window.modelProviders ? { modelProviders: window.modelProviders } : {}),
-        ...(cursor ? { cursor } : {}),
-      }),
+      await client.request(
+        "thread/list",
+        buildCodexThreadListParams(window, window.limit - threads.size, cursor),
+      ),
     );
     const page = Array.isArray(response?.data) ? response.data.filter(isThread) : [];
     const sizeBeforePage = threads.size;

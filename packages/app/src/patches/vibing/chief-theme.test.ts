@@ -228,7 +228,7 @@ describe("Chief theme", () => {
 
   it("re-applies after each appearance update and never saves a theme choice", () => {
     const provider = readFileSync(resolve(__dirname, "../../appearance/provider.tsx"), "utf8");
-    const applied = provider.indexOf("applyAppearance({");
+    const applied = provider.indexOf("applyAppearance(appearanceInput);");
     const themed = provider.indexOf("applyChiefTheme(hostMode);");
     expect(applied).toBeGreaterThan(-1);
     expect(themed).toBeGreaterThan(applied);

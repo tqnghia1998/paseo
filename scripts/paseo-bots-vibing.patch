@@ -3352,7 +3352,7 @@ index 1e871db..e62f582 100644
        .ref(agent.id)
        .respondToPermission({ requestId: request.id, response: { behavior: "allow" } })
 diff --git a/npm-shrinkwrap.json b/npm-shrinkwrap.json
-index d2b5257..d901d6b 100644
+index eec663f..d4fc44f 100644
 --- a/npm-shrinkwrap.json
 +++ b/npm-shrinkwrap.json
 @@ -16,10 +16,14 @@
@@ -3983,8 +3983,8 @@ index d2b5257..d901d6b 100644
 +      "license": "MIT"
 +    },
      "node_modules/terser": {
-       "version": "5.51.2",
-       "resolved": "https://registry.npmjs.org/terser/-/terser-5.51.2.tgz",
+       "version": "5.51.4",
+       "resolved": "https://registry.npmjs.org/terser/-/terser-5.51.4.tgz",
 @@ -5831,6 +6290,26 @@
          "node": ">=14.0.0"
        }
@@ -4165,7 +4165,7 @@ index d2b5257..d901d6b 100644
        "version": "5.0.8",
        "resolved": "https://registry.npmjs.org/y18n/-/y18n-5.0.8.tgz",
 diff --git a/package.json b/package.json
-index 8028f22..ea33328 100644
+index fd782a8..da0d80c 100644
 --- a/package.json
 +++ b/package.json
 @@ -24,10 +24,14 @@

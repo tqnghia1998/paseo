@@ -81,7 +81,16 @@ async function fixture(options: { listModels?: () => Promise<AgentModelDefinitio
     agentManager: manager,
     agentStorage: {
       get: async (id: string) => records.get(id) ?? null,
-      listAll: async () => [...records.values()],
+      listActive: async () => [...records.values()].filter((record) => !record.archivedAt),
+      queryRows: async (query: { filter?: { labels?: Record<string, string> } }) => {
+        const labels = query.filter?.labels ?? {};
+        const rows = [...records.values()]
+          .filter((record) =>
+            Object.entries(labels).every(([key, value]) => record.labels?.[key] === value),
+          )
+          .map((record) => ({ id: record.id }));
+        return { rows, endPosition: null };
+      },
     },
     workspaceRegistry: {
       get: async (id: string) => workspaces.get(id) ?? null,
