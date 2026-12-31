@@ -590,3 +590,52 @@ test("hands off a one-run model choice and rejects reusing its request id for a 
   ).rejects.toThrow(/requestId does not identify this exact task/);
   expect(startChat).toHaveBeenCalledTimes(1);
 });
+
+test("defaults handoff runtime to Chief's current provider, model, and thinking level when omitted", async () => {
+  const { handoffs, live, startChat } = await fixture();
+  live.set("chief", {
+    labels: {},
+    lifecycle: "running",
+    activeTurnId: "turn",
+    pendingPermissions: new Map(),
+    provider: "antigravity",
+    config: { model: "gemini-neon", thinkingOptionId: "high" },
+    runtimeInfo: { model: "gemini-neon", thinkingOptionId: "high" },
+  } as unknown as LiveAgent);
+
+  const request = {
+    requestId: randomUUID(),
+    appId: "app",
+    workspaceId: "tab",
+    bot: "Reviewer",
+    kind: "implement" as const,
+    instruction: "Review this branch",
+  };
+  await handoffs.startFeatureTask(request);
+  expect(startChat).toHaveBeenCalledWith(
+    expect.objectContaining({
+      runtime: {
+        provider: "antigravity",
+        model: "gemini-neon",
+        thinkingOptionId: "high",
+      },
+    }),
+  );
+
+  // Explicit runtime still overrides Chief's current model when the user asks for one.
+  const explicitRequest = {
+    requestId: randomUUID(),
+    appId: "app",
+    workspaceId: "tab",
+    bot: "Reviewer",
+    kind: "implement" as const,
+    instruction: "Review with Claude",
+    runtime: { provider: "claude", model: "opus" },
+  };
+  await handoffs.startFeatureTask(explicitRequest);
+  expect(startChat).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      runtime: { provider: "claude", model: "opus" },
+    }),
+  );
+});

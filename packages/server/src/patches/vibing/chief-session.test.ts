@@ -1072,3 +1072,78 @@ test("custom Chief prompt appends standing instructions and reloads live when id
   expect(service.hasPendingPromptReload()).toBe(false);
   expect(agent.config.systemPrompt).toContain("Prioritize my morning PR triage.");
 });
+
+test("in-chat provider switches seal canonical tools, apply initial mode fallback, and track sync state", async () => {
+  const { service, records } = await fixture();
+  const first = await service.connect(URL_A);
+  const agent = records.get(first.agentId)!;
+
+  expect(service.allowProviderSwitch(first.agentId)).toBe(true);
+  expect(service.allowProviderSwitch("00000000-0000-4000-8000-000000000000")).toBe(false);
+  expect(service.pendingProviderSwitch()).toBeNull();
+
+  // Normal seal keeps the current provider; allowProviderChange seals the target provider with Chief tools + Full Access mode fallback.
+  const normalSealed = service.seal(first.agentId, {
+    ...agent.config,
+    provider: "claude",
+    model: "sonnet",
+  });
+  expect(normalSealed?.provider).toBe("codex");
+
+  const switchedToClaude = service.seal(
+    first.agentId,
+    {
+      provider: "claude",
+      cwd: "/tmp/ignored",
+      model: "sonnet",
+      thinkingOptionId: "high",
+      mcpServers: {},
+      systemPrompt: "tampered",
+    },
+    { allowProviderChange: true },
+  );
+  expect(switchedToClaude).toMatchObject({
+    provider: "claude",
+    model: "sonnet",
+    thinkingOptionId: "high",
+    modeId: "bypassPermissions",
+    cwd: agent.cwd,
+    mcpServers: agent.config.mcpServers,
+  });
+  expect(switchedToClaude?.systemPrompt).toContain("You are Vibing Chief");
+
+  // Explicit mode choice on the switch is preserved.
+  const switchedWithMode = service.seal(
+    first.agentId,
+    {
+      provider: "antigravity",
+      cwd: agent.cwd,
+      model: "gemini-neon",
+      modeId: "default",
+    },
+    { allowProviderChange: true },
+  );
+  expect(switchedWithMode).toMatchObject({
+    provider: "antigravity",
+    model: "gemini-neon",
+    modeId: "default",
+  });
+
+  // Committing the switch updates Chief's active provider and records a sync generation for the host.
+  service.onProviderSwitched(first.agentId, "antigravity");
+  expect(service.pendingProviderSwitch()).toEqual({
+    agentId: first.agentId,
+    provider: "antigravity",
+    generation: 1,
+  });
+  const resealed = service.seal(first.agentId, {
+    ...agent.config,
+    provider: "codex",
+    model: "gemini-neon",
+  });
+  expect(resealed?.provider).toBe("antigravity");
+
+  // A host-initiated restart clears the pending in-chat provider switch.
+  await service.restart({ provider: "claude" });
+  expect(service.pendingProviderSwitch()).toBeNull();
+});

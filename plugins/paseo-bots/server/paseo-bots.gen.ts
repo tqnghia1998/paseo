@@ -156372,6 +156372,30 @@ function delegatedAgentSettings(labels) {
     throw new Error("This conversation's runtime choice is invalid. Start a new chat before delegating.");
   }
 }
+function resolveDelegatedAgentSettings(agent, labeled) {
+  const provider = agent.provider?.trim();
+  const model = agent.model?.trim() || null;
+  if (provider && model) {
+    const sameSelection = labeled?.provider === provider && labeled?.model === model;
+    return {
+      provider,
+      model,
+      modeId: agent.currentModeId ?? (sameSelection ? labeled.modeId : null),
+      thinkingOptionId: agent.thinkingOptionId ?? (sameSelection ? labeled.thinkingOptionId : null),
+      ...sameSelection && labeled.featureValues ? { featureValues: labeled.featureValues } : {}
+    };
+  }
+  if (labeled) return labeled;
+  if (provider) {
+    return {
+      provider,
+      model: null,
+      modeId: agent.currentModeId ?? null,
+      thinkingOptionId: agent.thinkingOptionId ?? null
+    };
+  }
+  return void 0;
+}
 function botForChat(bot, settings) {
   if (!settings) return bot;
   const { provider, model, modeId, thinkingOptionId } = settings;
@@ -158110,14 +158134,14 @@ var normalize3 = (path) => path.replace(/\/+$/, "");
 async function askedContext({ bot, agentId, host }) {
   const agent = (await host.requirePaseo().agents.ref(agentId).refresh())?.agent;
   if (!agent) throw new Error("Couldn't read the asking conversation before delegating. Try again.");
-  const agentSettings = delegatedAgentSettings(agent.labels);
+  const agentSettings = resolveDelegatedAgentSettings(agent, delegatedAgentSettings(agent.labels));
   const placement = agent.cwd && agent.workspaceId && normalize3(agent.cwd) !== normalize3(bot.cwd ?? botDataPath(bot.id)) ? { path: agent.cwd, projectRoot: null, workspaceId: agent.workspaceId } : void 0;
   const context = agent.labels?.[CHAT_CONTEXT_LABEL];
   return { placement, agentSettings, labels: placement && context ? { [CHAT_CONTEXT_LABEL]: context } : {} };
 }
 var askBot = defineTool({
   name: "ask_bot",
-  description: "Ask another bot on this Paseo for help. It keeps its own instructions and tools. New chats inherit this conversation\u2019s explicit starting model when present. Omit chat_id to start a new chat; pass an earlier ask_bot chat_id to continue that conversation with its existing context. Use list_bots to see who does what.",
+  description: "Ask another bot on this Paseo for help. It keeps its own instructions and tools. New chats inherit this conversation\u2019s current model. Omit chat_id to start a new chat; pass an earlier ask_bot chat_id to continue that conversation with its existing context. Use list_bots to see who does what.",
   input: z8.object({
     bot: z8.string().min(1).max(100).describe("The other bot's name or id."),
     message: z8.string().min(1).max(2e4).describe("What you need, written so the other bot can act on it without this chat."),
@@ -160117,14 +160141,20 @@ ${skill.text}`).join("\n\n")}` : "");
   async resolveRuntime(target, runtime, cwd) {
     const { models, error } = await this.host.requirePaseo().providers.listModels(runtime.provider, { cwd });
     if (error) throw new Error(error);
-    if (!models?.some((model) => model.id === runtime.model && model.isSelectable !== false)) {
+    const matched = models?.find(
+      (model) => model.isSelectable !== false && (model.id === runtime.model || model.aliases?.includes(runtime.model))
+    );
+    if (!matched) {
       throw new Error(`Model "${runtime.model}" is unavailable for provider "${runtime.provider}".`);
     }
     const sameProvider = target.provider === runtime.provider;
+    const requestedThinking = runtime.thinkingOptionId?.trim() || null;
+    const thinkingOptionId = requestedThinking && (!matched.thinkingOptions || matched.thinkingOptions.some((option) => option.id === requestedThinking)) ? requestedThinking : sameProvider && target.model === matched.id ? target.thinkingOptionId : null;
     return {
-      ...runtime,
+      provider: runtime.provider,
+      model: matched.id,
       modeId: sameProvider ? target.modeId : null,
-      thinkingOptionId: sameProvider && target.model === runtime.model ? target.thinkingOptionId : null
+      thinkingOptionId
     };
   }
   /**
@@ -160148,7 +160178,7 @@ ${skill.text}`).join("\n\n")}` : "");
     }
     const agentSettings = input.runtime ? await this.resolveRuntime(target, input.runtime, input.path) : void 0;
     const chatId = await startChat(this.host, this.relay, target, {
-      ...agentSettings ? { agentSettings } : {},
+      ...agentSettings ? { agentSettings, inheritAgentSettings: true } : {},
       agentId: input.agentId,
       prompt: input.prompt,
       title: `${target.name} \xB7 ${input.titleSuffix}`,
@@ -160544,7 +160574,8 @@ var chiefCallRpc = defineRpc3({
 });
 var ChiefHandoffRuntime = z19.object({
   provider: z19.string().trim().min(1).max(100),
-  model: z19.string().trim().min(1).max(200)
+  model: z19.string().trim().min(1).max(200),
+  thinkingOptionId: z19.string().trim().min(1).max(100).nullable().optional()
 }).strict();
 var chiefHandoffRpc = defineRpc3({
   name: "bots.chief.handoff",

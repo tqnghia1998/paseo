@@ -120,9 +120,8 @@ to one worktree per frame and to the host's native chat.
   (`ChatPane.tsx`), the bot settings panel header (`panel/BotPanel.tsx`) and the team map header
   (`teams/TeamMap.tsx`) are 40px instead of 36px, matching Vibing's vertical feature panel
   header; the compact (phone) headers stay 56px.
-- **Per-conversation runtime choice.** A chat's provider, model, mode and thinking choice is
-  frozen for that conversation and passed to the chats it delegates to, without rewriting the
-  bot's saved defaults (`botForChat`, `delegatedAgentSettings`, `server/chats.ts`).
+- **Per-conversation runtime choice & delegation inheritance.** A chat's provider, model, mode and thinking choice is
+  passed to the chats it delegates to via `ask_bot` without rewriting any bot's saved defaults (`botForChat`, `delegatedAgentSettings`, `resolveDelegatedAgentSettings`, `server/chats.ts`). Delegation prefers the asking agent's live provider and model (including default-started chats and mid-chat switches), so team members always use the lead's current model. Chief feature handoffs (`bots.chief.handoff`) default to Chief's current provider, model, and thinking level (unless overridden by `runtime`) and mark the handed-off chat with `inheritAgentSettings: true` so the lead propagates that model to its team members.
 - **`ask_bot` placement.** A chat working in another workspace (an embedded worktree) asks there
   too, in the same chat context, so the other bot's chat is listed beside it and its permission
   prompts can be answered (`server/tools/bots.ts`). Bots' own folders and routines keep the target

@@ -4372,10 +4372,10 @@ index 2ee7930..171d217 100644
      title: input.title,
 diff --git a/server/chief.ts b/server/chief.ts
 new file mode 100644
-index 0000000..e1f5936
+index 0000000..045c596
 --- /dev/null
 +++ b/server/chief.ts
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,234 @@
 +import { timingSafeEqual } from "node:crypto";
 +import { constants } from "node:fs";
 +import { lstat, open, realpath } from "node:fs/promises";
@@ -4519,14 +4519,29 @@ index 0000000..e1f5936
 +  private async resolveRuntime(target: Bot, runtime: ChiefHandoffRuntime, cwd: string): Promise<ChatAgentSettings> {
 +    const { models, error } = await this.host.requirePaseo().providers.listModels(runtime.provider, { cwd });
 +    if (error) throw new Error(error);
-+    if (!models?.some((model) => model.id === runtime.model && model.isSelectable !== false)) {
++    const matched = models?.find(
++      (model) =>
++        model.isSelectable !== false &&
++        (model.id === runtime.model || model.aliases?.includes(runtime.model)),
++    );
++    if (!matched) {
 +      throw new Error(`Model "${runtime.model}" is unavailable for provider "${runtime.provider}".`);
 +    }
 +    const sameProvider = target.provider === runtime.provider;
++    const requestedThinking = runtime.thinkingOptionId?.trim() || null;
++    const thinkingOptionId =
++      requestedThinking &&
++      (!matched.thinkingOptions ||
++        matched.thinkingOptions.some((option) => option.id === requestedThinking))
++        ? requestedThinking
++        : sameProvider && target.model === matched.id
++          ? target.thinkingOptionId
++          : null;
 +    return {
-+      ...runtime,
++      provider: runtime.provider,
++      model: matched.id,
 +      modeId: sameProvider ? target.modeId : null,
-+      thinkingOptionId: sameProvider && target.model === runtime.model ? target.thinkingOptionId : null,
++      thinkingOptionId,
 +    };
 +  }
 +
@@ -4551,7 +4566,7 @@ index 0000000..e1f5936
 +    }
 +    const agentSettings = input.runtime ? await this.resolveRuntime(target, input.runtime, input.path) : undefined;
 +    const chatId = await startChat(this.host, this.relay, target, {
-+      ...(agentSettings ? { agentSettings } : {}),
++      ...(agentSettings ? { agentSettings, inheritAgentSettings: true } : {}),
 +      agentId: input.agentId,
 +      prompt: input.prompt,
 +      title: `${target.name} · ${input.titleSuffix}`,
@@ -4837,7 +4852,7 @@ index bcf32bc..912f054 100644
    const entries: unknown[] = [];
    for (const bot of shared) entries.push(JSON.parse((await exportBot({ bot, includeMemory }, library)).json));
 diff --git a/server/tools/bots.ts b/server/tools/bots.ts
-index 9d86e73..62fd3fd 100644
+index 9d86e73..17e8f21 100644
 --- a/server/tools/bots.ts
 +++ b/server/tools/bots.ts
 @@ -1,9 +1,13 @@
@@ -4849,7 +4864,7 @@ index 9d86e73..62fd3fd 100644
  import { BOT_LABEL } from "../../shared/bot";
  import { ASKED_BY_LABEL, ASKED_IN_LABEL, ASK_NOTIFY_LABEL, HANDOFF_REQUEST_METADATA, REPLY_MAX, handoffRequestMetadata, type HandoffCard, type HandoffRequest } from "../../shared/handoff";
 +
-+import { CHAT_CONTEXT_LABEL, delegatedAgentSettings, type BotPlacement, type ChatAgentSettings } from "../../shared/chat";
++import { CHAT_CONTEXT_LABEL, delegatedAgentSettings, resolveDelegatedAgentSettings, type BotPlacement, type ChatAgentSettings } from "../../shared/chat";
 +import { botDataPath } from "../bot-home";
  import { startChat } from "../chats";
  import { consumeHandoffRequest } from "../handoff-notifications";
@@ -4882,7 +4897,7 @@ index 9d86e73..62fd3fd 100644
 +  // An observation failure cannot safely mean "use saved defaults".
 +  const agent = (await host.requirePaseo().agents.ref(agentId).refresh())?.agent;
 +  if (!agent) throw new Error("Couldn't read the asking conversation before delegating. Try again.");
-+  const agentSettings = delegatedAgentSettings(agent.labels);
++  const agentSettings = resolveDelegatedAgentSettings(agent, delegatedAgentSettings(agent.labels));
 +  const placement = agent.cwd && agent.workspaceId && normalize(agent.cwd) !== normalize(bot.cwd ?? botDataPath(bot.id))
 +    ? { path: agent.cwd, projectRoot: null, workspaceId: agent.workspaceId }
 +    : undefined;
@@ -4894,7 +4909,7 @@ index 9d86e73..62fd3fd 100644
    name: "ask_bot",
    description:
 -    "Ask another bot on this Paseo for help. It works with its own tools and settings and its answer comes back here. Omit chat_id to start a new chat; pass an earlier ask_bot chat_id to continue that conversation with its existing context. Use list_bots to see who does what.",
-+    "Ask another bot on this Paseo for help. It keeps its own instructions and tools. New chats inherit this conversation’s explicit starting model when present. Omit chat_id to start a new chat; pass an earlier ask_bot chat_id to continue that conversation with its existing context. Use list_bots to see who does what.",
++    "Ask another bot on this Paseo for help. It keeps its own instructions and tools. New chats inherit this conversation’s current model. Omit chat_id to start a new chat; pass an earlier ask_bot chat_id to continue that conversation with its existing context. Use list_bots to see who does what.",
    input: z.object({
      bot: z.string().min(1).max(100).describe("The other bot's name or id."),
      message: z.string().min(1).max(20_000).describe("What you need, written so the other bot can act on it without this chat."),
@@ -5007,7 +5022,7 @@ index 5c30b29..afddb11 100644
    const groups = values.groups ?? [];
    const defaults = values.defaults ?? DEFAULT_BOT_DEFAULTS;
 diff --git a/shared/chat.ts b/shared/chat.ts
-index 9d70b79..790878f 100644
+index 9d70b79..359733d 100644
 --- a/shared/chat.ts
 +++ b/shared/chat.ts
 @@ -1,9 +1,15 @@
@@ -5064,7 +5079,7 @@ index 9d70b79..790878f 100644
  // The part of Paseo's API these helpers use. Shared code may only import the plugin SDK's
  // root, so the app and the server pass their Paseo API in, and it's checked against this.
  
-@@ -244,8 +274,40 @@ export async function syncBotWorkspaceTitle(api: ChatApi, bot: Bot, placement: B
+@@ -244,8 +274,78 @@ export async function syncBotWorkspaceTitle(api: ChatApi, bot: Bot, placement: B
    for (const workspace of mine) if (workspace.title !== bot.name) await api.workspaces.ref(workspace).setTitle(bot.name);
  }
  
@@ -5090,6 +5105,44 @@ index 9d70b79..790878f 100644
 +  }
 +}
 +
++/**
++ * Resolves the runtime settings a delegated bot chat should inherit from the asking conversation.
++ * Prefers the asking agent's live provider and model (including default-started chats and mid-chat
++ * switches) while preserving featureValues from a matching starting runtime label.
++ */
++export function resolveDelegatedAgentSettings(
++  agent: {
++    provider?: string | null;
++    model?: string | null;
++    currentModeId?: string | null;
++    thinkingOptionId?: string | null;
++  },
++  labeled?: ChatAgentSettings,
++): ChatAgentSettings | undefined {
++  const provider = agent.provider?.trim();
++  const model = agent.model?.trim() || null;
++  if (provider && model) {
++    const sameSelection = labeled?.provider === provider && labeled?.model === model;
++    return {
++      provider,
++      model,
++      modeId: agent.currentModeId ?? (sameSelection ? labeled.modeId : null),
++      thinkingOptionId: agent.thinkingOptionId ?? (sameSelection ? labeled.thinkingOptionId : null),
++      ...(sameSelection && labeled.featureValues ? { featureValues: labeled.featureValues } : {}),
++    };
++  }
++  if (labeled) return labeled;
++  if (provider) {
++    return {
++      provider,
++      model: null,
++      modeId: agent.currentModeId ?? null,
++      thinkingOptionId: agent.thinkingOptionId ?? null,
++    };
++  }
++  return undefined;
++}
++
 +/** A conversation's runtime choice must not rewrite shared bot defaults. */
 +export function botForChat(bot: Bot, settings?: ChatAgentSettings): Bot {
 +  if (!settings) return bot;
@@ -5105,7 +5158,7 @@ index 9d70b79..790878f 100644
    /** Resolves the bot's MCP servers. */
    library: Library;
    /** The chat's agent id, picked in advance so its tools URL can name it. */
-@@ -311,15 +373,29 @@ export function chatSettingsDrift(
+@@ -311,15 +411,29 @@ export function chatSettingsDrift(
  
  /** Creates a configured chat in the bot's workspace and optionally sends its first message. */
  export async function startBotChat(api: ChatApi, input: StartChatInput): Promise<string> {
@@ -5381,7 +5434,7 @@ index 0000000..fc03719
 +  })) };
 +}
 diff --git a/shared/rpc.ts b/shared/rpc.ts
-index 06ed22c..e39f94e 100644
+index 06ed22c..d1b2116 100644
 --- a/shared/rpc.ts
 +++ b/shared/rpc.ts
 @@ -225,7 +225,7 @@ const ImportedBotSchema = z.object({ bot: BotSchema, skills: z.array(ImportedSki
@@ -5393,7 +5446,7 @@ index 06ed22c..e39f94e 100644
    output: z.object({ json: z.string() }),
  });
  
-@@ -461,3 +461,36 @@ export const chatSwitchProviderRpc = defineRpc({
+@@ -461,3 +461,37 @@ export const chatSwitchProviderRpc = defineRpc({
  });
  
  export type ChatSwitchProviderInput = z.infer<typeof chatSwitchProviderRpc.input>;
@@ -5411,6 +5464,7 @@ index 06ed22c..e39f94e 100644
 +const ChiefHandoffRuntime = z.object({
 +  provider: z.string().trim().min(1).max(100),
 +  model: z.string().trim().min(1).max(200),
++  thinkingOptionId: z.string().trim().min(1).max(100).nullable().optional(),
 +}).strict();
 +export type ChiefHandoffRuntime = z.infer<typeof ChiefHandoffRuntime>;
 +
@@ -5728,7 +5782,7 @@ index 991b7cd..cc08356 100644
      const { turnEnded } = await import("../server/activity");
      const { MemoryJournal } = await import("../server/journal");
 diff --git a/tests/bots.test.ts b/tests/bots.test.ts
-index db9dc45..728a9d3 100644
+index db9dc45..93a610e 100644
 --- a/tests/bots.test.ts
 +++ b/tests/bots.test.ts
 @@ -15,7 +15,7 @@ beforeAll(async () => {
@@ -5740,7 +5794,18 @@ index db9dc45..728a9d3 100644
  let onStartChat: ((botId: string, input: { prompt: string; title: string; labels: Record<string, string>; metadata?: Record<string, unknown> }) => string | void) | null = null;
  vi.mock("../server/chats", () => ({
    startChat: vi.fn(async (_host: unknown, _relay: unknown, bot: { id: string }, input: { prompt: string; title: string; labels: Record<string, string>; metadata?: Record<string, unknown> }) => {
-@@ -35,6 +35,8 @@ interface FakeChat {
+@@ -27,6 +27,10 @@ vi.mock("../server/chats", () => ({
+ interface FakeChat {
+   status: string;
+   labels: Record<string, string>;
++  provider?: string;
++  model?: string | null;
++  currentModeId?: string | null;
++  thinkingOptionId?: string | null;
+   title?: string;
+   reply?: string;
+   turnId?: string;
+@@ -35,6 +39,8 @@ interface FakeChat {
    pendingPermissions?: unknown[];
    archivedAt?: string;
    metadata?: Record<string, unknown>;
@@ -5749,16 +5814,16 @@ index db9dc45..728a9d3 100644
  }
  
  function fakePaseo(chats: Record<string, FakeChat>, append = vi.fn(async (_input: unknown) => {}), send = vi.fn(async (_id: string, _text: string, _options: unknown) => {})) {
-@@ -43,7 +45,7 @@ function fakePaseo(chats: Record<string, FakeChat>, append = vi.fn(async (_input
+@@ -43,7 +49,7 @@ function fakePaseo(chats: Record<string, FakeChat>, append = vi.fn(async (_input
        ref: (id: string) => ({
          refresh: async () => {
            const chat = chats[id];
 -          return chat ? { agent: { id, status: chat.status, labels: chat.labels, title: chat.title ?? null, pendingPermissions: chat.pendingPermissions ?? [], lastError: null, archivedAt: chat.archivedAt, metadata: chat.metadata ?? {} } } : null;
-+          return chat ? { agent: { id, cwd: chat.cwd, workspaceId: chat.workspaceId, status: chat.status, labels: chat.labels, title: chat.title ?? null, pendingPermissions: chat.pendingPermissions ?? [], lastError: null, archivedAt: chat.archivedAt, metadata: chat.metadata ?? {} } } : null;
++          return chat ? { agent: { id, provider: chat.provider, model: chat.model ?? null, currentModeId: chat.currentModeId ?? null, thinkingOptionId: chat.thinkingOptionId ?? null, cwd: chat.cwd, workspaceId: chat.workspaceId, status: chat.status, labels: chat.labels, title: chat.title ?? null, pendingPermissions: chat.pendingPermissions ?? [], lastError: null, archivedAt: chat.archivedAt, metadata: chat.metadata ?? {} } } : null;
          },
          setMetadata: async (patch: Record<string, unknown>) => { chats[id]!.metadata = { ...chats[id]!.metadata, ...patch }; },
          send: (text: string, options: unknown) => send(id, text, options),
-@@ -85,6 +87,7 @@ describe("asking other bots", () => {
+@@ -85,6 +91,7 @@ describe("asking other bots", () => {
      expect(await askBot.available!(caller)).toBe(true);
      expect(await askBot.run({ bot: "inbox", message: "How many unread mails?" }, caller)).toBe("Inbox answered (chat chat-new):\n\nThree unread, one urgent.");
      expect(started.at(-1)).toMatchObject({ botId: "bot-inbox", title: "Scout: How many unread mails?", labels: { [ASKED_BY_LABEL]: "bot-scout", "paseo-bots.notify": "true" } });
@@ -5766,7 +5831,7 @@ index db9dc45..728a9d3 100644
      expect(await askBot.run({ bot: "bot-inbox", message: "Later", wait: false }, caller)).toBe("Asked Inbox in chat chat-new. Use check_chat with that id for the answer.");
      await askBot.run({ bot: "bot-inbox", message: "No wakeup", wait: false, notify: false }, caller);
      expect(started.at(-1)?.labels["paseo-bots.notify"]).toBe("false");
-@@ -95,9 +98,39 @@ describe("asking other bots", () => {
+@@ -95,9 +102,39 @@ describe("asking other bots", () => {
      const asked = fakeHost([scout]);
      asked.attach(fakePaseo(chats));
      expect(await askBot.available!({ ...caller, host: asked })).toBe(false);
@@ -5806,7 +5871,7 @@ index db9dc45..728a9d3 100644
    it("checks only the bot's own chats and the ones it asked", async () => {
      const { checkChat } = await import("../server/tools/bots");
      const scout = makeBot({ id: "bot-scout", name: "Scout" });
-@@ -119,6 +152,43 @@ describe("asking other bots", () => {
+@@ -119,6 +156,78 @@ describe("asking other bots", () => {
      await expect(checkChat.run({ chat_id: "nope" }, caller)).rejects.toThrow("no chat with that id");
    });
  
@@ -5831,6 +5896,41 @@ index db9dc45..728a9d3 100644
 +    await askBot.run({ bot: "Inbox", message: "Use saved defaults", wait: false }, caller);
 +    expect(started.at(-1)!.agentSettings).toBeUndefined();
 +    expect(started.at(-1)!.inheritAgentSettings).not.toBe(true);
++
++    // A lead running without a starting runtime label still passes its live provider/model to members.
++    chats["caller-chat"] = {
++      status: "running",
++      cwd: "/repo/feature",
++      workspaceId: "feature",
++      provider: "antigravity",
++      model: "gemini-neon",
++      currentModeId: "full-access",
++      thinkingOptionId: "high",
++      labels: {},
++    };
++    await askBot.run({ bot: "Inbox", message: "Use lead live model", wait: false }, caller);
++    expect(started.at(-1)).toMatchObject({
++      agentSettings: {
++        provider: "antigravity",
++        model: "gemini-neon",
++        modeId: "full-access",
++        thinkingOptionId: "high",
++      },
++      inheritAgentSettings: true,
++    });
++
++    // A mid-chat provider/model switch on the lead supersedes a stale starting runtime label.
++    chats["caller-chat"]!.labels = { "paseo-bots.runtime": JSON.stringify(runtime) };
++    await askBot.run({ bot: "Inbox", message: "After switch", wait: false }, caller);
++    expect(started.at(-1)).toMatchObject({
++      agentSettings: {
++        provider: "antigravity",
++        model: "gemini-neon",
++        modeId: "full-access",
++        thinkingOptionId: "high",
++      },
++      inheritAgentSettings: true,
++    });
 +  });
 +
 +  it("does not silently use member defaults when the parent's runtime cannot be read", async () => {
@@ -5850,7 +5950,7 @@ index db9dc45..728a9d3 100644
    it("pre-approves asking only when the user allowed it", () => {
      const tools = { type: "http" as const, url: "http://127.0.0.1:1/bots/b/a", headers: {} };
      const granted = (contactBots: "ask" | "allow" | "off") => buildAgentConfig(makeBot({ contactBots }), EMPTY_LIBRARY, "m", "", { tools }).toolPolicy?.preapproved.map((grant) => grant.tool) ?? [];
-@@ -133,7 +203,7 @@ describe("asking other bots", () => {
+@@ -133,7 +242,7 @@ describe("asking other bots", () => {
      const host = fakeHost([scout, makeBot({ id: "inbox", name: "Inbox" })]);
      const append = vi.fn(async () => { throw new Error("offline"); });
      const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -5859,7 +5959,7 @@ index db9dc45..728a9d3 100644
      const before = started.length;
      const caller = { bot: scout, agentId: "requester", host, relay: null as never };
      expect(await askBot.run({ bot: "inbox", message: "Count emails", wait: false }, caller)).toContain("Asked Inbox in chat chat-new");
-@@ -149,7 +219,7 @@ describe("asking other bots", () => {
+@@ -149,7 +258,7 @@ describe("asking other bots", () => {
      const { askBot } = await import("../server/tools/bots");
      const scout = makeBot({ id: "scout", name: "Scout" });
      const host = fakeHost([scout, makeBot({ id: "inbox-1", name: "Inbox" }), makeBot({ id: "inbox-2", name: "inbox" })]);
@@ -5868,7 +5968,7 @@ index db9dc45..728a9d3 100644
      const caller = { bot: scout, agentId: "requester", host, relay: null as never };
      const before = started.length;
      await expect(askBot.run({ bot: "Inbox", message: "Count emails" }, caller)).rejects.toThrow("More than one bot");
-@@ -365,5 +435,84 @@ describe("ask_bot notification lifecycle integration", () => {
+@@ -365,5 +474,84 @@ describe("ask_bot notification lifecycle integration", () => {
      } finally {
        await f.cleanup();
      }
@@ -6555,10 +6655,10 @@ index eca4a96..759c544 100644
              onEditTeam={() => {}}
 diff --git a/tests/chief.test.ts b/tests/chief.test.ts
 new file mode 100644
-index 0000000..f9adddd
+index 0000000..eebe4e7
 --- /dev/null
 +++ b/tests/chief.test.ts
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,195 @@
 +import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
@@ -6713,15 +6813,19 @@ index 0000000..f9adddd
 +    expect(created.size).toBe(1);
 +    await expect(broker.handoff({ ...input, labels: { ...input.labels, "paseo-chief.handoff": "v1.other" } })).rejects.toThrow(/in use/i);
 +    await expect(broker.handoff({ ...input, bridgeToken: "incorrect-but-long-enough-secret-32" })).rejects.toThrow(/broker/i);
-+    const modelRun = { ...input, agentId: "aaec8411-78fb-425f-80e6-6666d6f15678", runtime: { provider: "codex", model: "gpt-6.2-sol" } };
++    const modelRun = { ...input, agentId: "aaec8411-78fb-425f-80e6-6666d6f15678", runtime: { provider: "codex", model: "gpt-6.2-sol", thinkingOptionId: "high" } };
 +    for (const model of ["missing", "hidden"]) {
 +      await expect(broker.handoff({ ...modelRun, runtime: { ...modelRun.runtime, model } })).rejects.toThrow(/unavailable/i);
 +    }
 +    expect(created.size).toBe(1);
 +    await broker.handoff(modelRun);
 +    expect(listModels).toHaveBeenCalledWith("codex", { cwd: "/repo/feature" });
-+    expect(created.get(modelRun.agentId)?.config).toMatchObject({ provider: "codex/gpt-6.2-sol" });
-+    expect(created.get(modelRun.agentId)?.labels[CHAT_RUNTIME_LABEL]).toBeUndefined();
++    expect(created.get(modelRun.agentId)?.config).toMatchObject({ provider: "codex/gpt-6.2-sol", thinkingOptionId: "high" });
++    expect(JSON.parse(created.get(modelRun.agentId)?.labels[CHAT_RUNTIME_LABEL] ?? "null")).toMatchObject({
++      provider: "codex",
++      model: "gpt-6.2-sol",
++      thinkingOptionId: "high",
++    });
 +    expect(await host.bot("reviewer")).toMatchObject({ provider: "claude", model: null });
 +
 +  });

@@ -147,7 +147,7 @@ How to hand off work:
 - When the user asks you to fix or build something (a description, or a link such as a SeaTalk message or a ticket), first read what you can: open the link with the tools you have, and work out which app it is about (ask only if you cannot tell). Then ask ONE question that settles the rest together: fix it in an existing branch (list that app's open workspaces) or in a new branch (suggest a name and the base branch the app's workspaces usually merge into), and which Bot, unless they already said. Do not assume the only open workspace is the one they mean. Existing branch: open it, then hand off. New branch: create the feature with the create-feature command, then hand off.
 - If the user names a team, call list_bots and use its configured lead. If the team has no available lead or the user did not name a Bot or team, ask which Bot should do it.
 - Then call start_feature_task with a fresh UUID requestId (reuse it only to retry the same task), the kind (review-merge-request with its resolutionId, implement, or commit to save the workspace's changes as commits; pushing afterwards is a separate vibing_api call governed by the gateway's current approval mode), and an instruction: the full task for the Bot, written so it can act without asking again. Include the user's own words and any link they gave (a SeaTalk message, a ticket) as they wrote them, plus what you found out for them (the app, the branch, what a message says).
-- For a per-run model requested by the user, check the provider and model IDs with list_providers and list_models as needed and pass runtime { provider, model } to start_feature_task. Omit runtime to use the Bot’s saved settings.
+- Omit runtime on start_feature_task to inherit Chief’s current provider and model for the Bot (and any teammates it delegates to). Pass runtime { provider, model } only when the user explicitly requests a different per-run model (check provider and model IDs with list_providers and list_models as needed).
 - Afterwards, reply in one or two sentences: which Bot is on it and where, and that the user can follow it with the Open button in the Chief panel.
 - Use check_feature_task when the user asks how a task is going; it reports status only. To report what a Bot found, check that it is idle, then read the chat (POST /api/ui/bot-chat) and summarize it in your own words; if it is still working, say so instead of waiting. A hand-off is per workspace: to run one Bot across several apps, start one task per app in a workspace of that app, then report each.
 
@@ -269,6 +269,8 @@ export function createChiefSession(deps: Dependencies) {
   let activeConnectModels: AgentModelDefinition[] | null = null;
   let promptConfig: ChiefPromptConfig | null = null;
   let providerConfig: string | null = null;
+  let inChatProviderSwitch: { agentId: string; provider: string; generation: number } | null = null;
+  let providerSwitchGeneration = 0;
   let pendingPromptReload = false;
   let reloadingPrompt: Promise<void> | null = null;
 
@@ -309,15 +311,14 @@ export function createChiefSession(deps: Dependencies) {
   }
 
   /** Host-owned runtime configuration for a fresh Chief conversation, independent of Bot settings. */
-  function config(url = currentUrl): AgentSessionConfig {
+  function config(url = currentUrl, provider = currentProvider()): AgentSessionConfig {
     if (!state || !url) throw new Error("Chief session is not initialized");
     if (botPrompt === null) throw new Error("Chief Bot infrastructure unavailable");
-    const provider = currentProvider();
     const modeId = CHIEF_INITIAL_MODES.get(provider);
     const resolved = resolveChiefModelSelection(
       provider === CHIEF_DEFAULT_PROVIDER ? CHIEF_MODEL : undefined,
       provider === CHIEF_DEFAULT_PROVIDER ? CHIEF_THINKING : undefined,
-      activeConnectModels,
+      provider === currentProvider() ? activeConnectModels : null,
     );
     return {
       provider,
@@ -439,7 +440,11 @@ export function createChiefSession(deps: Dependencies) {
   }
 
   /** Keep host tools and persona canonical while preserving conversation controls. */
-  function seal(id: string, candidate: AgentSessionConfig): AgentSessionConfig | null {
+  function seal(
+    id: string,
+    candidate: AgentSessionConfig,
+    options?: { allowProviderChange?: boolean },
+  ): AgentSessionConfig | null {
     if (disabled) {
       if (quarantined.has(id)) throw new Error("Chief unavailable");
       return null;
@@ -447,18 +452,23 @@ export function createChiefSession(deps: Dependencies) {
     if (state?.retired.includes(id)) throw new Error("Chief unavailable");
     if (!state || state.agentId !== id) return null;
     if (state.state === "removed") throw new Error("Chief unavailable");
+    const allowProviderChange = options?.allowProviderChange === true;
+    const provider = allowProviderChange ? candidate.provider : currentProvider();
+    if (allowProviderChange && !ChiefProviderSchema.safeParse(provider).success) {
+      throw new Error("Invalid Chief provider");
+    }
     const resolved = resolveChiefModelSelection(
       candidate.model,
       candidate.thinkingOptionId,
-      activeConnectModels,
+      provider === currentProvider() ? activeConnectModels : null,
     );
     const next: AgentSessionConfig = {
-      ...config(),
+      ...config(currentUrl, provider),
     };
     if (resolved.model !== undefined) next.model = resolved.model;
     else delete next.model;
     if (candidate.modeId !== undefined) next.modeId = candidate.modeId;
-    else delete next.modeId;
+    else if (!allowProviderChange) delete next.modeId;
     if (resolved.thinkingOptionId !== undefined) next.thinkingOptionId = resolved.thinkingOptionId;
     else delete next.thinkingOptionId;
     if (candidate.providerOptions !== undefined) next.providerOptions = candidate.providerOptions;
@@ -785,6 +795,23 @@ export function createChiefSession(deps: Dependencies) {
         ? createHmac("sha256", state.token).update("vibing-chief-handoff-v1").digest()
         : null,
     workspaceId: (id: string) => (state?.agentId === id ? state.workspaceId : null),
+    allowProviderSwitch: (id: string) =>
+      connected && !stopped && !disabled && state?.state === "created" && state.agentId === id,
+    onProviderSwitched: (id: string, provider: string) => {
+      if (!state || state.agentId !== id || disabled || stopped || state.state !== "created") {
+        return;
+      }
+      if (!ChiefProviderSchema.safeParse(provider).success) return;
+      providerConfig = provider;
+      pendingPromptReload = false;
+      providerSwitchGeneration += 1;
+      inChatProviderSwitch = {
+        agentId: id,
+        provider,
+        generation: providerSwitchGeneration,
+      };
+    },
+    pendingProviderSwitch: () => inChatProviderSwitch,
     seal,
     agentToken: () =>
       currentUrl && leased && !stopped && !disabled && state?.state !== "removed"
@@ -827,6 +854,7 @@ export function createChiefSession(deps: Dependencies) {
         await ensureRetirementCapacity();
         if (stopped) throw new Error("Chief runtime stopped");
         providerConfig = nextProviderConfig;
+        inChatProviderSwitch = null;
         if (prompt !== undefined) promptConfig = prompt;
         connected = false;
         pendingPromptReload = false;
@@ -851,6 +879,7 @@ export function createChiefSession(deps: Dependencies) {
       await finishingRestart;
     },
     setProviderConfig(nextProvider: string | null) {
+      inChatProviderSwitch = null;
       if (nextProvider === providerConfig) return;
       providerConfig = nextProvider;
       pendingPromptReload = false;

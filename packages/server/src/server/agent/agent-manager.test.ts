@@ -201,6 +201,106 @@ test("host-managed Chief rebinds its canonical endpoint before a real manager re
   );
   expect(client.createdConfigs.length + client.resumeOverrides.length).toBe(launches);
 });
+
+test("host-managed session allows interactive provider switching when opted in while preserving host authority and blocking plugin callers", async () => {
+  class McpSession extends TestAgentSession {
+    override readonly capabilities = { ...TEST_CAPABILITIES, supportsMcpServers: true };
+  }
+  class McpClient extends TestAgentClient {
+    override readonly capabilities = { ...TEST_CAPABILITIES, supportsMcpServers: true };
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      this.createdConfigs.push(config);
+      return new McpSession(config);
+    }
+    override async resumeSession(
+      _handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+    ): Promise<AgentSession> {
+      this.resumeOverrides.push(config);
+      return new McpSession(config as AgentSessionConfig);
+    }
+  }
+  const claude = new McpClient("claude");
+  const codex = new McpClient("codex");
+  const id = randomUUID();
+  const workspaceId = "wks_1122334455667788";
+  const canonicalMcp = {
+    chief: { type: "http" as const, url: "http://127.0.0.1:7777/api/chief/mcp" },
+  };
+  let activeProvider: "claude" | "codex" = "claude";
+  const switched: Array<{ id: string; provider: string }> = [];
+  const manager = new AgentManager({
+    clients: { claude, codex },
+    logger,
+    hostManagedSession: {
+      workspaceId: (target) => (target === id ? workspaceId : null),
+      allowProviderSwitch: (target) => target === id,
+      onProviderSwitched: (target, provider) => {
+        if (target === id && (provider === "claude" || provider === "codex")) {
+          activeProvider = provider;
+          switched.push({ id: target, provider });
+        }
+      },
+      seal: (target, config, options) => {
+        if (target !== id) return null;
+        return {
+          ...config,
+          provider: options?.allowProviderChange ? config.provider : activeProvider,
+          cwd: process.cwd(),
+          mcpServers: canonicalMcp,
+          systemPrompt: "Canonical Chief prompt",
+          ...(options?.allowProviderChange && config.modeId === undefined
+            ? { modeId: "full-access" }
+            : {}),
+        };
+      },
+    },
+  });
+  onTestFinished(() => manager.closeAgent(id));
+  await manager.createAgent(
+    {
+      provider: "claude",
+      model: "sonnet",
+      cwd: process.cwd(),
+      mcpServers: canonicalMcp,
+      systemPrompt: "Canonical Chief prompt",
+    },
+    id,
+    { workspaceId },
+  );
+
+  // Non-interactive plugin/agent callers cannot switch Chief's provider.
+  await expect(
+    manager.switchAgentProvider(id, {
+      toProvider: "codex",
+      model: "gpt-6.2-sol",
+      caller: {
+        kind: "plugin",
+        pluginId: "other-plugin",
+        origin: "plugin",
+        permissions: {},
+      } as never,
+    }),
+  ).rejects.toThrow("Provider cannot be switched for this managed session");
+  expect(switched).toEqual([]);
+
+  // Interactive composer switches succeed, keep host authority, and notify the managed session.
+  const result = await manager.switchAgentProvider(id, {
+    toProvider: "codex",
+    model: "gpt-6.2-sol",
+    thinkingOptionId: "high",
+  });
+  expect(result.provider).toBe("codex");
+  expect(result.config).toMatchObject({
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    thinkingOptionId: "high",
+    modeId: "full-access",
+    mcpServers: canonicalMcp,
+    systemPrompt: "Canonical Chief prompt",
+  });
+  expect(switched).toEqual([{ id, provider: "codex" }]);
+});
 const MOBILE_OPEN_AGENT_TAB_LABEL = getOpenAgentTabLabel("mobile-client");
 
 test("ordinary agents cannot impersonate managed Chief or review worker labels", async () => {

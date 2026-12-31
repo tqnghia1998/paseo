@@ -116,7 +116,7 @@ followed by `CHIEF_PERSONA`.
 The canonical config keeps the host-selected provider, host tools, folder and persona canonical at create/resume/rebind,
 while preserving the conversation's model, mode, thinking level and feature values within that provider. Private
 state still owns session identity and retired agents remain refused. Chief's composer exposes
-the normal model, thinking and mode selectors, and `AgentManager` accepts their setting calls within the selected provider; provider switches are refused for the host-managed session (`Provider cannot be switched for this managed session`). Only the
+the normal provider, model, thinking and mode selectors, and `AgentManager` accepts interactive composer provider switches for Chief while re-sealing host tools, folder, persona and per-provider initial Full Access mode (non-interactive plugin/agent callers and `restrictToConfiguredMcp` sessions remain refused with `Provider cannot be switched for this managed session`). After a committed in-chat switch, `chief-session.ts` updates its active provider and surfaces `providerSwitch` on `/navigation/poll` so Vibing syncs the saved Chief provider setting. Only the
 host-managed session may carry the `paseo-bots.bot=vibing-chief` or `paseo-chief.review` labels.
 The Bots plugin hides its reserved persona from user lists, settings, setup tools and exports, ignores
 saved personalization and retains only its host-broker execution path. The host selection lives in Vibing's Chief settings and forwards `provider` to the runtime; developers change

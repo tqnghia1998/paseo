@@ -53,6 +53,9 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
   }));
   const flushPendingPromptReload = vi.fn(async () => false);
   const hasPendingPromptReload = vi.fn(() => false);
+  const pendingProviderSwitch = vi.fn<
+    () => { agentId: string; provider: string; generation: number } | null
+  >(() => null);
   const session = {
     connect,
     restart,
@@ -65,6 +68,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
     applyPromptConfig,
     flushPendingPromptReload,
     hasPendingPromptReload,
+    pendingProviderSwitch,
     defaultPersona: () => "Default Chief persona",
   } as unknown as ReturnType<typeof createChiefSession>;
   const chats = {
@@ -125,6 +129,7 @@ async function fixture(handoffs?: Parameters<typeof registerChiefRoutes>[0]["han
     applyPromptConfig,
     flushPendingPromptReload,
     hasPendingPromptReload,
+    pendingProviderSwitch,
   };
 }
 
@@ -543,4 +548,26 @@ test("host-only provider updates go through connect and restart", async () => {
   expect((await host("/restart", { provider: "" })).status).toBe(400);
   expect((await host("/connect", { apps, provider: null })).status).toBe(200);
   expect(setProviderConfig).toHaveBeenLastCalledWith(null);
+});
+
+test("navigation poll reports pending in-chat provider switches to the host", async () => {
+  const { host, pendingProviderSwitch } = await fixture();
+  expect(await (await host("/navigation/poll", { apps })).json()).toEqual({
+    requests: [],
+    handoffs: [],
+  });
+  pendingProviderSwitch.mockReturnValue({
+    agentId: "00000000-0000-4000-8000-000000000001",
+    provider: "antigravity",
+    generation: 2,
+  });
+  expect(await (await host("/navigation/poll", { apps })).json()).toEqual({
+    requests: [],
+    handoffs: [],
+    providerSwitch: {
+      agentId: "00000000-0000-4000-8000-000000000001",
+      provider: "antigravity",
+      generation: 2,
+    },
+  });
 });

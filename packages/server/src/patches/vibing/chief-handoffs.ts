@@ -20,7 +20,11 @@ const MAX_LISTED = 20;
 const WORKSPACE_WAIT_MS = 15_000;
 
 const HandoffRuntimeSchema = z
-  .object({ provider: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(200) })
+  .object({
+    provider: z.string().trim().min(1).max(100),
+    model: z.string().trim().min(1).max(200),
+    thinkingOptionId: z.string().trim().min(1).max(100).nullable().optional(),
+  })
   .strict();
 export type HandoffRuntime = z.infer<typeof HandoffRuntimeSchema>;
 
@@ -148,7 +152,17 @@ export function createChiefHandoffs(deps: ChiefHandoffDependencies) {
           request.kind,
           request.resolutionId ?? null,
           request.instruction,
-          ...(request.runtime ? [[request.runtime.provider, request.runtime.model]] : []),
+          ...(request.runtime
+            ? [
+                [
+                  request.runtime.provider,
+                  request.runtime.model,
+                  ...(request.runtime.thinkingOptionId !== undefined
+                    ? [request.runtime.thinkingOptionId]
+                    : []),
+                ],
+              ]
+            : []),
         ]),
       )
       .digest("hex");
@@ -216,6 +230,22 @@ export function createChiefHandoffs(deps: ChiefHandoffDependencies) {
     return { chatId: request.requestId, status: statusOf(request.requestId, existing) };
   }
 
+  function chiefRuntime(chiefId: string): HandoffRuntime | undefined {
+    const chief = deps.agentManager.getAgent(chiefId);
+    if (!chief) return undefined;
+    const provider = chief.provider?.trim();
+    const model = (chief.runtimeInfo?.model ?? chief.config?.model)?.trim();
+    if (!provider || !model) return undefined;
+    const thinkingOptionId = (
+      chief.runtimeInfo?.thinkingOptionId ?? chief.config?.thinkingOptionId
+    )?.trim();
+    return {
+      provider,
+      model,
+      ...(thinkingOptionId ? { thinkingOptionId } : {}),
+    };
+  }
+
   async function start(request: z.infer<typeof StartFeatureTaskInput>, chiefId: string) {
     const previous = await previousStart(request);
     if (previous) return previous;
@@ -256,6 +286,7 @@ export function createChiefHandoffs(deps: ChiefHandoffDependencies) {
           instruction: request.instruction,
         });
     if (deps.chiefId() !== chiefId) throw new Error("Chief is not connected");
+    const runtime = request.runtime ?? chiefRuntime(chiefId);
     const digest = taskDigest(request);
     const { chatId } = await deps.startChat({
       agentId: request.requestId,
@@ -264,7 +295,7 @@ export function createChiefHandoffs(deps: ChiefHandoffDependencies) {
       workspaceId: workspace.workspaceId,
       prompt: message.prompt,
       titleSuffix: message.titleSuffix,
-      ...(request.runtime ? { runtime: request.runtime } : {}),
+      ...(runtime ? { runtime } : {}),
       labels: {
         [HANDOFF_LABEL]: sign(key, request.requestId, request.appId, request.workspaceId, digest),
         [HANDOFF_TASK_DIGEST_LABEL]: digest,

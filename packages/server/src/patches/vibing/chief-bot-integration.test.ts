@@ -44,20 +44,21 @@ test.each([false, true])(
     const startupRelease = Promise.withResolvers<void>();
     let featureCwd: string | null = null;
     const clients = createTestAgentClients({ supportsMcpServers: true });
-    const claude = clients.claude!;
-    const createSession = claude.createSession.bind(claude);
-    claude.createSession = async (...args) => {
-      const session = await createSession(...args);
-      const startTurn = session.startTurn.bind(session);
-      session.startTurn = async (...turnArgs) => {
-        if (args[0].cwd === featureCwd) {
-          startupEntered.resolve();
-          await startupRelease.promise;
-        }
-        return startTurn(...turnArgs);
+    for (const providerClient of [clients.claude!, clients.codex!]) {
+      const createSession = providerClient.createSession.bind(providerClient);
+      providerClient.createSession = async (...args) => {
+        const session = await createSession(...args);
+        const startTurn = session.startTurn.bind(session);
+        session.startTurn = async (...turnArgs) => {
+          if (args[0].cwd === featureCwd) {
+            startupEntered.resolve();
+            await startupRelease.promise;
+          }
+          return startTurn(...turnArgs);
+        };
+        return session;
       };
-      return session;
-    };
+    }
     const fixture = await createTestPaseoDaemon({
       worktreeCleanupToken: "fixture-host-only",
       agentClients: clients,
@@ -219,7 +220,14 @@ test.each([false, true])(
     );
     const chat = fixture.daemon.agentManager.getAgent(receipt.chatId)!;
     expect(chat.cwd).toBe(cwd);
-    expect(chat.config.model).toBe(failDelete ? "haiku" : "sonnet");
+    expect(chat.provider).toBe(failDelete ? "claude" : chief.provider);
+    expect(chat.config.model).toBe(
+      failDelete ? "haiku" : (chief.runtimeInfo?.model ?? chief.config.model),
+    );
+    expect(JSON.parse(chat.labels["paseo-bots.runtime"] ?? "null")).toMatchObject({
+      provider: chat.provider,
+      model: chat.config.model,
+    });
     expect(chat.background).toBe(false);
     expect(chat.config.providerOptions?.restrictToConfiguredMcp).not.toBe(true);
     expect(chat.labels).toMatchObject({

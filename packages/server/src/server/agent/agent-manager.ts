@@ -830,9 +830,15 @@ type FirstSessionOrigin =
 export interface AgentManagerOptions {
   /** Private host registry, never supplied through agent labels or wire options. */
   hostManagedSession?: {
-    seal(id: string, config: AgentSessionConfig): AgentSessionConfig | null;
+    seal(
+      id: string,
+      config: AgentSessionConfig,
+      options?: { allowProviderChange?: boolean },
+    ): AgentSessionConfig | null;
     workspaceId(id: string): string | null;
     labels?(id: string): Record<string, string> | null;
+    allowProviderSwitch?(id: string): boolean;
+    onProviderSwitched?(id: string, provider: AgentProvider): void;
   };
   isBotAutoResumeProtected?: (agentId: string) => boolean;
   pluginLifecycle?: PluginLifecycle;
@@ -3750,6 +3756,16 @@ export class AgentManager {
     }
   }
 
+  private isProviderSwitchBlockedForManagedSession(
+    agentId: string,
+    current: AgentSessionConfig | null | undefined,
+    caller: SwitchAgentProviderInput["caller"],
+  ): boolean {
+    if (current && this.isConfiguredMcpOnly(current)) return true;
+    if (!this.hostManagedSession?.workspaceId(agentId)) return false;
+    return caller !== undefined || !this.hostManagedSession.allowProviderSwitch?.(agentId);
+  }
+
   /**
    * Refuse a switch that cannot happen, then cut a running turn if the caller asked for it. The
    * cut comes last, so a refused switch leaves the turn running.
@@ -3764,10 +3780,7 @@ export class AgentManager {
     }
     const live = this.agents.get(agentId) ?? null;
     const current = live?.config ?? (storedRecord && this.requireSessionConfig(storedRecord));
-    if (
-      this.hostManagedSession?.workspaceId(agentId) ||
-      (current && this.isConfiguredMcpOnly(current))
-    ) {
+    if (this.isProviderSwitchBlockedForManagedSession(agentId, current, input.caller)) {
       throw new Error("Provider cannot be switched for this managed session");
     }
     const currentProvider = live?.provider ?? storedRecord?.provider;
@@ -3980,6 +3993,7 @@ export class AgentManager {
     const { storedConfig, paseoToolPolicy } = await this.prepareSessionConfig(targetConfig, {
       agentId,
       env: source.launchEnv,
+      allowProviderChange: true,
     });
 
     let targetSession: AgentSession | undefined;
@@ -4099,6 +4113,7 @@ export class AgentManager {
       this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
 
       await this.timeline.completeProviderSwitch(scope, intent.id);
+      this.hostManagedSession?.onProviderSwitched?.(agentId, input.toProvider);
 
       return switchedAgent;
     } catch (error) {
@@ -10692,8 +10707,9 @@ export class AgentManager {
   private async reconcileSessionAuthority(
     config: AgentSessionConfig,
     agentId: string,
+    options?: { allowProviderChange?: boolean },
   ): Promise<AgentSessionConfig> {
-    const hostConfig = this.hostManagedSession?.seal(agentId, config);
+    const hostConfig = this.hostManagedSession?.seal(agentId, config, options);
     if (hostConfig) config = hostConfig;
     let previous = this.agents.get(agentId)?.config;
     if (!previous && this.registry) {
@@ -10723,10 +10739,12 @@ export class AgentManager {
 
   private async prepareSessionConfig(
     config: AgentSessionConfig,
-    options: NormalizeConfigOptions & { agentId?: string } = {},
+    options: NormalizeConfigOptions & { agentId?: string; allowProviderChange?: boolean } = {},
   ): Promise<PreparedSessionConfig> {
     if (options.agentId) {
-      config = await this.reconcileSessionAuthority(config, options.agentId);
+      config = await this.reconcileSessionAuthority(config, options.agentId, {
+        allowProviderChange: options.allowProviderChange,
+      });
     }
     const storedConfig = await this.normalizeConfig(stripInternalPaseoMcpServer(config), {
       env: options.env,

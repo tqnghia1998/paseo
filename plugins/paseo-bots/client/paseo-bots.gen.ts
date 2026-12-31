@@ -7418,7 +7418,8 @@ var chiefCallRpc = defineRpc2({
 });
 var ChiefHandoffRuntime = z8.object({
   provider: z8.string().trim().min(1).max(100),
-  model: z8.string().trim().min(1).max(200)
+  model: z8.string().trim().min(1).max(200),
+  thinkingOptionId: z8.string().trim().min(1).max(100).nullable().optional()
 }).strict();
 var chiefHandoffRpc = defineRpc2({
   name: "bots.chief.handoff",

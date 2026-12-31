@@ -393,9 +393,16 @@ export function registerChiefRoutes(input: {
       .then(() => input.chats?.notifyPending?.())
       .then(() => flushNotices())
       .catch(() => undefined);
+    const providerSwitch = session.pendingProviderSwitch?.() ?? null;
     void (input.handoffs?.list() ?? Promise.resolve([]))
       .catch(() => [])
-      .then((handoffs) => res.json({ requests, handoffs }));
+      .then((handoffs) =>
+        res.json({
+          requests,
+          handoffs,
+          ...(providerSwitch ? { providerSwitch } : {}),
+        }),
+      );
   });
   router.post("/navigation/:id", (req, res) => {
     if (!host(req, res)) return;
@@ -481,7 +488,7 @@ export function registerChiefRoutes(input: {
         "start_feature_task",
         {
           description:
-            "Hand a feature task to an ordinary Bot chat in a feature workspace; the message comes from a fixed template. instruction is the full task for the Bot: the user's own words and links as they wrote them, plus what you found out for them. Optional runtime { provider, model } selects a per-run model for this Bot chat. Use provider and model IDs from the model catalog. Use a fresh UUID requestId per task; reusing it returns the same chat.",
+            "Hand a feature task to an ordinary Bot chat in a feature workspace; the message comes from a fixed template. instruction is the full task for the Bot: the user's own words and links as they wrote them, plus what you found out for them. Omit runtime to inherit Chief's current provider and model (and pass it to teammates it delegates to); pass runtime { provider, model } only to override with a specific model from the catalog. Use a fresh UUID requestId per task; reusing it returns the same chat.",
           inputSchema: StartFeatureTaskInput.shape,
         },
         async (args) => result(await handoffs.startFeatureTask(args)),

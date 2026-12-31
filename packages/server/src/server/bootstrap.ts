@@ -1410,9 +1410,11 @@ async function assemblePaseoDaemon({
   await chiefSession.initialize();
   agentManager = new AgentManager({
     hostManagedSession: {
-      seal: (id, candidate) => chiefSession.seal(id, candidate),
+      seal: (id, candidate, options) => chiefSession.seal(id, candidate, options),
       workspaceId: (id) => chiefSession.workspaceId(id),
       labels: (id) => chiefSession.labels(id),
+      allowProviderSwitch: (id) => chiefSession.allowProviderSwitch(id),
+      onProviderSwitched: (id, provider) => chiefSession.onProviderSwitched(id, provider),
     },
     isBotAutoResumeProtected: (id) =>
       chiefSession.owns(id) || (wsServer?.agentMessages.hasPending(id) ?? false),
